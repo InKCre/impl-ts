@@ -8,7 +8,7 @@
   - 只改 `impl-ts/apps/client-web`（views/components/locales/styles）；**不改** `InKCre/ui` 仓库本身（tokens、组件 API 都保持向后兼容）。**2026-10-17 Human 更新：授权修改 ui package，修复应该是根本性的。**
   - 不改业务逻辑、Peer/Extension/Core 公共契约、数据库投影。
   - 修改源码前需要 Human 明确授权（impl-ts/AGENTS.md 强制要求）；本 packet 维护不需要授权。
-  - 与上一个任务 `tasks/ui-v2-migration` 的关系：那次是依赖迁移，这次是设计兑现；不重复、不覆盖。
+  - 本任务兑现设计改动。上一个任务已交付 UI 2.0 依赖迁移。
   - 每个 Slice 完成后 Human 走查确认再进入下一个 Slice；不在未授权情况下跨 Slice 推进。
 
 - **Verification**：
@@ -91,7 +91,7 @@
 - 各 Track 的交付摘要见上文 Current Truth。
 - 设计依据：`InKCre/ui/DESIGN.md` 及 `docs/design/{principles,visual-language,composition,reference}.md`；`apps/client-web/node_modules/@inkcre/ui-web/skills/ui-web/SKILL.md`
 - 工作约束：`impl-ts/AGENTS.md`（源码修改需 Human 授权）、`impl-ts/ARCHITECTURE.md`
-- 既有相关 packet：`impl-ts/tasks/ui-v2-migration/packet.md`（已收尾的依赖迁移，非本任务一部分）
+- [UI 2.0 依赖迁移验收](https://github.com/InKCre/impl-ts/tree/a18616e030bf2d1f238f360e6fb9c8f7be2bd692/tasks/ui-v2-migration)（已交付的历史任务）
 
 ## E2E 稳定性修复（2026-10-22 最终轮，25/25 通过）
 
