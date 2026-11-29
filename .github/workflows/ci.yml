@@ -136,9 +136,16 @@ jobs:
     # Existing branch protection binds this exact check name.
     name: client-web E2E
     needs: core-release
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Require an admitted Core image
+        if: ${{ !cancelled() && (needs.core-release.result != 'success' || needs.core-release.outputs.image == '') }}
+        run: |
+          echo '::error::No admitted Core image. Check the Resolve admitted Core release job.'
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -186,9 +193,16 @@ jobs:
     # Existing branch protection binds this exact check name.
     name: client-webext E2E
     needs: core-release
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Require an admitted Core image
+        if: ${{ !cancelled() && (needs.core-release.result != 'success' || needs.core-release.outputs.image == '') }}
+        run: |
+          echo '::error::No admitted Core image. Check the Resolve admitted Core release job.'
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
