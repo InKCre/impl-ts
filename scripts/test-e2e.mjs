@@ -17,22 +17,22 @@ async function publishRegistryFixture() {
   }
   const deliveryDirectory = await mkdtemp(join(tmpdir(), 'inkcre-mf-acceptance-'))
   try {
+    const git = (args) => execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim()
+    const revision = git(['stash', 'create', 'InKCre MF candidate']) || git(['rev-parse', 'HEAD'])
     const options = {
       workspace: repoRoot,
       deliveryDirectory,
       registryUrl: registryOrigin,
       provenance: {
         source_repository: 'https://github.com/InKCre/impl-ts',
-        source_revision: execFileSync('git', ['rev-parse', 'HEAD'], {
-          cwd: repoRoot,
-          encoding: 'utf8',
-        }).trim(),
+        source_revision: revision,
       },
     }
     const plan = await captureCandidates({ ...options, extensionDirectories: new Set(['github']) })
     if (plan.candidates.length !== 1 || plan.candidates[0].name !== 'inkcre/github') {
       throw new Error('The empty Registry must receive exactly one GitHub MF Release')
     }
+    console.log(`[registry] GitHub MF source revision ${revision}`)
     await publishCandidates({ ...options, token: registryToken })
   } finally {
     await rm(deliveryDirectory, { recursive: true, force: true })
