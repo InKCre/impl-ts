@@ -160,6 +160,9 @@ before starting a browser database. A Docker SSH context using a single local SS
 can be selected directly. For other SSH configurations, use the existing SSH provider settings
 and point the Docker CLI at the same daemon.
 
+For a pushed candidate, dispatch **App checks** on the TypeScript ref and supply the full
+`impl-py` commit as `core_revision`. The source acceptance job runs the same command.
+
 To reuse an existing candidate, set `INKCRE_CORE_IMAGE` to its published digest or its full
 local image ID (`sha256:…`) and run `pnpm test:e2e:web` or `pnpm test:e2e:webext`.
 For normal interactive development, attach to a running Python worktree using the
