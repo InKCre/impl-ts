@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { availablePort, compose, repoRoot } from './database-runtime-lib.mjs'
 import { withE2eDatabase } from './e2e-database.mjs'
 import { captureCandidates, publishCandidates } from './publish-first-party-extensions.mjs'
@@ -26,6 +26,7 @@ async function publishRegistryFixture() {
       provenance: {
         source_repository: 'https://github.com/InKCre/impl-ts',
         source_revision: revision,
+        build_id: basename(deliveryDirectory),
       },
     }
     const plan = await captureCandidates({ ...options, extensionDirectories: new Set(['github']) })
