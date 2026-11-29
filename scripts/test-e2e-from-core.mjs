@@ -37,6 +37,9 @@ let provider = resolveDatabaseProviderConfig()
 if (provider.kind === 'external' && process.env.INKCRE_E2E_DATABASE_PROVIDER) {
   process.env.INKCRE_DATABASE_PROVIDER = process.env.INKCRE_E2E_DATABASE_PROVIDER
   provider = resolveDatabaseProviderConfig()
+  if (provider.kind === 'external') {
+    throw new Error('Browser acceptance requires an owned local or SSH database runtime')
+  }
 }
 if (provider.kind !== 'ssh') {
   const endpoint =
