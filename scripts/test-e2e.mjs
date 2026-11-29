@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -20,19 +21,14 @@ async function publishRegistryFixture() {
     const git = (args) =>
       execFileSync('git', args, {
         cwd: repoRoot,
-        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'inherit'],
-      }).trim()
-    const snapshot = git([
-      '-c',
-      'user.name=InKCre acceptance',
-      '-c',
-      'user.email=acceptance@inkcre.invalid',
-      'stash',
-      'create',
-      'InKCre MF candidate',
-    ])
-    const revision = snapshot || git(['rev-parse', 'HEAD'])
+      })
+    const head = git(['rev-parse', 'HEAD']).toString().trim()
+    const localChanges = git(['diff', '--binary', '--no-ext-diff', 'HEAD'])
+    const revision = localChanges.length
+      ? `${head}+${createHash('sha256').update(localChanges).digest('hex')}`
+      : head
     const options = {
       workspace: repoRoot,
       deliveryDirectory,
