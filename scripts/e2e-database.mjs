@@ -33,7 +33,9 @@ export async function withE2eDatabase(lane, run) {
     if (resolveDatabaseProviderConfig().kind === 'external') {
       throw new Error('Browser acceptance requires an owned local or SSH database runtime')
     }
-    const state = await ensureDatabaseRuntime(instance)
+    const candidateReceipt = process.env.INKCRE_E2E_CORE_CANDIDATE
+    const coreCandidate = candidateReceipt === undefined ? undefined : JSON.parse(candidateReceipt)
+    const state = await ensureDatabaseRuntime(instance, { coreCandidate })
     credentials = await runtimeCredentials(instance)
     await waitForRuntime(state)
     console.log(

@@ -33,6 +33,7 @@
     "check:workspace": "node scripts/check-workspace-contract.mjs",
     "check:package": "node scripts/check-package-contract.mjs",
     "test:e2e": "pnpm test:e2e:web && pnpm test:e2e:webext",
+    "test:e2e:core": "node scripts/test-e2e-from-core.mjs",
     "test:e2e:web": "node scripts/test-e2e.mjs",
     "test:e2e:webext": "node scripts/test-webext-e2e.mjs",
     "verify:twitter": "playwright test --config scripts/tests/twitter-acceptance.config.ts",

@@ -140,7 +140,7 @@ descriptor 失败应先核对 `svc.local.json` 指向的 owner 与 `runtime.json
 owner 已保存的 readiness 一致；当前 Python 工作树是否已收敛，仍应在 owner 仓运行同一 status 命令确认
 `source_matches`。不要用 stop／reset 修复连接或候选错配，它们可能删除已有数据。
 
-`pnpm doctor` 由已安装的 `svc status` 判断 SVC 配置有效性，不另行固定旧 schema／corpus 版本。
+`pnpm run doctor` 由已安装的 `svc status` 判断 SVC 配置有效性，不另行固定旧 schema／corpus 版本。
 doctor 的 provider 检查不代表服务已就绪；业务验收前仍需检查上述 runtime probe。
 
 The checked database projection records the contract revision intentionally adopted by this
@@ -151,10 +151,22 @@ image to verify compatibility at its own browser boundary. The runner prints the
 revision, schema digest, contract revision, and migration head that it actually started. A breaking
 contract revision requires the coordinated producer-first migration defined by the shared contract.
 
-To verify a different Core candidate locally, set `INKCRE_CORE_IMAGE` to its published digest or to
-the full ID (`sha256:…`) of an image already built on the selected Docker daemon. Then run
-`pnpm test:e2e:web` or `pnpm test:e2e:webext`. Use the printed source and migration head to confirm
-the candidate under test. Both commands require an owned `local` or `ssh` database runtime.
+From the TypeScript worktree, run `pnpm test:e2e:core <path-to-impl-py-worktree>` to build one
+schema-bearing image from the selected Python worktree and run both browser suites, each with
+its own database. Use `web` or `webext` as the second argument to select a single suite. Additional
+arguments after the suite name go to Playwright. Stage new producer source files before running
+the command. The runner verifies the producer's Docker daemon and embedded schema manifest
+before starting a browser database. A Docker SSH context using a single local SSH host alias
+can be selected directly. For other SSH configurations, use the existing SSH provider settings
+and point the Docker CLI at the same daemon.
+
+For a pushed candidate, dispatch **App checks** on the TypeScript ref and supply the full
+`impl-py` commit as `core_revision`. The source acceptance job runs the same command.
+
+To reuse an existing candidate, set `INKCRE_CORE_IMAGE` to its published digest or its full
+local image ID (`sha256:…`) and run `pnpm test:e2e:web` or `pnpm test:e2e:webext`.
+For normal interactive development, attach to a running Python worktree using the
+`external` descriptor described above.
 
 尚未发布的候选 Core 可用 `pnpm contract:sync --image sha256:<完整的本地镜像 ID>` 生成投影，再用相同参数追加
 `--check` 核对。镜像必须已存在于所选 local/ssh Docker daemon，工具核对 ID 并使用同一不可变镜像创建、清理
