@@ -11,9 +11,9 @@ function run(command, args, options = {}) {
   })
 }
 
-run('pnpm', ['--filter', '@inkcre/core', 'build'])
-run('pnpm', ['--filter', '@inkcre/webext', 'build'])
 await withE2eDatabase('webext', (state, jwtSecret) => {
+  run('pnpm', ['--filter', '@inkcre/core', 'build'])
+  run('pnpm', ['--filter', '@inkcre/webext', 'build'])
   run(
     'pnpm',
     ['exec', 'playwright', 'test', '--project', 'browser-extension', ...process.argv.slice(2)],
