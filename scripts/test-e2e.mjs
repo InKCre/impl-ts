@@ -17,8 +17,22 @@ async function publishRegistryFixture() {
   }
   const deliveryDirectory = await mkdtemp(join(tmpdir(), 'inkcre-mf-acceptance-'))
   try {
-    const git = (args) => execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim()
-    const revision = git(['stash', 'create', 'InKCre MF candidate']) || git(['rev-parse', 'HEAD'])
+    const git = (args) =>
+      execFileSync('git', args, {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'inherit'],
+      }).trim()
+    const snapshot = git([
+      '-c',
+      'user.name=InKCre acceptance',
+      '-c',
+      'user.email=acceptance@inkcre.invalid',
+      'stash',
+      'create',
+      'InKCre MF candidate',
+    ])
+    const revision = snapshot || git(['rev-parse', 'HEAD'])
     const options = {
       workspace: repoRoot,
       deliveryDirectory,
