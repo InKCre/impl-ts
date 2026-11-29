@@ -14,6 +14,7 @@ import {
   validateCoreReleaseConfig,
 } from './core-release-lib.mjs'
 import {
+  assertLocalDatabaseAccess,
   closeDatabaseAccess,
   databaseAccessReady,
   openDatabaseAccess,
@@ -190,6 +191,9 @@ export async function runtimeState(instance, { create = false } = {}) {
   const configuredProvider = resolveDatabaseProviderConfig()
   if (configuredProvider.kind === 'external') {
     return externalRuntimeState(instance, configuredProvider)
+  }
+  if (create && configuredProvider.kind === 'local') {
+    assertLocalDatabaseAccess(configuredProvider)
   }
 
   const directory = runtimeDirectory(instance)

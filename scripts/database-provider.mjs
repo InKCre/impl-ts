@@ -321,6 +321,19 @@ export function runDatabaseDocker(provider, args, options = {}) {
   }
 }
 
+export function assertLocalDatabaseAccess(provider) {
+  const endpoint = runDatabaseDocker(
+    provider,
+    ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+    { timeout: 5000 }
+  )
+  if (endpoint.startsWith('ssh://')) {
+    throw new Error(
+      'The local database provider cannot reach ports published by an SSH Docker context. Use INKCRE_DATABASE_PROVIDER=ssh with INKCRE_DATABASE_SSH_TARGET, or select a local Docker context.'
+    )
+  }
+}
+
 export function readExternalDatabaseDescriptor(provider) {
   const descriptor = JSON.parse(readFileSync(provider.descriptor, 'utf8'))
   if (descriptor.owner_repository !== 'InKCre/impl-py') {
@@ -369,6 +382,7 @@ export function diagnoseDatabaseProvider(provider) {
     }
   }
   if (provider.kind === 'local') {
+    assertLocalDatabaseAccess(provider)
     const engine = execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
       cwd: repoRoot,
       encoding: 'utf8',
