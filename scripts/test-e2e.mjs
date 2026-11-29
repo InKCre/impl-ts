@@ -1,6 +1,43 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { availablePort, compose, repoRoot } from './database-runtime-lib.mjs'
 import { withE2eDatabase } from './e2e-database.mjs'
+import { captureCandidates, publishCandidates } from './publish-first-party-extensions.mjs'
+
+const registryOrigin = process.env.INKCRE_E2E_REGISTRY_ORIGIN
+const registryToken = process.env.INKCRE_E2E_REGISTRY_TOKEN
+delete process.env.INKCRE_E2E_REGISTRY_TOKEN
+
+async function publishRegistryFixture() {
+  if (!registryOrigin) return
+  if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/.test(registryOrigin) || !registryToken) {
+    throw new Error('MF acceptance requires the isolated loopback Registry and its fixture token')
+  }
+  const deliveryDirectory = await mkdtemp(join(tmpdir(), 'inkcre-mf-acceptance-'))
+  try {
+    const options = {
+      workspace: repoRoot,
+      deliveryDirectory,
+      registryUrl: registryOrigin,
+      provenance: {
+        source_repository: 'https://github.com/InKCre/impl-ts',
+        source_revision: execFileSync('git', ['rev-parse', 'HEAD'], {
+          cwd: repoRoot,
+          encoding: 'utf8',
+        }).trim(),
+      },
+    }
+    const plan = await captureCandidates({ ...options, extensionDirectories: new Set(['github']) })
+    if (plan.candidates.length !== 1 || plan.candidates[0].name !== 'inkcre/github') {
+      throw new Error('The empty Registry must receive exactly one GitHub MF Release')
+    }
+    await publishCandidates({ ...options, token: registryToken })
+  } finally {
+    await rm(deliveryDirectory, { recursive: true, force: true })
+  }
+}
 
 function run(command, args, options = {}) {
   return execFileSync(command, args, {
@@ -44,6 +81,7 @@ await withE2eDatabase('web', async (state, jwtSecret) => {
 
   run('pnpm', ['--filter', '@inkcre/web', 'build-only'])
   run('pnpm', ['--filter', '@inkcre/ext-github...', 'build'])
+  await publishRegistryFixture()
   const webPort = await availablePort()
   const webUrl = `http://127.0.0.1:${webPort}/`
   const preview = spawn(

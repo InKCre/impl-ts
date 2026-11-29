@@ -5,23 +5,38 @@ import { readJson, localDocker } from './core-release-lib.mjs'
 import { configureOwnedCandidateProvider, runDatabaseDocker } from './database-provider.mjs'
 
 const args = process.argv.slice(2)
+const registryMode = args[0] === '--registry'
+if (registryMode) args.shift()
 const reuseReceipt = args[0] === '--core-receipt'
 if (reuseReceipt) args.shift()
-const [source, lane = 'both', ...filters] = args
+const [source, lane = registryMode ? 'web' : 'both', ...filters] = args
 const laneScripts = {
   web: 'scripts/test-e2e.mjs',
   webext: 'scripts/test-webext-e2e.mjs',
 }
-const usage =
-  'Usage: pnpm test:e2e:core <impl-py worktree|--core-receipt path> [web|webext|both] [-- Playwright args]'
+const usage = registryMode
+  ? 'Usage: pnpm test:e2e:registry <impl-py worktree|--core-receipt path> (via ext-reg registry:verify-browser)'
+  : 'Usage: pnpm test:e2e:core <impl-py worktree|--core-receipt path> [web|webext|both] [-- Playwright args]'
 if (!reuseReceipt && (source === '--help' || source === '-h')) {
   console.log(usage)
   process.exit(0)
 }
-if (!source || source.startsWith('--') || (lane !== 'both' && !Object.hasOwn(laneScripts, lane))) {
+if (
+  !source ||
+  source.startsWith('--') ||
+  (registryMode && args.length !== 1) ||
+  (lane !== 'both' && !Object.hasOwn(laneScripts, lane))
+) {
   console.error(usage)
   process.exit(2)
 }
+if (
+  registryMode &&
+  (!process.env.INKCRE_E2E_REGISTRY_ORIGIN || !process.env.INKCRE_E2E_REGISTRY_TOKEN)
+) {
+  throw new Error('Start the isolated Registry with ext-reg: pdm run registry:verify-browser')
+}
+const { INKCRE_E2E_REGISTRY_TOKEN: registryToken, ...buildEnvironment } = process.env
 
 const provider = configureOwnedCandidateProvider()
 let receipt
@@ -33,6 +48,7 @@ if (reuseReceipt) {
     execFileSync('pdm', pdmArgs, {
       cwd: sourceDirectory,
       encoding: 'utf8',
+      env: buildEnvironment,
       stdio: ['ignore', 'pipe', 'inherit'],
     })
   if (!Object.hasOwn(JSON.parse(pdm(['run', '--json'])), 'core:candidate')) {
@@ -54,10 +70,19 @@ if (reuseReceipt) {
   console.log(`[core-candidate] Reuse with --core-receipt ${JSON.stringify(savedReceipt)}`)
 }
 
-const playwrightArgs = filters[0] === '--' ? filters.slice(1) : filters
+const playwrightArgs = registryMode
+  ? ['--grep', 'GitHub MF']
+  : filters[0] === '--'
+    ? filters.slice(1)
+    : filters
 for (const script of lane === 'both' ? Object.values(laneScripts) : [laneScripts[lane]]) {
   const result = spawnSync(process.execPath, [script, ...playwrightArgs], {
-    env: { ...process.env, INKCRE_E2E_CORE_CANDIDATE: JSON.stringify(receipt) },
+    env: {
+      ...process.env,
+      INKCRE_E2E_CORE_CANDIDATE: JSON.stringify(receipt),
+      INKCRE_E2E_REGISTRY_ORIGIN: registryMode ? process.env.INKCRE_E2E_REGISTRY_ORIGIN : undefined,
+      INKCRE_E2E_REGISTRY_TOKEN: registryMode ? registryToken : undefined,
+    },
     stdio: 'inherit',
   })
   if (result.error) throw result.error
