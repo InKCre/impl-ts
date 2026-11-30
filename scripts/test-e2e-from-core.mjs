@@ -1,78 +1,88 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { resolve } from 'node:path'
-import { localDocker } from './core-release-lib.mjs'
-import {
-  assertLocalDatabaseAccess,
-  resolveDatabaseProviderConfig,
-  runDatabaseDocker,
-} from './database-provider.mjs'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { readJson, localDocker } from './core-release-lib.mjs'
+import { configureOwnedCandidateProvider, runDatabaseDocker } from './database-provider.mjs'
 
-const [source, lane = 'both', ...filters] = process.argv.slice(2)
+const args = process.argv.slice(2)
+const registryMode = args[0] === '--registry'
+if (registryMode) args.shift()
+const reuseReceipt = args[0] === '--core-receipt'
+if (reuseReceipt) args.shift()
+const [source, lane = registryMode ? 'web' : 'both', ...filters] = args
 const laneScripts = {
   web: 'scripts/test-e2e.mjs',
   webext: 'scripts/test-webext-e2e.mjs',
 }
-if (source === '--help' || source === '-h') {
-  console.log('Usage: pnpm test:e2e:core <impl-py worktree> [web|webext|both] [Playwright args]')
+const usage = registryMode
+  ? 'Usage: pnpm test:e2e:registry <impl-py worktree|--core-receipt path> (via ext-reg registry:verify-browser)'
+  : 'Usage: pnpm test:e2e:core <impl-py worktree|--core-receipt path> [web|webext|both] [-- Playwright args]'
+if (!reuseReceipt && (source === '--help' || source === '-h')) {
+  console.log(usage)
   process.exit(0)
 }
-if (!source || (lane !== 'both' && !Object.hasOwn(laneScripts, lane))) {
-  console.error('Usage: pnpm test:e2e:core <impl-py worktree> [web|webext|both] [Playwright args]')
+if (
+  !source ||
+  source.startsWith('--') ||
+  (registryMode && args.length !== 1) ||
+  (lane !== 'both' && !Object.hasOwn(laneScripts, lane))
+) {
+  console.error(usage)
   process.exit(2)
 }
-
-const sourceDirectory = resolve(source)
-const sourceOrigin = JSON.parse(
-  execFileSync('pdm', ['run', '--json'], {
-    cwd: sourceDirectory,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-)
-if (!Object.hasOwn(sourceOrigin, 'core:candidate')) {
-  throw new Error(`Core worktree does not declare the core:candidate task: ${sourceDirectory}`)
+if (
+  registryMode &&
+  (!process.env.INKCRE_E2E_REGISTRY_ORIGIN || !process.env.INKCRE_E2E_REGISTRY_TOKEN)
+) {
+  throw new Error('Start the isolated Registry with ext-reg: pdm run registry:verify-browser')
 }
+const { INKCRE_E2E_REGISTRY_TOKEN: registryToken, ...buildEnvironment } = process.env
 
-let provider = resolveDatabaseProviderConfig()
-if (provider.kind === 'external' && process.env.INKCRE_E2E_DATABASE_PROVIDER) {
-  process.env.INKCRE_DATABASE_PROVIDER = process.env.INKCRE_E2E_DATABASE_PROVIDER
-  provider = resolveDatabaseProviderConfig()
-  if (provider.kind === 'external') {
-    throw new Error('Browser acceptance requires an owned local or SSH database runtime')
+const provider = configureOwnedCandidateProvider()
+let receipt
+if (reuseReceipt) {
+  receipt = await readJson(resolve(source))
+} else {
+  const sourceDirectory = resolve(source)
+  const pdm = (pdmArgs) =>
+    execFileSync('pdm', pdmArgs, {
+      cwd: sourceDirectory,
+      encoding: 'utf8',
+      env: buildEnvironment,
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+  if (!Object.hasOwn(JSON.parse(pdm(['run', '--json'])), 'core:candidate')) {
+    throw new Error(`Core worktree does not declare the core:candidate task: ${sourceDirectory}`)
   }
-}
-if (provider.kind !== 'ssh') {
-  const endpoint =
-    (!process.env.DOCKER_CONTEXT && process.env.DOCKER_HOST) ||
-    localDocker(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
-  // The SSH provider also makes loopback ports reachable by the browser.
-  const target = endpoint.match(/^ssh:\/\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})$/)?.[1]
-  if (target && (!process.env.INKCRE_DATABASE_PROVIDER || provider.kind === 'external')) {
-    process.env.INKCRE_DATABASE_PROVIDER = 'ssh'
-    process.env.INKCRE_DATABASE_SSH_TARGET = target
-  } else if (provider.kind === 'external') {
-    process.env.INKCRE_DATABASE_PROVIDER = 'local'
+  const idCommand = ['info', '--format', '{{.ID}}']
+  const sourceDaemon = localDocker(idCommand)
+  if (!sourceDaemon || runDatabaseDocker(provider, idCommand) !== sourceDaemon) {
+    throw new Error(
+      'Select the same Docker daemon for the Core build and the TypeScript database provider'
+    )
   }
-  provider = resolveDatabaseProviderConfig()
-}
-if (provider.kind === 'local') assertLocalDatabaseAccess(provider)
-const idCommand = ['info', '--format', '{{.ID}}']
-const sourceDaemon = localDocker(idCommand)
-if (!sourceDaemon || runDatabaseDocker(provider, idCommand) !== sourceDaemon) {
-  throw new Error(
-    'Select the same Docker daemon for the Core build and the TypeScript database provider'
-  )
+  receipt = JSON.parse(pdm(['run', 'core:candidate']))
+  const evidence = resolve('test-results/core-candidates')
+  await mkdir(evidence, { recursive: true })
+  const directory = await mkdtemp(join(evidence, 'candidate-'))
+  const savedReceipt = join(directory, 'core-receipt.json')
+  await writeFile(savedReceipt, `${JSON.stringify(receipt, null, 2)}\n`)
+  console.log(`[core-candidate] Reuse with --core-receipt ${JSON.stringify(savedReceipt)}`)
 }
 
-const receipt = execFileSync('pdm', ['run', 'core:candidate'], {
-  cwd: sourceDirectory,
-  encoding: 'utf8',
-  stdio: ['ignore', 'pipe', 'inherit'],
-})
+const playwrightArgs = registryMode
+  ? ['--grep', 'GitHub MF']
+  : filters[0] === '--'
+    ? filters.slice(1)
+    : filters
 for (const script of lane === 'both' ? Object.values(laneScripts) : [laneScripts[lane]]) {
-  const args = filters[0] === '--' ? filters.slice(1) : filters
-  const result = spawnSync(process.execPath, [script, ...args], {
-    env: { ...process.env, INKCRE_E2E_CORE_CANDIDATE: receipt.trim() },
+  const result = spawnSync(process.execPath, [script, ...playwrightArgs], {
+    env: {
+      ...process.env,
+      INKCRE_E2E_CORE_CANDIDATE: JSON.stringify(receipt),
+      INKCRE_E2E_REGISTRY_ORIGIN: registryMode ? process.env.INKCRE_E2E_REGISTRY_ORIGIN : undefined,
+      INKCRE_E2E_REGISTRY_TOKEN: registryMode ? registryToken : undefined,
+    },
     stdio: 'inherit',
   })
   if (result.error) throw result.error

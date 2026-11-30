@@ -334,6 +334,38 @@ export function assertLocalDatabaseAccess(provider) {
   }
 }
 
+export function configureOwnedCandidateProvider() {
+  let provider = resolveDatabaseProviderConfig()
+  if (provider.kind === 'external' && process.env.INKCRE_E2E_DATABASE_PROVIDER) {
+    process.env.INKCRE_DATABASE_PROVIDER = process.env.INKCRE_E2E_DATABASE_PROVIDER
+    provider = resolveDatabaseProviderConfig()
+    if (provider.kind === 'external') {
+      throw new Error('Candidate verification requires an owned local or SSH database runtime')
+    }
+  }
+  if (provider.kind === 'ssh') return provider
+
+  const endpoint =
+    (!process.env.DOCKER_CONTEXT && process.env.DOCKER_HOST) ||
+    runDatabaseDocker({ kind: 'local' }, [
+      'context',
+      'inspect',
+      '--format',
+      '{{.Endpoints.docker.Host}}',
+    ])
+  // The SSH provider also makes loopback ports reachable by consumer processes.
+  const target = endpoint.match(/^ssh:\/\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})$/)?.[1]
+  if (target && (!process.env.INKCRE_DATABASE_PROVIDER || provider.kind === 'external')) {
+    process.env.INKCRE_DATABASE_PROVIDER = 'ssh'
+    process.env.INKCRE_DATABASE_SSH_TARGET = target
+  } else if (provider.kind === 'external') {
+    process.env.INKCRE_DATABASE_PROVIDER = 'local'
+  }
+  provider = resolveDatabaseProviderConfig()
+  if (provider.kind === 'local') assertLocalDatabaseAccess(provider)
+  return provider
+}
+
 export function readExternalDatabaseDescriptor(provider) {
   const descriptor = JSON.parse(readFileSync(provider.descriptor, 'utf8'))
   if (descriptor.owner_repository !== 'InKCre/impl-py') {

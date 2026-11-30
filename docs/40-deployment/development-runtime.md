@@ -40,6 +40,14 @@ URLs in ignored `svc.local.json`; these are host facts, not repository defaults.
 
 ## Joint Development Lanes
 
+Run `pnpm dev --core-source ../impl-py` to develop against a specific Python worktree.
+Select a Python worktree with the `database` SVC target. The command asks that owner to
+converge its database and opens an isolated Chromium session connected to its PostgREST.
+It reports the Core worktree, source fingerprint, and migration after the Web App reads
+Peer data. Install Chromium once with `pnpm exec playwright install chromium`.
+Use `--headless` to verify the connection and close the browser automatically.
+Close the browser to end the session. The Python worktree owns its database lifecycle.
+
 `pnpm dev:all` runs the web Host with local Extension remotes. A missing remote output is built in a
 separate process before mounting because Module Federation virtual modules are package-local; the
 Host Vite process must not absorb a producer build. Producer playgrounds remain isolated lifecycle
@@ -163,15 +171,23 @@ and point the Docker CLI at the same daemon.
 For a pushed candidate, dispatch **App checks** on the TypeScript ref and supply the full
 `impl-py` commit as `core_revision`. The source acceptance job runs the same command.
 
-To reuse an existing candidate, set `INKCRE_CORE_IMAGE` to its published digest or its full
-local image ID (`sha256:…`) and run `pnpm test:e2e:web` or `pnpm test:e2e:webext`.
+An initial worktree run prints the path to its Core receipt before launching Playwright.
+For another run on that Docker daemon, pass the same receipt to the browser or type
+generation command:
+
+```sh
+pnpm test:e2e:core --core-receipt ./core-receipt.json webext
+pnpm contract:check --core-receipt ./core-receipt.json
+pnpm contract:sync --core-receipt ./core-receipt.json
+```
+
+The Core receipt identifies the image to reuse. Each command still owns a fresh database.
+For a published digest, use `INKCRE_CORE_IMAGE` with either browser lane directly.
 For normal interactive development, attach to a running Python worktree using the
 `external` descriptor described above.
 
-尚未发布的候选 Core 可用 `pnpm contract:sync --image sha256:<完整的本地镜像 ID>` 生成投影，再用相同参数追加
-`--check` 核对。镜像必须已存在于所选 local/ssh Docker daemon，工具核对 ID 并使用同一不可变镜像创建、清理
-独占的 typegen 数据库，不接受可移动 tag，也不会拉取本地 ID。此入口不支持 external provider；需选择构建候选的
-同一 provider。`contracts/core-release.json` 仍只接纳已发布的 GHCR digest，本地生成不能代替发布产物验收。
+类型生成也可用 `--image` 显式指定完整本地镜像 ID 或发布摘要。选择一个拥有独立数据库的 local/ssh provider。
+`contracts/core-release.json` 的准入使用已发布的 GHCR digest。
 
 ## Operator Commands
 

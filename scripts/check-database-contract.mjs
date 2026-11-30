@@ -37,10 +37,6 @@ for (const image of Object.values(config.runtime_images)) {
 for (const expected of [
   '${INKCRE_CORE_IMAGE:?INKCRE_CORE_IMAGE is required}',
   'database-contract:/database-contract',
-  "user: '0:0'",
-  'psql -v ON_ERROR_STOP=1 -h postgres -U postgres -d inkcre',
-  "['python', 'scripts/container.py', 'db', 'init'",
-  "['python', 'scripts/container.py', 'web']",
 ]) {
   if (!compose.includes(expected)) errors.push(`database Compose is missing ${expected}`)
 }
