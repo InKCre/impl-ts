@@ -18,6 +18,12 @@ const router = createRouter({
       redirect: '/',
     },
     {
+      path: '/info-base/index',
+      name: 'LexicalIndex',
+      component: () => import('@/views/info-base/index/index.vue'),
+      meta: { titleKey: 'infoBase.lexicalIndex.title' },
+    },
+    {
       path: '/info-base/list/blocks/:block/content',
       name: 'InfoBaseListSolvedContent',
       component: () => import('@/views/info-base/list/list.vue'),

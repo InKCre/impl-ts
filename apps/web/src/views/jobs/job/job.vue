@@ -1,12 +1,21 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAsyncState, useIntervalFn } from '@vueuse/core'
-import { InkLoading, InkButton, InkField, InkSkeleton } from '@inkcre/ui-web'
+import { InkSkeleton } from '@inkcre/ui-web'
+import JobStatusBadge from '../JobStatusBadge.vue'
 import LogsViewer from '@/components/obsrv/LogsViewer/LogsViewer.vue'
 import { formatTypeId } from '@/utils/format'
-import { APIError, Job, JobStatus, Source, telemetryDiagnosticsUrl } from '@inkcre/core'
+import {
+  APIError,
+  Job,
+  JobStatus,
+  Source,
+  telemetryDiagnosticsUrl,
+  LEXICAL_INDEX_JOB_TYPES,
+  LexicalIndexReportSchema,
+} from '@inkcre/core'
 import dayjs from 'dayjs'
 
 const route = useRoute()
@@ -61,21 +70,23 @@ const jobFailureDetails = computed(() => {
   return typeof error === 'string' ? error : null
 })
 
-const statusColor = computed(() => {
-  if (!job.value) return ''
-  switch (job.value.status) {
-    case JobStatus.PENDING:
-      return 'status--pending'
-    case JobStatus.RUNNING:
-      return 'status--running'
-    case JobStatus.FINISHED:
-      return 'status--finished'
-    case JobStatus.FAILED:
-      return 'status--failed'
-    default:
-      return ''
-  }
+const operation = computed(() => {
+  if (job.value?.type === LEXICAL_INDEX_JOB_TYPES.maintain) return 'maintain'
+  if (job.value?.type === LEXICAL_INDEX_JOB_TYPES.rebuild) return 'rebuild'
+  return null
 })
+const report = computed(() => {
+  if (!operation.value || job.value?.status !== JobStatus.FINISHED) return null
+  const parsed = LexicalIndexReportSchema.safeParse(job.value.state)
+  return parsed.success ? parsed.data : null
+})
+const showLogs = ref(false)
+const indexContext = computed(() => route.query.from === 'lexical-index' || !!operation.value)
+const searchQuery = computed(() => ({ q: route.query.q, mode: route.query.mode }))
+
+function updateLogsVisibility(event: Event) {
+  showLogs.value = (event.currentTarget as HTMLDetailsElement).open
+}
 
 // --- methods ---
 const formatDate = (date: Date | null) => {
@@ -107,6 +118,7 @@ watch(
   jobId,
   () => {
     job.value = null
+    showLogs.value = false
     void refetchJob()
   },
   { immediate: true }
@@ -114,124 +126,167 @@ watch(
 </script>
 
 <template>
-  <main class="job-view" :aria-label="`${t('navigation.job')} #${jobId}`">
-    <div
-      v-if="jobLoading && !job"
-      class="job-view__metadata"
-      role="status"
-      :aria-label="t('common.loading')"
-    >
-      <InkSkeleton style="width: 45%; height: 1.5rem" />
-      <div v-for="index in 6" :key="index" class="job-view__skeleton-row">
-        <InkSkeleton style="width: 25%" />
-        <InkSkeleton style="width: 65%" />
+  <main class="task-flow job-view" :aria-label="`${t('navigation.job')} #${jobId}`">
+    <div class="task-flow__container">
+      <RouterLink
+        v-if="indexContext"
+        class="flow-link task-flow__back"
+        :to="{ name: 'LexicalIndex', query: searchQuery }"
+      >
+        <span class="i-mdi-arrow-left" aria-hidden="true" />
+        {{ t('infoBase.lexicalIndex.title') }}
+      </RouterLink>
+
+      <div
+        v-if="jobLoading && !job"
+        class="flow-message"
+        role="status"
+        :aria-label="t('common.loading')"
+      >
+        <InkSkeleton style="width: 42%; height: 1.5rem" />
       </div>
-    </div>
-    <div v-if="jobError" class="job-view__error" role="alert">
-      <span>{{ jobMissing ? t('job.notFound') : t('job.loadFailed') }}</span>
-      <details v-if="!jobMissing">
-        <summary>{{ t('common.errorDetails') }}</summary>
-        <p>{{ jobError instanceof Error ? jobError.message : String(jobError) }}</p>
-      </details>
-      <InkButton
-        :text="t('common.retry')"
-        :is-loading="jobLoading"
-        :disabled="jobLoading"
-        @click="refetchJob()"
-      />
-      <InkButton :text="t('common.back')" theme="subtle" size="sm" @click="$router.back()" />
-    </div>
-    <!-- Content -->
-    <template v-if="job && !jobMissing">
-      <!-- Left Section: Metadata -->
-      <section class="job-view__metadata">
-        <div class="metadata__header">
-          <h1 class="metadata__title">{{ t('navigation.job') }} #{{ job.id }}</h1>
+      <div v-if="jobError" class="flow-message flow-message--error" role="alert">
+        <h2>{{ jobMissing ? t('job.notFound') : t('job.loadFailed') }}</h2>
+        <details v-if="!jobMissing">
+          <summary>{{ t('common.errorDetails') }}</summary>
+          <p>{{ jobError instanceof Error ? jobError.message : String(jobError) }}</p>
+        </details>
+        <div class="job-view__actions">
+          <button class="flow-button" type="button" :disabled="jobLoading" @click="refetchJob()">
+            {{ t('common.retry') }}
+          </button>
+          <button v-if="!indexContext" class="flow-button" type="button" @click="$router.back()">
+            {{ t('common.back') }}
+          </button>
         </div>
+      </div>
 
-        <p class="metadata__notice">{{ t('job.submissionSaved') }}</p>
-
-        <InkField :label="t('job.jobId')">
-          <span class="metadata__value">{{ job.id }}</span>
-        </InkField>
-
-        <a
-          v-if="telemetryDiagnosticsUrl"
-          :href="telemetryDiagnosticsUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          >{{ t('job.openDiagnostics') }}</a
-        >
-
-        <InkField :label="t('job.currentStatus')">
-          <div class="flex items-center gap-2" :aria-busy="jobLoading">
-            <span class="metadata__value" :class="statusColor">
-              {{ job.status }}
-            </span>
-            <InkLoading v-if="jobLoading" variant="spinner" size="xs" aria-hidden="true" />
+      <template v-if="job && !jobMissing">
+        <header class="job-hero">
+          <div>
+            <p v-if="operation" class="job-hero__id">
+              {{ t('infoBase.lexicalIndex.job', { id: job.id }) }}
+            </p>
+            <h1 class="task-flow__title">
+              {{
+                operation
+                  ? t(`infoBase.lexicalIndex.${operation}`)
+                  : `${t('navigation.job')} #${job.id}`
+              }}
+            </h1>
           </div>
-        </InkField>
+          <JobStatusBadge :status="job.status" />
+        </header>
 
-        <InkField :label="t('job.source')">
-          <InkLoading
-            v-if="sourceLoading"
-            variant="spinner"
-            size="sm"
-            :label="t('common.loading')"
-          />
-          <div v-else-if="sourceError" class="metadata__value" role="alert">
-            <span>{{ t('job.sourceLoadFailed') }}</span>
-            <InkButton :text="t('common.retry')" size="sm" @click="refetchSource()" />
+        <p v-if="operation && job.status === JobStatus.PENDING" class="task-flow__lead">
+          {{ t('infoBase.lexicalIndex.waiting') }}
+        </p>
+        <p v-else-if="operation && isRunning" class="task-flow__lead">
+          {{ t('job.indexRunning') }}
+        </p>
+
+        <section v-if="report" class="task-flow__box job-report" aria-labelledby="job-report-title">
+          <div class="job-report__header">
+            <h2 id="job-report-title">{{ t('job.batchResult') }}</h2>
+            <RouterLink
+              class="flow-link"
+              :to="{ name: 'InfoBaseListOverview', query: searchQuery }"
+            >
+              {{ t('infoBase.lexicalIndex.backToSearch') }}
+              <span class="i-mdi-arrow-right" aria-hidden="true" />
+            </RouterLink>
           </div>
-          <div v-else-if="source" class="metadata__value">
-            <div class="source-info">
-              <span class="source-info__type">{{ formatTypeId(source.type) }}</span>
-              <span class="source-info__nickname">{{ source.nickname }}</span>
-              <span class="source-info__id">#{{ source.id }}</span>
+          <dl class="job-report__counts">
+            <div>
+              <dt>{{ t('job.indexedCount') }}</dt>
+              <dd>{{ report.indexed }}</dd>
             </div>
+            <div>
+              <dt>{{ t('job.unavailableCount') }}</dt>
+              <dd>{{ report.unavailable }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('job.failedCount') }}</dt>
+              <dd>{{ report.failed }}</dd>
+            </div>
+          </dl>
+          <p v-if="report.next_after_block">{{ t('infoBase.lexicalIndex.more') }}</p>
+        </section>
+
+        <section class="task-flow__box job-facts" aria-labelledby="job-facts-title">
+          <h2 id="job-facts-title">{{ t('job.execution') }}</h2>
+          <dl class="job-facts__timeline">
+            <div>
+              <dt>{{ t('job.createdAt') }}</dt>
+              <dd>{{ formatDate(job.created_at) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('job.startedAt') }}</dt>
+              <dd>{{ formatDate(job.started_at) }}</dd>
+            </div>
+            <div>
+              <dt>{{ t('job.closedAt') }}</dt>
+              <dd>{{ formatDate(job.closed_at) }}</dd>
+            </div>
+          </dl>
+          <div v-if="typeof job.parameters.source === 'number'" class="job-facts__source">
+            <h3>{{ t('job.source') }}</h3>
+            <InkSkeleton v-if="sourceLoading" style="width: 35%" />
+            <div v-else-if="sourceError" role="alert">
+              <p>{{ t('job.sourceLoadFailed') }}</p>
+              <button class="flow-button" type="button" @click="refetchSource()">
+                {{ t('common.retry') }}
+              </button>
+            </div>
+            <RouterLink
+              v-else-if="source"
+              class="flow-link"
+              :to="{ name: 'Source', params: { id: source.id } }"
+            >
+              {{ source.nickname || formatTypeId(source.type) }} · #{{ source.id }}
+            </RouterLink>
+            <p v-else>{{ t('job.sourceNotFound') }}</p>
           </div>
-          <span v-else class="metadata__value">
-            {{ t('job.sourceNotFound') }}
-          </span>
-        </InkField>
+        </section>
 
-        <InkField :label="t('job.createdAt')">
-          <span class="metadata__value">{{ formatDate(job.created_at) }}</span>
-        </InkField>
-
-        <InkField :label="t('job.startedAt')">
-          <span class="metadata__value">{{ formatDate(job.started_at) }}</span>
-        </InkField>
-
-        <InkField :label="t('job.closedAt')">
-          <span class="metadata__value">{{ formatDate(job.closed_at) }}</span>
-        </InkField>
-
-        <InkField v-if="jobFailureDetails !== null" :label="t('common.errorDetails')">
-          <pre class="metadata__value" :aria-label="t('common.errorDetails')">{{
+        <section v-if="jobFailureDetails !== null" class="flow-message flow-message--error">
+          <h2>{{ t('common.errorDetails') }}</h2>
+          <pre class="job-view__raw" :aria-label="t('common.errorDetails')">{{
             jobFailureDetails
           }}</pre>
-        </InkField>
+        </section>
 
-        <InkField :label="t('job.state')">
-          <pre class="metadata__value" :aria-label="t('job.state')">{{ formattedState }}</pre>
-        </InkField>
-      </section>
+        <details class="task-flow__box job-disclosure" :open="!operation">
+          <summary>{{ t('job.state') }}</summary>
+          <pre class="job-view__raw" :aria-label="t('job.state')">{{ formattedState }}</pre>
+        </details>
 
-      <!-- Right Section: Logs -->
-      <section class="job-view__logs">
-        <h2 class="job-view__logs__title">{{ t('observability.records') }}</h2>
-        <LogsViewer
-          v-if="job"
-          class="flex-1 w-full"
-          :job-id="job.id"
-          :created-at="job.created_at.toISOString()"
-          :closed-at="job.closed_at?.toISOString()"
-          :enable-polling="enableLogsPolling"
-          :polling-interval="pollingInterval"
-        />
-      </section>
-    </template>
+        <details
+          class="task-flow__box job-disclosure"
+          :open="!operation"
+          @toggle="updateLogsVisibility"
+        >
+          <summary>{{ t('observability.records') }}</summary>
+          <a
+            v-if="telemetryDiagnosticsUrl"
+            class="flow-link"
+            :href="telemetryDiagnosticsUrl"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {{ t('job.openDiagnostics') }}
+          </a>
+          <LogsViewer
+            v-if="!operation || showLogs"
+            :job-id="job.id"
+            :created-at="job.created_at.toISOString()"
+            :closed-at="job.closed_at?.toISOString()"
+            :enable-polling="enableLogsPolling"
+            :polling-interval="pollingInterval"
+          />
+        </details>
+      </template>
+    </div>
   </main>
 </template>
 

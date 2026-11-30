@@ -2,14 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
-import {
-  InkButton,
-  InkDropdown,
-  InkForm,
-  InkInput,
-  InkPlaceholder,
-  InkSkeleton,
-} from '@inkcre/ui-web'
+import { InkButton, InkSkeleton } from '@inkcre/ui-web'
 import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
@@ -30,20 +23,14 @@ import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/Solved
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
-import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 
 const { t } = useI18n()
 const route = useRoute()
 const infoBaseRouter = getInfoBaseRouter()
 
 const input = ref('')
-const mode = ref<string | number>('lexical')
-const modeOptions = computed(() =>
-  ['lexical', 'semantic'].map((value) => ({
-    value,
-    label: t(`infoBase.list.modes.${value}`),
-  }))
-)
+const modes = ['lexical', 'semantic'] as const
+const mode = ref<(typeof modes)[number]>('lexical')
 type SemanticMatch = SemanticRetrievalResult['matches'][number]
 const semanticMatches = shallowRef<
   {
@@ -64,6 +51,14 @@ const routeQuery = computed(() => {
   return typeof value === 'string' ? value.trim() : ''
 })
 const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
+const indexLink = computed(() => ({
+  name: 'LexicalIndex',
+  query: {
+    q: input.value.trim() || undefined,
+    mode: mode.value === 'semantic' ? 'semantic' : undefined,
+  },
+}))
+const resultCount = computed(() => matches.value.length + semanticMatches.value.length)
 
 async function retrieve(query: string): Promise<void> {
   const current = ++generation
@@ -169,119 +164,159 @@ function refresh(): void {
 </script>
 
 <template>
-  <main class="info-base-list-view">
-    <!-- 首页（无 block/relation 参数）是搜索入口，不显示视图切换 tabs -->
-    <div
-      v-if="route.params.block || route.params.relation"
-      class="info-base-list-view__view-switch"
-    >
-      <InfoBaseViewTabs />
-    </div>
-    <header class="info-base-list-view__hero">
-      <h1>{{ t('infoBase.list.title') }}</h1>
-      <InkForm @submit="search">
-        <InkInput
-          v-model="input"
-          native-type="search"
-          :label="t('infoBase.list.searchLabel')"
-          :placeholder="t('infoBase.list.searchPlaceholder')"
-          autocomplete="off"
-        />
-        <InkDropdown v-model="mode" :label="t('infoBase.list.mode')" :options="modeOptions" />
-        <InkButton
-          :text="t('infoBase.list.search')"
-          theme="primary"
-          native-type="submit"
-          :is-loading="status === 'loading'"
-          :disabled="status === 'loading'"
-        />
-      </InkForm>
-      <LexicalIndexMaintenance />
-    </header>
-
-    <section class="info-base-list-view__results" aria-live="polite">
+  <main class="task-flow info-base-list-view">
+    <div class="task-flow__container info-base-list-view__body">
       <div
-        v-if="status === 'loading'"
-        class="info-base-list-view__skeletons"
-        :aria-label="t('common.loading')"
+        v-if="route.params.block || route.params.relation"
+        class="info-base-list-view__view-switch"
       >
-        <div
-          v-for="index in 3"
-          :key="index"
-          class="info-base-list-view__skeleton"
-          aria-hidden="true"
-        >
-          <InkSkeleton style="width: 40%" /><InkSkeleton style="width: 80%" />
-        </div>
+        <InfoBaseViewTabs />
       </div>
-      <InkPlaceholder
-        v-else-if="status === 'error'"
-        state="error"
-        :title="t(delegationUnavailable ? 'infoBase.list.unavailable' : 'infoBase.list.error')"
-        :description="error?.message"
-      >
-        <template #actions>
-          <InkButton :text="t('infoBase.list.retry')" theme="subtle" @click="refresh" />
-        </template>
-      </InkPlaceholder>
-      <InkPlaceholder
-        v-else-if="status === 'success' && matches.length === 0 && semanticMatches.length === 0"
-        :title="t('infoBase.list.empty', { query: routeQuery })"
-        :description="routeMode === 'lexical' ? t('infoBase.lexicalIndex.emptyHint') : undefined"
-      />
-      <ol v-else-if="matches.length" class="info-base-list-view__matches">
-        <li v-for="match in matches" :key="match.block.id">
-          <button type="button" class="info-base-list-view__match" @click="openResult(match)">
-            <span class="info-base-list-view__match-heading">
-              <strong>{{ match.label }}</strong>
-            </span>
-            <span v-if="match.description" class="info-base-list-view__evidence">{{
-              match.description
-            }}</span>
-            <span class="info-base-list-view__excerpt">{{ match.excerpt }}</span>
-            <span class="info-base-list-view__evidence">
-              <span>{{ t(`infoBase.list.evidence.${match.matches[0]!.evidence}`) }}</span>
-            </span>
-          </button>
-          <details class="info-base-list-view__match-details">
-            <summary>{{ t('common.details') }}</summary>
-            <div v-for="evidence in match.matches" :key="evidence.block.id">
-              <InkButton theme="subtle" size="sm" @click="inspect(evidence)">
-                #{{ evidence.block.id }} · {{ t(`infoBase.list.evidence.${evidence.evidence}`) }}
-              </InkButton>
-              <p>{{ evidence.excerpt }}</p>
-              <code>{{ evidence.block.resolver }}</code>
-              <span> · {{ formatRank(evidence.rank) }}</span>
-            </div>
-          </details>
-        </li>
-      </ol>
-      <ol v-else-if="semanticMatches.length" class="info-base-list-view__matches">
-        <li v-for="item in semanticMatches" :key="`${item.match.type}:${item.match.entity.id}`">
-          <button
-            type="button"
-            class="info-base-list-view__match"
-            @click="openSemantic(item.match)"
-          >
-            <strong>{{ item.match.type }}:{{ item.match.entity.id }}</strong>
-            <PreviewRenderer
-              v-if="item.resolver"
-              :resolver="item.resolver"
-              :solved-content="item.solvedContent"
+      <header class="info-base-list-view__hero">
+        <h1 class="task-flow__title">{{ t('infoBase.list.title') }}</h1>
+        <p class="task-flow__lead">{{ t('infoBase.list.lead') }}</p>
+
+        <form class="search-form" @submit.prevent="search">
+          <div class="search-form__field">
+            <span class="i-mdi-magnify" aria-hidden="true" />
+            <input
+              v-model="input"
+              type="search"
+              :aria-label="t('infoBase.list.searchLabel')"
+              :placeholder="t('infoBase.list.searchPlaceholder')"
+              autocomplete="off"
             />
-            <span v-else-if="item.match.type === 'relation'" class="info-base-list-view__excerpt">
-              #{{ item.match.entity.from_ }} → {{ item.match.entity.content.slice(0, 280) }} → #{{
-                item.match.entity.to_
-              }}
-            </span>
-            <span v-else>{{ t('infoBase.list.noPreview') }}</span>
-            <span class="info-base-list-view__evidence"
-              >{{ t('infoBase.list.score') }} · {{ formatRank(item.match.score) }}</span
+            <button
+              class="flow-button flow-button--primary"
+              type="submit"
+              :disabled="status === 'loading'"
             >
+              {{ t('infoBase.list.search') }}
+            </button>
+          </div>
+          <div class="search-form__controls">
+            <fieldset class="search-modes">
+              <legend class="flow-sr-only">{{ t('infoBase.list.mode') }}</legend>
+              <label v-for="option in modes" :key="option">
+                <input
+                  v-model="mode"
+                  class="flow-sr-only"
+                  name="info-base-search-mode"
+                  type="radio"
+                  :value="option"
+                />
+                <span>{{ t(`infoBase.list.modes.${option}`) }}</span>
+              </label>
+            </fieldset>
+            <RouterLink class="flow-link search-form__index" :to="indexLink">
+              <span class="i-mdi-database-outline" aria-hidden="true" />
+              {{ t('infoBase.lexicalIndex.title') }}
+              <span class="i-mdi-arrow-right" aria-hidden="true" />
+            </RouterLink>
+          </div>
+        </form>
+      </header>
+
+      <section v-if="status !== 'idle'" class="info-base-list-view__results" aria-live="polite">
+        <div
+          v-if="status === 'loading'"
+          class="info-base-list-view__skeletons"
+          role="status"
+          :aria-label="t('common.loading')"
+        >
+          <div
+            v-for="index in 3"
+            :key="index"
+            class="info-base-list-view__skeleton"
+            aria-hidden="true"
+          >
+            <InkSkeleton style="width: 40%" /><InkSkeleton style="width: 80%" />
+          </div>
+        </div>
+        <div v-else-if="status === 'error'" class="flow-message flow-message--error" role="alert">
+          <h2>
+            {{ t(delegationUnavailable ? 'infoBase.list.unavailable' : 'infoBase.list.error') }}
+          </h2>
+          <p v-if="error?.message">{{ error.message }}</p>
+          <button class="flow-button" type="button" @click="refresh">
+            {{ t('infoBase.list.retry') }}
           </button>
-        </li>
-      </ol>
-    </section>
+        </div>
+        <div v-else-if="resultCount === 0" class="flow-message">
+          <h2>{{ t('infoBase.list.empty', { query: routeQuery }) }}</h2>
+          <p v-if="routeMode === 'lexical'">{{ t('infoBase.lexicalIndex.emptyHint') }}</p>
+          <RouterLink v-if="routeMode === 'lexical'" class="flow-link" :to="indexLink">
+            {{ t('infoBase.lexicalIndex.title') }}
+            <span class="i-mdi-arrow-right" aria-hidden="true" />
+          </RouterLink>
+        </div>
+        <template v-else>
+          <header class="info-base-list-view__results-header">
+            <h2>{{ t('infoBase.list.results') }}</h2>
+            <span>{{ t('infoBase.list.resultCount', resultCount) }}</span>
+          </header>
+          <ol v-if="matches.length" class="info-base-list-view__matches">
+            <li v-for="match in matches" :key="match.block.id">
+              <button type="button" class="info-base-list-view__match" @click="openResult(match)">
+                <span class="info-base-list-view__match-heading">
+                  <strong>{{ match.label }}</strong>
+                  <span class="i-mdi-arrow-top-right" aria-hidden="true" />
+                </span>
+                <span v-if="match.description" class="info-base-list-view__evidence">{{
+                  match.description
+                }}</span>
+                <span class="info-base-list-view__excerpt">{{ match.excerpt }}</span>
+                <span class="info-base-list-view__evidence">
+                  <span>{{ t(`infoBase.list.evidence.${match.matches[0]!.evidence}`) }}</span>
+                </span>
+              </button>
+              <details class="info-base-list-view__match-details">
+                <summary>{{ t('common.details') }}</summary>
+                <div v-for="evidence in match.matches" :key="evidence.block.id">
+                  <InkButton theme="subtle" size="sm" @click="inspect(evidence)">
+                    #{{ evidence.block.id }} ·
+                    {{ t(`infoBase.list.evidence.${evidence.evidence}`) }}
+                  </InkButton>
+                  <p>{{ evidence.excerpt }}</p>
+                  <code>{{ evidence.block.resolver }}</code>
+                  <span> · {{ formatRank(evidence.rank) }}</span>
+                </div>
+              </details>
+            </li>
+          </ol>
+          <ol v-else class="info-base-list-view__matches">
+            <li v-for="item in semanticMatches" :key="`${item.match.type}:${item.match.entity.id}`">
+              <button
+                type="button"
+                class="info-base-list-view__match"
+                @click="openSemantic(item.match)"
+              >
+                <span class="info-base-list-view__match-heading">
+                  <strong>{{ item.match.type }}:{{ item.match.entity.id }}</strong>
+                  <span class="i-mdi-arrow-top-right" aria-hidden="true" />
+                </span>
+                <PreviewRenderer
+                  v-if="item.resolver"
+                  :resolver="item.resolver"
+                  :solved-content="item.solvedContent"
+                />
+                <span
+                  v-else-if="item.match.type === 'relation'"
+                  class="info-base-list-view__excerpt"
+                >
+                  #{{ item.match.entity.from_ }} → {{ item.match.entity.content.slice(0, 280) }} →
+                  #{{ item.match.entity.to_ }}
+                </span>
+                <span v-else>{{ t('infoBase.list.noPreview') }}</span>
+                <span class="info-base-list-view__evidence"
+                  >{{ t('infoBase.list.score') }} · {{ formatRank(item.match.score) }}</span
+                >
+              </button>
+            </li>
+          </ol>
+        </template>
+      </section>
+    </div>
 
     <BlockInspectorPopup
       v-if="currentInfoBaseRoute?.name === 'block'"

@@ -1,0 +1,147 @@
+@use '@inkcre/ui-web/styles/functions' as *;
+
+.task-flow {
+  --flow-page: #{sys-var(color, surface, subtle)};
+  --flow-surface: #{sys-var(color, surface, base)};
+  --flow-ink: #{sys-var(color, text, base)};
+  --flow-muted: #{sys-var(color, text, subtle)};
+  --flow-border: #{sys-var(color, border, subtle)};
+  --flow-control-border: #{sys-var(color, border, base)};
+  --flow-accent: light-dark(#145e51, #9de1cd);
+  --flow-accent-ink: light-dark(#fff, #173a32);
+  --flow-accent-wash: color-mix(in srgb, var(--flow-accent) 7%, var(--flow-surface));
+
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: clamp(22px, 4.5vw, 62px) clamp(16px, 5vw, 60px) 48px;
+  color: var(--flow-ink);
+  background: var(--flow-page);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+
+  &__container {
+    max-width: 1100px;
+    margin-inline: auto;
+  }
+
+  &__title {
+    margin: 0;
+    font-size: clamp(1.9rem, 4vw, 2.8rem);
+    line-height: 1.15;
+    font-weight: 650;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+  }
+
+  &__lead {
+    max-width: 56ch;
+    margin: 0.625rem 0 0;
+    color: var(--flow-muted);
+  }
+
+  &__back {
+    margin-bottom: 1.15rem;
+  }
+
+  &__box {
+    border: 1px solid var(--flow-border);
+    background: var(--flow-surface);
+  }
+
+  :where(a, button, summary, input):focus-visible {
+    outline: 2px solid var(--flow-accent);
+    outline-offset: 3px;
+  }
+}
+
+.flow-link,
+.flow-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  font: inherit;
+  font-weight: 600;
+}
+
+.flow-link {
+  min-block-size: 36px;
+  color: var(--flow-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.18em;
+  }
+}
+
+.flow-button {
+  min-block-size: 42px;
+  box-sizing: border-box;
+  padding: 0.45rem 0.9rem;
+  border: 1px solid var(--flow-control-border);
+  border-radius: 0;
+  color: var(--flow-ink);
+  background: var(--flow-surface);
+  cursor: pointer;
+
+  &:enabled:hover {
+    background: var(--flow-page);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  &--primary {
+    border-color: transparent;
+    background: var(--flow-accent);
+    color: var(--flow-accent-ink);
+
+    &:enabled:hover {
+      background: color-mix(in srgb, var(--flow-accent) 88%, var(--flow-ink));
+    }
+  }
+}
+
+.flow-message {
+  border: 1px solid var(--flow-border);
+  background: var(--flow-surface);
+  padding: clamp(16px, 3vw, 28px);
+  overflow-wrap: anywhere;
+
+  h2 {
+    margin: 0;
+    font-size: 1.1rem;
+    line-height: 1.35;
+    font-weight: 650;
+  }
+
+  p {
+    margin: 0.5rem 0 0;
+    color: var(--flow-muted);
+  }
+
+  :is(.flow-button, .flow-link) {
+    margin-top: 0.65rem;
+  }
+
+  &--error {
+    border-inline-start: 3px solid sys-var(color, feedback, error);
+  }
+}
+
+.flow-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
