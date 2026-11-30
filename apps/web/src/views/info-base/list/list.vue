@@ -30,7 +30,6 @@ import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/Solved
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
-import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -64,6 +63,13 @@ const routeQuery = computed(() => {
   return typeof value === 'string' ? value.trim() : ''
 })
 const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
+const indexLink = computed(() => ({
+  name: 'LexicalIndex',
+  query: {
+    q: input.value.trim() || undefined,
+    mode: mode.value === 'semantic' ? 'semantic' : undefined,
+  },
+}))
 
 async function retrieve(query: string): Promise<void> {
   const current = ++generation
@@ -178,7 +184,12 @@ function refresh(): void {
       <InfoBaseViewTabs />
     </div>
     <header class="info-base-list-view__hero">
-      <h1>{{ t('infoBase.list.title') }}</h1>
+      <div class="info-base-list-view__heading">
+        <h1>{{ t('infoBase.list.title') }}</h1>
+        <RouterLink :to="indexLink" class="info-base-list-view__maintenance">{{
+          t('infoBase.lexicalIndex.title')
+        }}</RouterLink>
+      </div>
       <InkForm @submit="search">
         <InkInput
           v-model="input"
@@ -187,16 +198,17 @@ function refresh(): void {
           :placeholder="t('infoBase.list.searchPlaceholder')"
           autocomplete="off"
         />
-        <InkDropdown v-model="mode" :label="t('infoBase.list.mode')" :options="modeOptions" />
-        <InkButton
-          :text="t('infoBase.list.search')"
-          theme="primary"
-          native-type="submit"
-          :is-loading="status === 'loading'"
-          :disabled="status === 'loading'"
-        />
+        <div class="info-base-list-view__submit">
+          <InkDropdown v-model="mode" :label="t('infoBase.list.mode')" :options="modeOptions" />
+          <InkButton
+            :text="t('infoBase.list.search')"
+            theme="primary"
+            native-type="submit"
+            :is-loading="status === 'loading'"
+            :disabled="status === 'loading'"
+          />
+        </div>
       </InkForm>
-      <LexicalIndexMaintenance />
     </header>
 
     <section class="info-base-list-view__results" aria-live="polite">
@@ -228,7 +240,11 @@ function refresh(): void {
         v-else-if="status === 'success' && matches.length === 0 && semanticMatches.length === 0"
         :title="t('infoBase.list.empty', { query: routeQuery })"
         :description="routeMode === 'lexical' ? t('infoBase.lexicalIndex.emptyHint') : undefined"
-      />
+      >
+        <template v-if="routeMode === 'lexical'" #actions>
+          <RouterLink :to="indexLink">{{ t('infoBase.lexicalIndex.checkTasks') }}</RouterLink>
+        </template>
+      </InkPlaceholder>
       <ol v-else-if="matches.length" class="info-base-list-view__matches">
         <li v-for="match in matches" :key="match.block.id">
           <button type="button" class="info-base-list-view__match" @click="openResult(match)">
