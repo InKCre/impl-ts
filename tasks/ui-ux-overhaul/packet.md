@@ -1,5 +1,7 @@
 # InKCre Web UI/UX 全面改进
 
+这是 2026 年 10 月的任务记录，步骤、授权与路径对应当时的候选。当前开发入口见[贡献指南](../../CONTRIBUTING.md)。
+
 - **Objective**：让 InKCre web app（impl-ts/apps/client-web）的界面在信息架构、交互、视觉、可访问性、文案五个维度都符合 `InKCre/ui` 的 DESIGN.md 所宣称的"平静、有秩序、让内容建立秩序、让操作表达真实后果"。验收方式是 Human 在实际浏览器里走遍主要流程后认可"看起来像一个一致的系统"，而不是抽查单个组件。
 
 - **Guardrails**：
@@ -76,17 +78,17 @@
 
 | Track                                   | 关注点                                                                       | 当前紧迫度 | 预计首个 Slice 工作量 |
 | --------------------------------------- | ---------------------------------------------------------------------------- | ---------- | --------------------- |
-| [track-foundation](track-foundation.md) | 拆除最严重问题（通知条、原生 alert/confirm、缺 h1、黑底按钮、原生 checkbox） | 最高       | ~30 分钟              |
-| [track-ia](track-ia.md)                 | 信息架构（导航、标题、面包屑、视图切换、全局搜索入口）                       | 高         | ~1-2 小时             |
-| [track-content](track-content.md)       | 内容呈现（卡片统一、空态、错误态、反馈 toast、加载态）                       | 中         | ~1-2 小时             |
-| [track-copy](track-copy.md)             | 文案与元叙述清洗（i18n、用户任务语言、概念翻译）                             | 中         | ~1 小时               |
-| [track-a11y](track-a11y.md)             | 可访问性与动效（焦点、reduced-motion、标题层级、触控目标）                   | 中         | ~1 小时               |
+| `track-foundation` | 拆除最严重问题（通知条、原生 alert/confirm、缺 h1、黑底按钮、原生 checkbox） | 最高       | ~30 分钟              |
+| `track-ia`                 | 信息架构（导航、标题、面包屑、视图切换、全局搜索入口）                       | 高         | ~1-2 小时             |
+| `track-content`       | 内容呈现（卡片统一、空态、错误态、反馈 toast、加载态）                       | 中         | ~1-2 小时             |
+| `track-copy`             | 文案与元叙述清洗（i18n、用户任务语言、概念翻译）                             | 中         | ~1 小时               |
+| `track-a11y`             | 可访问性与动效（焦点、reduced-motion、标题层级、触控目标）                   | 中         | ~1 小时               |
 
 **推荐推进次序**：track-foundation → track-ia → track-content → track-copy → track-a11y。但每条 Track 都是开放的，未来发现新问题时回到对应 Track 加 Slice。
 
 ## Supporting Material
 
-- 各 Track 详情：[track-foundation](track-foundation.md) / [track-ia](track-ia.md) / [track-content](track-content.md) / [track-copy](track-copy.md) / [track-a11y](track-a11y.md)
+- 各 Track 的交付摘要见上文 Current Truth。
 - 设计依据：`InKCre/ui/DESIGN.md` 及 `docs/design/{principles,visual-language,composition,reference}.md`；`apps/client-web/node_modules/@inkcre/ui-web/skills/ui-web/SKILL.md`
 - 工作约束：`impl-ts/AGENTS.md`（源码修改需 Human 授权）、`impl-ts/ARCHITECTURE.md`
 - 既有相关 packet：`impl-ts/tasks/ui-v2-migration/packet.md`（已收尾的依赖迁移，非本任务一部分）

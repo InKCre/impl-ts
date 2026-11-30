@@ -1,5 +1,5 @@
 ---
-applyTo: 'src/components/**/*'
+applyTo: 'apps/web/src/components/**/*'
 ---
 
 ## File Structure

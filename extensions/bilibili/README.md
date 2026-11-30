@@ -4,7 +4,7 @@
 
 ## 使用
 
-1. 在 InKCre 浏览器扩展设置中授权当前 Web 地址，并在同一浏览器登录 B 站。
+1. 使用 Chromium 125 及以上版本，按[浏览器能力设置](../../apps/webext/README.md#让-web-source-使用浏览器)授权当前 Web 地址，并在同一浏览器登录 B 站。
 2. 打开插件设置，查找并选择该浏览器，读取 B 站收藏夹。
 3. 确认显示的账号，选择一个或多个自己的收藏夹并保存采集源。
 4. 开始采集。任务使用普通 Source / Job 路径，由具备此 Source 实现和对应浏览器绑定的 Web Peer 领取。
@@ -41,4 +41,4 @@ pnpm --filter @inkcre/ext-bilibili type-check
 pnpm --filter @inkcre/ext-bilibili build
 ```
 
-单元回归使用虚构身份和文本，只复用实际观察到的响应字段形状；不在仓库保存用户私人收藏响应。真实浏览器链和私密收藏夹验收由主任务记录单独报告。
+单元回归使用虚构身份和文本，只复用实际观察到的响应字段形状；不在仓库保存用户私人收藏响应。真实浏览器链和私密收藏夹验收需记录实际候选与业务结果。站点适配、图写入和恢复边界见 [Unit TDD](../../docs/30-unit-tdd/bilibili-extension.md)。

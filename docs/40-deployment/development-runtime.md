@@ -2,7 +2,7 @@
 
 ## TypeScript 与 Vue 检查
 
-根目录、全部 workspace 和工具的传递依赖统一使用 `pnpm-workspace.yaml` 中的 TypeScript catalog。当前固定 `typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2`：类型检查引擎为 TS7 7.0.2，兼容层保留 Vue、AST 合同脚本和声明生成所需的旧 Compiler API。这是 Vue 维护者采用的过渡方案，并非微软原版 `typescript@7` 包；直接替换为后者会使当前 `vue-tsc` 无法加载 `typescript/lib/tsc`。上游依据见 [Vue 的迁移记录](https://github.com/vuejs/language-tools/pull/6129)。
+根目录、全部 workspace 和工具的传递依赖统一使用 [pnpm-workspace.yaml](../../pnpm-workspace.yaml) 中的 TypeScript catalog。桥接包用 TS7 检查类型，并保留 Vue、AST 合同脚本和声明生成所需的旧 Compiler API。这是 Vue 维护者采用的过渡方案，并非微软原版 `typescript@7` 包；直接替换为后者会使当前 `vue-tsc` 无法加载 `typescript/lib/tsc`。上游依据见 [Vue 的迁移记录](https://github.com/vuejs/language-tools/pull/6129)。
 
 全库类型检查使用 `pnpm type-check`，它先验证工作区合同，再执行所有子包的 `type-check`。Core 使用 `tsc --noEmit`，Vue 包使用 `vue-tsc` 保留 script 与 template 检查；两者解析到同一编译器。`pnpm check` 和 CI 均包含该入口，不再保留独立的 `type-check:ts7` 或第二个编译器别名。局部迭代使用 `pnpm --filter <包名> type-check`，源码 UI 联调继续使用 `pnpm type-check:ui`。
 
@@ -30,7 +30,7 @@ Portless gives the web and WXT targets instance-specific HTTPS `.localhost` rout
 accept only the expected target and worktree identity. Provisioning returns after readiness; it does
 not transfer long-lived process ownership to SVC. The optional `web-ui` target is a non-release
 source lane whose resolved checkout stays machine-local. Normal build, check, and CI continue to
-use the locked Registry package.
+use the locked public Release package.
 
 `pnpm dev:webext` builds and watches the browser extension without requiring a browser. When
 `INKCRE_CHROMIUM_BINARY` is supplied, the development browser uses the instance-owned profile under
@@ -40,7 +40,7 @@ URLs in ignored `svc.local.json`; these are host facts, not repository defaults.
 
 ## Joint Development Lanes
 
-Run `pnpm dev --core-source ../impl-py` to develop against a specific Python worktree.
+Run `pnpm dev --core-source /path/to/impl-py-worktree` to develop against a specific Python worktree.
 Select a Python worktree with the `database` SVC target. The command asks that owner to
 converge its database and opens an isolated Chromium session connected to its PostgREST.
 It reports the Core worktree, source fingerprint, and migration after the Web App reads
@@ -53,20 +53,21 @@ separate process before mounting because Module Federation virtual modules are p
 Host Vite process must not absorb a producer build. Producer playgrounds remain isolated lifecycle
 and UI surfaces, not Host bootstrap authority.
 
-The sibling `@inkcre/ui-web` source lane is an explicit non-release opt-in:
+The sibling `@inkcre/ui-web` source lane is an explicit non-release opt-in. Set `ui_checkout` to the absolute path of the selected UI checkout, including when working in a linked worktree.
 
 ```bash
-pnpm --dir ../ui install --frozen-lockfile
-pnpm --dir ../ui generate
-pnpm dev:ui --ui-source ../ui/packages/web
-pnpm type-check:ui --ui-source ../ui/packages/web
+ui_checkout=/path/to/ui-checkout
+pnpm --dir "$ui_checkout" install --frozen-lockfile
+pnpm --dir "$ui_checkout" generate
+pnpm dev:ui --ui-source "$ui_checkout/packages/web"
+pnpm type-check:ui --ui-source "$ui_checkout/packages/web"
 ```
 
-Use `pnpm dev:all:ui --ui-source ../ui/packages/web` when a local Extension remote changes in the
+Use `pnpm dev:all:ui --ui-source "$ui_checkout/packages/web"` when a local Extension remote changes in the
 same loop. The source root is validated for the exact package and public entries, remains
 machine-local, and is never written to manifests or the lockfile. Do not use `pnpm link`, `file:`, a
 temporary workspace member, or manifest/lockfile edits as a substitute. Normal development,
-build, check, and CI stay Registry-backed.
+build, check, and CI use the locked public Release package.
 
 Source mode aliases the package's public source entries and consumer-owned peer dependencies,
 retains separate Sass ownership, and refuses `vite build`. Before handoff, stop the worktree,
@@ -76,7 +77,7 @@ release evidence.
 UI 2.0 的共享运行时是 Vue（最低 3.5.25）；使用 UnoCSS 的应用自行声明 UnoCSS。Web 的 Uno 配置在通用 preset 后注册
 `@inkcre/ui-web/uno` 的 `presetInk()`，使语义颜色与字体工具类实际生成。
 CodeMirror、JSON 语言服务等编辑器实现依赖由 UI 包拥有，源码联调也从 UI 自身解析它们。
-Web、mail、twitter 和 ext-dev-utils 锁定同一正式 UI 版本；生产构建不使用源码映射。
+各 workspace 的 package.json 声明自身的 UI 版本，生产构建使用锁文件解析的正式制品。
 
 维护 UI 消费代码前，从对应 workspace 的 `node_modules/@inkcre/ui-web/DESIGN.md`
 读取同版本的设计决策，再按随包 `skills/ui-web/SKILL.md` 选择组件与组合指南。
@@ -87,7 +88,9 @@ Web、mail、twitter 和 ext-dev-utils 锁定同一正式 UI 版本；生产构�
 ## Browser Runtime Configuration
 
 The web settings UI owns the PostgREST URL, technical Peer ID, user-supplied JWT signing
-credential, language, and full-browser import/export. The selected Peer's database row owns its Extension Registry URL and
+credential, language, and full-browser import/export. Set **Lease renewal and job check interval (seconds; 0 disables)** to zero and save to stop this Web App's idle lease renewal and Job polling. Explicit database and outbound Peer operations remain available. See the [Web runtime contract](../30-unit-tdd/app-runtime-and-delegation.md#browser-background-participation) for the existing lease and active Job behavior. The WebExt collector [has its own background alarm](../30-unit-tdd/webext-collection.md#生命周期与恢复).
+
+The selected Peer's database row owns its Extension Registry URL and
 other Peer configuration. A fresh browser origin has no environment selection. The explicit export includes the credential
 so another browser can restore the same experience.
 
@@ -139,7 +142,10 @@ owners.
 accepts only a ready development runtime, and resets only this worktree's App-owned database.
 `pnpm dev:stop` removes only this worktree's Portless routes and App-owned database/tunnel
 resources. Web App refuses to reset or stop an external core-py runtime; recovery and cleanup
-must go through core-py. Browser E2E always creates and removes its own isolated database runtime.
+must go through core-py. The [shared browser runner](../../scripts/e2e-database.mjs) provisions and
+removes a separate database for each Web or WebExt suite. If the development provider is `external`,
+the runner defaults to `ssh`. Set `INKCRE_E2E_DATABASE_PROVIDER` to `local` or `ssh` to choose the
+isolated provider in that case. The browser runner accepts only an owned local or SSH database.
 
 `svc dev status database --repo . --json` 的 probe 输出区分 descriptor、contract 和 transport 阶段。
 descriptor 失败应先核对 `svc.local.json` 指向的 owner 与 `runtime.json`；contract 失败会指出 readiness
@@ -195,7 +201,6 @@ Run these from the repository root; [`package.json`](../../package.json) owns th
 
 ```bash
 pnpm dev
-pnpm dev:ui --ui-source ../ui/packages/web
 pnpm dev:webext
 pnpm dev:all
 pnpm dev:status
@@ -210,7 +215,7 @@ pnpm test:e2e
 
 `pnpm test:e2e` 依次执行 Web 和 Chromium 扩展验收。`pnpm verify:browser-automation` 在 Chromium 扩展构建后验证真实消息与 CDP。`pnpm verify:webext-delivery` 需要现有 Chromium 构建，会另建 Firefox 产物并检查交付合同。`pnpm ci` 可运行这些检查。
 
-Twitter 与本地 Core 镜像的候选验收保存在 `scripts/tests/`，不加入默认 `check`、`test:e2e` 或 CI 门禁。可独立执行：
+Twitter 专项验收保存在 `scripts/tests/`，独立于默认 `check`、`test:e2e` 和 CI 门禁。Core 镜像准入规则可通过 `verify:core-release` 单独检查。
 
 ```bash
 pnpm verify:core-release

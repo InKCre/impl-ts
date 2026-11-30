@@ -9,8 +9,7 @@ required by that policy.
 
 The lockfile downloads the original `@inkcre/ui-web` tarballs from public versioned GitHub Releases.
 Local clone and fork setup requires no organization membership, package access, or GitHub/npm token.
-Root overrides route exactly UI `2.3.0`, `2.5.0`, and `2.6.0` to those assets; the integrity values remain those
-of the originally published packages.
+The exact-version overrides and any compatibility patches are recorded in [pnpm-workspace.yaml](pnpm-workspace.yaml). The lockfile retains the integrity of the original downloads.
 
 Keep workspace `package.json` UI dependencies as semver: Module Federation reads them as
 `requiredVersion`. Maintainers adopting a new UI version follow the
@@ -23,13 +22,12 @@ or switching the lockfile back to a private URL.
 
 ## Setup
 
-Use Node.js 22.22.3 and pnpm 11.11.0, then run from the repository root:
+Use the Node.js and pnpm versions pinned in [package.json](package.json), then run from the repository root:
 
 ```bash
 git submodule update --init --recursive
 pnpm install --frozen-lockfile
 pnpm doctor
-pnpm check
 ```
 
 `pnpm doctor` diagnoses the pinned toolchain. Use `pnpm dev` for the Web peer and read
@@ -58,12 +56,22 @@ and the distinction between applications, SDK packages, and native Extension rel
 
 ## Verification and pull requests
 
-Run `pnpm check` before opening or updating a pull request. Also run the behavior-level command that
-matches the change, normally `pnpm test:e2e:web`, `pnpm test:e2e:webext`, or a narrower documented
-acceptance command. Record what actually ran and any unmet environment condition in the pull-request
-body; a package build is not evidence of browser behavior.
+Run `pnpm check` before opening or updating a pull request. The [root scripts](package.json)
+define this local workspace gate. The [CI workflow](.github/workflows/ci.yml) also prepares compatible
+Host and Extension versions in its temporary checkout and verifies Web and WebExt against the same admitted Core image using separate disposable databases. Before the Chromium checks, install their Playwright browser with
+`pnpm exec playwright install chromium` if it is missing.
+
+| What you need to verify                    | Entry and evidence                                                                                                                                                                                                                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web against real Core and PostgREST        | `pnpm test:e2e:web` starts and cleans up an isolated database and serves the built app. See [database providers](docs/40-deployment/development-runtime.md#database-providers-and-ownership).                                                                                         |
+| Installed Chromium extension               | `pnpm test:e2e:webext` builds the extension and exercises it against an isolated database. See the [WebExt contributor guide](apps/webext/CONTRIBUTING.md#verification) for native browser automation and delivery checks.                                                            |
+| An unpublished Core revision               | `pnpm test:e2e:core /path/to/impl-py-worktree` runs both browser suites against one image built from that source. See [candidate provenance and receipt reuse](docs/40-deployment/development-runtime.md#database-providers-and-ownership).                                           |
+| Firefox extension                          | `pnpm --filter @inkcre/webext build:firefox` proves that Firefox builds. Exercise Firefox in an isolated browser when the change depends on runtime or native permissions.                                                                                                            |
+| A specific release or real account journey | Use the capability's acceptance entry, for example [Twitter candidate acceptance](docs/40-deployment/development-runtime.md#operator-commands) or the [Pages preview procedure](docs/40-deployment/web-delivery.md#pull-request-preview). Record the candidate and what you observed. |
+
+Report the commands that actually ran, skipped cases, and unavailable prerequisites in the
+pull-request body.
 
 External fork workflows require maintainer approval and receive no preview or production credentials.
-A maintainer may perform a trusted Pages preview after the ordinary checks pass. Frozen dependency
-installation runs without an npm authentication token. Never add a credential to the branch to make
+Pages previews use the [same-repository build and deploy workflows](docs/40-deployment/web-delivery.md#pull-request-preview). Frozen dependency installation runs without an npm authentication token. Never add a credential to the branch to make
 a fork workflow run.

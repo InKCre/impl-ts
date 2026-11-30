@@ -1,5 +1,7 @@
 # WebExt 浏览器采集与已有资料导入
 
+这是 WebExt 重写的任务记录，含当时候选、授权和验收。当前 [WebExt 使用说明](../../apps/webext/README.md)与[版本和安装说明](../../docs/40-deployment/webext-delivery.md)随主线维护。下文的无数据库 CI 和跳过计数只适用于当时的候选。主线 WebExt 浏览器门禁为 [独占数据库验收](../../apps/webext/CONTRIBUTING.md#verification)。
+
 ## 2026-10-27 Discourse 增量合并
 
 用户已授权合并 PR #170 并进行本地清理。父 PR #161 已 squash 合并为 `115ca68`；本轮只将 Discourse 增量从原父分支 restack 到最新 main，保留原解析函数、两个采集入口、回归用例、文档及 patch Changeset，不新增站点或插件机制。完整检查及解析器回归通过后，将 PR base 改为 main、转 Ready，待最终 CI 通过后 squash 合并。
