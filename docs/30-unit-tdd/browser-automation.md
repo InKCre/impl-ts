@@ -54,7 +54,7 @@ Chromium 构建声明必选 `debugger` 权限，最低 Chrome 125，覆盖 flat 
 
 ## 验证入口
 
-`pnpm exec node --test scripts/tests/browser-automation-transport.test.mjs` 检查限定版本补丁的 native Promise 行为。`pnpm exec node scripts/verify-browser-automation.mjs` 使用生产扩展构建、真实 SDK 和隔离 Chromium profile 运行合成登录站点；测试进程不连接远程 CDP，因此不会占用被测标签页的调试连接。它检查实际导航、登录态、点击和后续批次、响应体、标签页清理、借用页保留、旧引用、Abort、精确 Provider 与同 host 不同 origin 的授权边界。这些检查也接入 `pnpm test:e2e:webext`，位于既有材料采集回归之前。
+`pnpm exec node --test scripts/tests/browser-automation-transport.test.mjs` 检查限定版本补丁的 native Promise 行为。`pnpm verify:browser-automation` 使用生产扩展构建、真实 SDK 和隔离 Chromium profile 运行合成登录站点；测试进程不连接远程 CDP，因此不会占用被测标签页的调试连接。它检查实际导航、登录态、点击和后续批次、响应体、标签页清理、借用页保留、旧引用、Abort、精确 Provider 与同 host 不同 origin 的授权边界。CI 在 `client-webext E2E` 运行 CDP 验收，在工作区合同检查中运行 transport 回归。单独运行 CDP 验收前，先构建 Chromium 扩展。
 
 同 origin 的多个 Provider 共用 Port。撤销 A 只释放 A 的会话；B 仍获授权时不能断开共用 Port。隔离验收在 B 的真实 Page 会话活跃时撤销 A，检查 B 仍可执行。`scripts/tests/job-cancellation.test.mjs` 检查已取消 pending Job 及 claim 期间收到取消时不启动业务 handler；普通不合格任务继续 pending。
 

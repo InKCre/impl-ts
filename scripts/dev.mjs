@@ -74,19 +74,28 @@ async function runDeclaredTarget() {
   })
 }
 
-const exitCode = process.env.SVC_DEV_TARGET
-  ? await runDeclaredTarget()
-  : await (async () => {
-      const databaseExit = await run('svc', [
-        'dev',
-        'ensure',
-        'database',
-        '--repo',
-        repoRoot,
-        '--json',
-      ])
-      if (databaseExit !== 0) return databaseExit
-      return run('svc', ['dev', 'ensure', target, '--repo', repoRoot, '--json'])
-    })()
+async function main() {
+  if (process.env.SVC_DEV_TARGET) return runDeclaredTarget()
 
-process.exitCode = exitCode
+  const commandArgs = process.argv.slice(3)
+  if (commandArgs[0] === '--') commandArgs.shift()
+  if (target === 'web' && commandArgs[0] === '--core-source') {
+    const { launchWebWithCoreSource } = await import('./dev-from-core.mjs')
+    return launchWebWithCoreSource(commandArgs.slice(1))
+  }
+  if (commandArgs.length > 0) {
+    const usage = 'Usage: pnpm dev [--core-source <impl-py worktree> [--headless]]'
+    if (target === 'web' && commandArgs.length === 1 && commandArgs[0] === '--help') {
+      console.log(usage)
+      return 0
+    }
+    console.error(target === 'web' ? usage : `Unexpected options for the ${target} target`)
+    return 2
+  }
+
+  const databaseExit = await run('svc', ['dev', 'ensure', 'database', '--repo', repoRoot, '--json'])
+  if (databaseExit !== 0) return databaseExit
+  return run('svc', ['dev', 'ensure', target, '--repo', repoRoot, '--json'])
+}
+
+process.exitCode = await main()

@@ -33,15 +33,19 @@
     "check:workspace": "node scripts/check-workspace-contract.mjs",
     "check:package": "node scripts/check-package-contract.mjs",
     "test:e2e": "pnpm test:e2e:web && pnpm test:e2e:webext",
+    "test:e2e:core": "node scripts/test-e2e-from-core.mjs",
+    "test:e2e:registry": "node scripts/test-e2e-from-core.mjs --registry",
     "test:e2e:web": "node scripts/test-e2e.mjs",
     "test:e2e:webext": "node scripts/test-webext-e2e.mjs",
     "verify:twitter": "playwright test --config scripts/tests/twitter-acceptance.config.ts",
     "verify:core-release": "node --test scripts/tests/core-release.test.mjs",
     "build": "pnpm check:workspace && pnpm -r run build && pnpm check:package",
-    "check": "pnpm format:check && pnpm lint && pnpm type-check && pnpm build && pnpm check:sdk && pnpm check:web",
-    "ci": "pnpm check && pnpm test:e2e",
-    "check:sdk": "pnpm --filter @inkcre/core build && node --test scripts/tests/core-independent.test.mjs scripts/tests/observability.test.mjs",
-    "check:web": "node --test scripts/tests/job-observation.test.mjs"
+    "check": "pnpm check:source && pnpm build && pnpm test:contracts",
+    "ci": "pnpm check && pnpm test:e2e && pnpm verify:browser-automation && pnpm verify:webext-delivery",
+    "check:source": "pnpm format:check && pnpm lint && pnpm type-check",
+    "test:contracts": "node --test scripts/test-extension-publication.mjs scripts/test-core-sdk-publication.mjs scripts/tests/browser-automation-transport.test.mjs scripts/tests/core-independent.test.mjs scripts/tests/core-sdk-compatibility.test.mjs scripts/tests/independent-extension-release.test.mjs scripts/tests/job-cancellation.test.mjs scripts/tests/job-observation.test.mjs scripts/tests/observability.test.mjs scripts/tests/pages-preview.test.mjs scripts/tests/release-checkout.test.mjs scripts/tests/saved-connections.test.mjs scripts/tests/source-anchor.test.mjs scripts/tests/webext-outbox.test.mjs scripts/tests/local-files-contract.test.ts && pnpm --filter @inkcre/ext-bilibili test",
+    "verify:browser-automation": "node scripts/verify-browser-automation.mjs",
+    "verify:webext-delivery": "pnpm --filter @inkcre/webext build:firefox && node --test scripts/tests/webext-release.test.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "3.0.0",
