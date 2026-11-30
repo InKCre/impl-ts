@@ -11,7 +11,6 @@ import 'uno.css'
 import '@inkcre/ui-web/styles'
 import '@vue-flow/core/dist/style.css'
 import './styles/entity-card.scss'
-import './styles/task-flow.scss'
 
 const app = createApp(App)
 

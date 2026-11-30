@@ -286,21 +286,7 @@
     "sourceNotFound": "未找到数据源",
     "openDiagnostics": "打开诊断入口（使用 Job ID 查询）",
     "submissionSaved": "提交已保存。下列状态和时间来自信息库中的 Job 记录。",
-    "currentStatus": "当前状态",
-    "lifecycle": {
-      "pending": "待执行",
-      "running": "执行中",
-      "finished": "已完成",
-      "failed": "失败",
-      "timed_out": "超时",
-      "aborted": "已中止"
-    },
-    "batchResult": "本批结果",
-    "indexedCount": "已写入索引",
-    "unavailableCount": "不可用",
-    "failedCount": "失败",
-    "execution": "执行时间",
-    "indexRunning": "正在刷新当前批次的索引。"
+    "currentStatus": "当前状态"
   },
   "logs": {
     "loading": "正在读取日志…",
@@ -367,9 +353,9 @@
     },
     "list": {
       "help": "搜索说明",
-      "title": "搜索知识库",
+      "title": "搜索你的信息",
       "searchLabel": "搜索信息库",
-      "searchPlaceholder": "输入关键词、短语或记得的细节…",
+      "searchPlaceholder": "一句话、名称、文件名，或仍有印象的细节……",
       "search": "搜索",
       "idle": "可按完整短语、连续片段、标签或词语搜索信息库。",
       "empty": "没有找到与“{query}”匹配的内容。",
@@ -388,18 +374,15 @@
         "semantic": "语义"
       },
       "noPreview": "暂无预览，可打开条目阅读。",
-      "score": "相似度",
-      "lead": "用关键词查找原文，或用语义检索找回记得的概念。",
-      "results": "搜索结果",
-      "resultCount": "{n} 条结果"
+      "score": "相似度"
     },
     "lexicalIndex": {
       "title": "词法索引维护",
-      "description": "在这里刷新关键词索引，跟踪任务进度并查看每一批的结果。",
+      "description": "增量维护处理缺失或过期的记录。重建还会刷新已有记录，可能读取外部内容。",
       "maintain": "增量维护",
       "rebuild": "重建",
       "job": "任务 #{id}",
-      "noJobs": "还没有维护任务",
+      "noJobs": "暂无任务记录。",
       "waiting": "等待可以执行此任务的 Peer。",
       "counts": "本批写入 {indexed} 条索引，{unavailable} 条不可用，{failed} 条失败。",
       "more": "此批执行时还有后续记录。",
@@ -407,19 +390,17 @@
       "readError": "无法读取索引任务状态，请刷新后重试。",
       "submitError": "无法确认提交结果，请先刷新任务状态。",
       "continue": "提交下一批",
-      "rebuildConfirm": "重建会重新处理已有索引，可能读取外部内容。确认后将提交首批任务。",
-      "emptyHint": "部分内容可能仍待索引。",
-      "actions": "维护操作",
-      "activity": "最近任务",
-      "maintainDescription": "补齐缺失的索引，并更新已过期的条目。",
-      "rebuildDescription": "重新处理已有索引，可能需要读取外部内容。",
-      "maintainAction": "运行增量维护",
-      "rebuildAction": "重建索引",
-      "submitting": "正在提交…",
-      "viewJob": "查看任务 #{id}",
-      "backToSearch": "返回搜索",
-      "noJobsHint": "提交首个任务后，可在这里查看进度和结果。",
-      "jobActive": "已有同类任务在队列中或正在执行。"
+      "queue": "提交新任务",
+      "rebuildConfirm": "重建还会刷新已有索引记录，可能读取外部内容。要提交首批任务吗？",
+      "emptyHint": "部分内容可能仍待索引。可打开词法索引维护查看最近的任务。",
+      "status": {
+        "pending": "待执行",
+        "running": "执行中",
+        "finished": "已完成",
+        "failed": "失败",
+        "timed_out": "超时",
+        "aborted": "已中止"
+      }
     },
     "blockInspector": {
       "loadFailed": "无法读取此条目。",

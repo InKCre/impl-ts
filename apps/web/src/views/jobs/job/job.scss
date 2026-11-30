@@ -1,154 +1,127 @@
 .job-view {
-  .task-flow__container {
-    max-width: 920px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: sys-var(space, lg);
+  overflow-y: auto;
+  align-content: flex-start;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  box-sizing: border-box;
+  padding: clamp(16px, 4vw, 32px);
+
+  &__skeleton-row {
+    display: grid;
+    gap: sys-var(space, sm);
   }
 
-  &__raw {
-    margin: 0.65rem 0 0;
-    padding: 0.8rem 1rem;
-    background: var(--flow-page);
-    color: var(--flow-ink);
+  &__error {
+    display: flex;
+    flex-direction: column;
+    gap: sys-var(space, md);
+    justify-content: center;
+    align-items: center;
+    flex: 1 0 100%;
+    overflow-wrap: anywhere;
+    @include apply-font(body-lg);
+    color: sys-var(color, text, subtle);
+  }
+
+  &__metadata {
+    display: flex;
+    flex-direction: column;
+    gap: sys-var(space, md);
+    padding: sys-var(space, md);
+    box-sizing: border-box;
+    min-width: 0;
+    flex: 1 1 22rem;
+  }
+
+  &__logs {
+    display: flex;
+    flex-direction: column;
+    gap: sys-var(space, md);
+    padding: sys-var(space, md);
+    box-sizing: border-box;
+    align-self: stretch;
+    flex: 2 1 28rem;
+    min-width: 0;
+
+    &__title {
+      @include apply-font(title-sm);
+      color: sys-var(color, text, base);
+      margin: 0;
+    }
+  }
+}
+
+.metadata {
+  &__notice {
+    @include apply-font(body-sm);
+    color: sys-var(color, text, subtle);
+    margin: 0;
+  }
+
+  &__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: sys-var(space, md);
+  }
+
+  &__title {
+    @include apply-font(title-sm);
+    color: sys-var(color, text, base);
+    margin: 0;
+  }
+
+  &__value:is(pre) {
     @include apply-font(body-sm, $mono: true);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     max-width: 100%;
+    margin: 0;
   }
 
-  &__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.55rem;
-  }
+  &__value {
+    @include apply-font(label-lg);
+    color: sys-var(color, text, base);
 
-  > div > .flow-message {
-    margin-bottom: 1rem;
+    &.status--pending {
+      color: sys-var(color, feedback, warning);
+    }
+
+    &.status--running {
+      color: sys-var(color, feedback, info);
+    }
+
+    &.status--finished {
+      color: sys-var(color, feedback, success);
+    }
+
+    &.status--failed {
+      color: sys-var(color, feedback, error);
+    }
   }
 }
 
-.job-hero {
+.source-info {
   display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
-  gap: 0.65rem 1.1rem;
-  margin-bottom: 1.25rem;
+  flex-direction: column;
+  gap: sys-var(space, xs);
+
+  &__type {
+    @include apply-font(label-md);
+    color: sys-var(color, text, subtle);
+  }
+
+  &__nickname {
+    @include apply-font(body-md);
+    color: sys-var(color, text, base);
+  }
 
   &__id {
-    margin: 0 0 0.28rem;
-    color: var(--flow-muted);
-    font-size: 0.875rem;
-    font-variant-numeric: tabular-nums;
-  }
-}
-
-.job-report,
-.job-facts,
-.job-disclosure {
-  padding: clamp(14px, 3vw, 25px);
-  margin: 0.85rem 0;
-  min-width: 0;
-
-  h2 {
-    margin: 0;
-    font-size: 1.125rem;
-    font-weight: 650;
-  }
-}
-
-.job-report {
-  border-inline-start: 3px solid var(--flow-accent);
-
-  &__header {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.35rem 0.9rem;
-    align-items: baseline;
-    justify-content: space-between;
-  }
-
-  &__counts {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.5rem;
-    margin: 0.55rem 0 0;
-
-    div {
-      display: flex;
-      flex-direction: column-reverse;
-      gap: 0.15rem;
-      padding-inline-end: 0.4rem;
-    }
-
-    div + div {
-      padding-inline-start: clamp(8px, 2vw, 20px);
-      border-inline-start: 1px solid var(--flow-border);
-    }
-
-    dt {
-      color: var(--flow-muted);
-      font-size: 0.875rem;
-      overflow-wrap: anywhere;
-    }
-
-    dd {
-      margin: 0;
-      font-size: clamp(1.3rem, 3.5vw, 2.2rem);
-      line-height: 1.2;
-      font-weight: 650;
-      font-variant-numeric: tabular-nums;
-    }
-  }
-
-  > p {
-    margin: 0.65rem 0 0;
-    color: var(--flow-muted);
-  }
-}
-
-.job-facts {
-  &__timeline {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0.7rem 1rem;
-    margin: 0.65rem 0 0;
-
-    dt {
-      font-size: 0.8125rem;
-      color: var(--flow-muted);
-    }
-
-    dd {
-      margin: 0.1rem 0 0;
-      font-variant-numeric: tabular-nums;
-      overflow-wrap: anywhere;
-    }
-  }
-
-  &__source {
-    margin-top: 0.8rem;
-
-    h3,
-    p {
-      margin: 0;
-      color: var(--flow-muted);
-      font-size: 0.875rem;
-    }
-  }
-}
-
-.job-disclosure {
-  summary {
-    cursor: pointer;
-    font-weight: 600;
-  }
-
-  &[open] > summary {
-    margin-bottom: 0.65rem;
-  }
-}
-
-@media (max-width: 540px) {
-  .job-facts__timeline {
-    grid-template-columns: 1fr;
+    @include apply-font(label-md, $mono: true);
+    color: sys-var(color, text, subtle);
   }
 }

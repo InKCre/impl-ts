@@ -286,21 +286,7 @@
     "sourceNotFound": "Source not found",
     "openDiagnostics": "Open diagnostics (search by Job ID)",
     "submissionSaved": "Submission saved. The status and times below come from the Job record in the info-base.",
-    "currentStatus": "Current status",
-    "lifecycle": {
-      "pending": "Pending",
-      "running": "Running",
-      "finished": "Finished",
-      "failed": "Failed",
-      "timed_out": "Timed out",
-      "aborted": "Aborted"
-    },
-    "batchResult": "Batch result",
-    "indexedCount": "Indexed",
-    "unavailableCount": "Unavailable",
-    "failedCount": "Failed",
-    "execution": "Execution timeline",
-    "indexRunning": "Updating the index for this batch."
+    "currentStatus": "Current status"
   },
   "logs": {
     "loading": "Loading logs…",
@@ -367,9 +353,9 @@
     },
     "list": {
       "help": "Search help",
-      "title": "Search your info base",
+      "title": "Search your information",
       "searchLabel": "Search the info base",
-      "searchPlaceholder": "A keyword, a phrase, or a detail you remember…",
+      "searchPlaceholder": "A phrase, name, filename, or remembered detail…",
       "search": "Search",
       "idle": "Search exact phrases, continuous fragments, labels, and terms across the info base.",
       "empty": "Nothing matches “{query}”.",
@@ -388,18 +374,15 @@
         "semantic": "Semantic"
       },
       "noPreview": "No preview. Open the entry to read it.",
-      "score": "Similarity",
-      "lead": "Find exact words in your collection or search by meaning.",
-      "results": "Search results",
-      "resultCount": "{n} result | {n} results"
+      "score": "Similarity"
     },
     "lexicalIndex": {
       "title": "Keyword index maintenance",
-      "description": "Refresh keyword search, track jobs, and review each batch.",
+      "description": "Incremental maintenance indexes missing or stale records. Rebuilding also refreshes existing records and may fetch external content.",
       "maintain": "Incremental maintenance",
       "rebuild": "Rebuild",
       "job": "Job #{id}",
-      "noJobs": "No index jobs yet",
+      "noJobs": "No jobs recorded.",
       "waiting": "Waiting for a Peer that can run this job.",
       "counts": "This batch indexed {indexed} records. {unavailable} unavailable, {failed} failed.",
       "more": "More records were available when this batch ran.",
@@ -407,19 +390,17 @@
       "readError": "Could not read index job status. Refresh to try again.",
       "submitError": "Could not confirm submission. Refresh job status before trying again.",
       "continue": "Queue next batch",
-      "rebuildConfirm": "Rebuilding reprocesses existing index entries and may read external content. This queues the first batch.",
-      "emptyHint": "Some new or changed content may still need indexing.",
-      "actions": "Maintenance actions",
-      "activity": "Recent jobs",
-      "maintainDescription": "Index missing entries and refresh stale records.",
-      "rebuildDescription": "Refresh existing index entries. This may read external content.",
-      "maintainAction": "Run incremental maintenance",
-      "rebuildAction": "Rebuild index",
-      "submitting": "Submitting…",
-      "viewJob": "View job #{id}",
-      "backToSearch": "Back to search",
-      "noJobsHint": "Your first job will appear here with its status and result.",
-      "jobActive": "A job of this kind is already queued or running."
+      "queue": "Queue new job",
+      "rebuildConfirm": "A rebuild also refreshes existing index records and may fetch external content. Queue the first batch?",
+      "emptyHint": "Some content may still need indexing. Open keyword index maintenance to check recent jobs.",
+      "status": {
+        "pending": "Pending",
+        "running": "Running",
+        "finished": "Finished",
+        "failed": "Failed",
+        "timed_out": "Timed out",
+        "aborted": "Aborted"
+      }
     },
     "blockInspector": {
       "loadFailed": "Unable to load this entry.",
