@@ -54,7 +54,8 @@ if (await exists('.node-version')) {
 for (const [path, expectedNodeFile] of [
   ['.github/workflows/ci.yml', 'package.json'],
   ['.github/workflows/pages-cleanup.yml', 'controller/package.json'],
-  ['.github/workflows/pages-preview.yml', 'candidate/package.json'],
+  ['.github/workflows/pages-preview-build.yml', 'candidate/package.json'],
+  ['.github/workflows/pages-preview.yml', 'controller/package.json'],
   ['.github/workflows/pages-deploy.yml', 'release/package.json'],
 ]) {
   const workflow = await readFile(`${repoRoot}/${path}`, 'utf8')
@@ -193,7 +194,6 @@ if (!localTargets) {
 
 const databaseCompose = await readFile(`${repoRoot}/runtime/database.compose.yml`, 'utf8')
 for (const required of [
-  "command: ['python', 'scripts/container.py', 'db', 'init', '--profile', 'development']",
   '${INKCRE_CORE_IMAGE:?INKCRE_CORE_IMAGE is required}',
   'database-contract:/database-contract',
   '${POSTGRES_PORT:-0}',

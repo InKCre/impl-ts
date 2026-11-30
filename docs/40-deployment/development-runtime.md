@@ -12,7 +12,7 @@
 
 ## 格式与 lint
 
-`pnpm check` 在类型检查和构建前运行 `pnpm format:check` 与 `pnpm lint`，CI 使用同一入口。`pnpm lint` 包含类型感知规则并拒绝 warning；`pnpm lint:type-aware` 保留为同一命令的别名。修复格式使用 `pnpm format`。
+`pnpm check` 在类型检查和构建前运行 `pnpm format:check` 与 `pnpm lint`，CI 与本地入口都调用 `pnpm check:source`。`pnpm lint` 包含类型感知规则并拒绝 warning；`pnpm lint:type-aware` 保留为同一命令的别名。修复格式使用 `pnpm format`。
 
 格式与 lint 排除任务材料、外部维护的 `.agents/skills/` 和只读共享文档；各层 `playwright-report/` 与 `test-results/` 都是生成物。正式源码、测试和工具脚本仍在检查范围内。数据库生成投影仅豁免生成器产生的冗余／重复类型组合规则，继续接受其余 lint、格式、生成合同和类型检查。
 
@@ -39,6 +39,14 @@ first-time privileged setup may place a consistent unprivileged `PORTLESS_PORT` 
 URLs in ignored `svc.local.json`; these are host facts, not repository defaults.
 
 ## Joint Development Lanes
+
+Run `pnpm dev --core-source ../impl-py` to develop against a specific Python worktree.
+Select a Python worktree with the `database` SVC target. The command asks that owner to
+converge its database and opens an isolated Chromium session connected to its PostgREST.
+It reports the Core worktree, source fingerprint, and migration after the Web App reads
+Peer data. Install Chromium once with `pnpm exec playwright install chromium`.
+Use `--headless` to verify the connection and close the browser automatically.
+Close the browser to end the session. The Python worktree owns its database lifecycle.
 
 `pnpm dev:all` runs the web Host with local Extension remotes. A missing remote output is built in a
 separate process before mounting because Module Federation virtual modules are package-local; the
@@ -103,7 +111,9 @@ The committed database provider is portable local Docker. Machine-specific selec
 in ignored `svc.local.json`; [`scripts/database-provider.mjs`](../../scripts/database-provider.mjs)
 owns provider parsing and transport safety.
 
-- `local` uses the host Docker CLI and publishes collision-safe loopback ports.
+- `local` uses the host Docker CLI and publishes collision-safe loopback ports on this host.
+  If the Docker CLI points to an SSH context, select the `ssh` provider and configure
+  `INKCRE_DATABASE_SSH_TARGET` so the runtime opens the required local forwarding.
 - `ssh` uses one alias from the user's SSH configuration. The repository owns no hostname, user,
   key path, or remote Docker path. The remote engine allocates ports, and an instance-owned OpenSSH
   control tunnel exposes them locally; the optional forwarding host defaults to remote loopback.
@@ -112,8 +122,9 @@ owns provider parsing and transport safety.
   Compose project, Docker daemon, contract revision, migration head, source fingerprint, descriptor,
   and live readiness agree.
 
-For a App-owned `local` or `ssh` runtime, the database provisioner resolves impl-py's admitted
-`stable` channel once to an immutable digest. The selected image supplies the raw schema and role
+For an App-owned `local` or `ssh` runtime, the database provisioner uses the immutable
+`canonical_candidate` from `contracts/core-release.json` when present. Otherwise it resolves
+impl-py's admitted `stable` channel once to an immutable digest. The selected image supplies the raw schema and role
 artifact; fresh pgvector PostgreSQL is restored before that exact core service reconciles runtime
 credentials and development data, with PostgREST serving the resulting database. The PostgreSQL
 health check uses TCP so the temporary socket-only initialization server cannot release the restore
@@ -137,21 +148,46 @@ descriptor 失败应先核对 `svc.local.json` 指向的 owner 与 `runtime.json
 owner 已保存的 readiness 一致；当前 Python 工作树是否已收敛，仍应在 owner 仓运行同一 status 命令确认
 `source_matches`。不要用 stop／reset 修复连接或候选错配，它们可能删除已有数据。
 
-`pnpm doctor` 由已安装的 `svc status` 判断 SVC 配置有效性，不另行固定旧 schema／corpus 版本。
+`pnpm run doctor` 由已安装的 `svc status` 判断 SVC 配置有效性，不另行固定旧 schema／corpus 版本。
 doctor 的 provider 检查不代表服务已就绪；业务验收前仍需检查上述 runtime probe。
 
 The checked database projection records the contract revision intentionally adopted by this
 consumer. Update it with `pnpm contract:sync` when App work adopts a newer compatible revision;
-an unrelated pull request does not chase a moving `stable` channel. CI still resolves `stable` once
-to an immutable image and runs that real core service through the isolated browser/database chain,
-which proves the checked App remains compatible with current delivery. A breaking contract
-revision requires the coordinated producer-first migration defined by the shared contract.
-Pull-request evidence does not establish source-branch or migration equality between repositories.
+an unrelated pull request does not chase a moving `stable` channel. CI resolves the admitted image
+once for both Web and WebExt. Each browser suite creates its own disposable database and uses that
+image to verify compatibility at its own browser boundary. The runner prints the Core image, source
+revision, schema digest, contract revision, and migration head that it actually started. A breaking
+contract revision requires the coordinated producer-first migration defined by the shared contract.
 
-尚未发布的候选 Core 可用 `pnpm contract:sync --image sha256:<完整的本地镜像 ID>` 生成投影，再用相同参数追加
-`--check` 核对。镜像必须已存在于所选 local/ssh Docker daemon，工具核对 ID 并使用同一不可变镜像创建、清理
-独占的 typegen 数据库，不接受可移动 tag，也不会拉取本地 ID。此入口不支持 external provider；需选择构建候选的
-同一 provider。`contracts/core-release.json` 仍只接纳已发布的 GHCR digest，本地生成不能代替发布产物验收。
+From the TypeScript worktree, run `pnpm test:e2e:core <path-to-impl-py-worktree>` to build one
+schema-bearing image from the selected Python worktree and run both browser suites, each with
+its own database. Use `web` or `webext` as the second argument to select a single suite. Additional
+arguments after the suite name go to Playwright. Stage new producer source files before running
+the command. The runner verifies the producer's Docker daemon and embedded schema manifest
+before starting a browser database. A Docker SSH context using a single local SSH host alias
+can be selected directly. For other SSH configurations, use the existing SSH provider settings
+and point the Docker CLI at the same daemon.
+
+For a pushed candidate, dispatch **App checks** on the TypeScript ref and supply the full
+`impl-py` commit as `core_revision`. The source acceptance job runs the same command.
+
+An initial worktree run prints the path to its Core receipt before launching Playwright.
+For another run on that Docker daemon, pass the same receipt to the browser or type
+generation command:
+
+```sh
+pnpm test:e2e:core --core-receipt ./core-receipt.json webext
+pnpm contract:check --core-receipt ./core-receipt.json
+pnpm contract:sync --core-receipt ./core-receipt.json
+```
+
+The Core receipt identifies the image to reuse. Each command still owns a fresh database.
+For a published digest, use `INKCRE_CORE_IMAGE` with either browser lane directly.
+For normal interactive development, attach to a running Python worktree using the
+`external` descriptor described above.
+
+类型生成也可用 `--image` 显式指定完整本地镜像 ID 或发布摘要。选择一个拥有独立数据库的 local/ssh provider。
+`contracts/core-release.json` 的准入使用已发布的 GHCR digest。
 
 ## Operator Commands
 
@@ -169,6 +205,10 @@ pnpm db:reset
 pnpm contract:sync
 pnpm test:e2e
 ```
+
+`pnpm check` 依次运行 `pnpm check:source`、`pnpm build` 和 `pnpm test:contracts`。CI 在正式构建前额外应用待发布版本计划。单独运行 `pnpm test:contracts` 前先构建工作区。
+
+`pnpm test:e2e` 依次执行 Web 和 Chromium 扩展验收。`pnpm verify:browser-automation` 在 Chromium 扩展构建后验证真实消息与 CDP。`pnpm verify:webext-delivery` 需要现有 Chromium 构建，会另建 Firefox 产物并检查交付合同。`pnpm ci` 可运行这些检查。
 
 Twitter 与本地 Core 镜像的候选验收保存在 `scripts/tests/`，不加入默认 `check`、`test:e2e` 或 CI 门禁。可独立执行：
 

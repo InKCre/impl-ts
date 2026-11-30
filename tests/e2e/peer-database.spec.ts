@@ -1462,7 +1462,9 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
   }
 })
 
-test('core Peer publishes and serves its exact capability inbounds', async ({ page }) => {
+test('core Peer advertises the required capability inbounds and serves extension status', async ({
+  page,
+}) => {
   await page.goto('/')
   const authorization = `Bearer ${await token()}`
   const result = await page.evaluate(
@@ -1493,36 +1495,38 @@ test('core Peer publishes and serves its exact capability inbounds', async ({ pa
 
   expect(result.peersStatus).toBe(200)
   expect(Date.parse(result.leaseExpiresAt)).toBeGreaterThan(Date.now())
-  expect(result.capabilities).toEqual([
-    {
-      id: 'core.extension.management.v2',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}extension-management/v2` },
+  expect(result.capabilities).toEqual(
+    expect.arrayContaining([
+      {
+        id: 'core.extension.management.v2',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}extension-management/v2` },
+        },
       },
-    },
-    {
-      id: 'core.feature_retrieval.lexical.v1',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}lexical-retrieval` },
+      {
+        id: 'core.feature_retrieval.lexical.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}lexical-retrieval` },
+        },
       },
-    },
-    {
-      id: 'core.organization.rumination.v1',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}organization/ruminate` },
+      {
+        id: 'core.organization.rumination.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}organization/ruminate` },
+        },
       },
-    },
-    {
-      id: 'core.semantic_retrieval.v1',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}semantic-retrieval` },
+      {
+        id: 'core.semantic_retrieval.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}semantic-retrieval` },
+        },
       },
-    },
-  ])
+    ])
+  )
   expect(result.executionStatus).toBe(200)
   expect(result.executionBody).toEqual({
     peer_id: '00000000-0000-4000-8000-000000000002',

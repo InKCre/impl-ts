@@ -3,13 +3,14 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { SignJWT } from 'jose'
 
-/** Uses the real built MF module and disposable suite DB; only Registry delivery is served locally. */
+/** Exercises the real built MF module with the disposable suite database. */
 export function registerGitHubNativeTests(): void {
   test('GitHub MF reads three stored record types and current relationships through its real Host', async ({
     page,
   }) => {
     test.setTimeout(90_000)
     const postgrestUrl = process.env.INKCRE_E2E_POSTGREST_URL!
+    const registryOrigin = process.env.INKCRE_E2E_REGISTRY_ORIGIN
     const jwtSecret = process.env.INKCRE_E2E_JWT_SECRET!
     const peerId = crypto.randomUUID()
     const producer = JSON.parse(
@@ -24,7 +25,16 @@ export function registerGitHubNativeTests(): void {
       .setAudience('inkcre-api')
       .sign(new TextEncoder().encode(jwtSecret))
     const headers = { Authorization: `Bearer ${authorization}`, 'Content-Type': 'application/json' }
-    const assetBase = `https://registry.inkcre.dev/extensions/inkcre/github/${version}/module-federation/`
+    const registry = registryOrigin ?? 'https://registry.inkcre.dev'
+    const assetBase = `${registry}/extensions/inkcre/github/${version}/module-federation/`
+    const releasePath = `/v2/extensions/inkcre/github/distributions/module_federation/releases/${version}`
+    const registryResponses = new Set<string>()
+    if (registryOrigin) {
+      page.on('response', (response) => {
+        const url = new URL(response.url())
+        if (url.origin === registryOrigin && response.ok()) registryResponses.add(url.pathname)
+      })
+    }
     const release = {
       name: 'inkcre/github',
       nickname: 'GitHub',
@@ -57,39 +67,41 @@ export function registerGitHubNativeTests(): void {
       githubApiCalls++
       await route.abort()
     })
-    await page.route(
-      '**/v2/extensions/inkcre/github/distributions/module_federation**',
-      async (route) => {
-        await route.fulfill({
-          headers: cors,
-          json: route.request().url().includes('/releases/')
-            ? release
-            : { name: release.name, nickname: release.nickname, releases: [release] },
-        })
-      }
-    )
-    await page.route(`${assetBase}**`, async (route) => {
-      const relative = new URL(route.request().url()).pathname.split('/module-federation/')[1]
-      if (holdRemoteEntry && relative === 'remoteEntry.js') {
-        remoteEntryPending = true
-        await remoteEntryGate
-      }
-      const file = fileURLToPath(
-        new URL(`../../extensions/github/dist/web/${relative}`, import.meta.url)
+    if (!registryOrigin) {
+      await page.route(
+        '**/v2/extensions/inkcre/github/distributions/module_federation**',
+        async (route) => {
+          await route.fulfill({
+            headers: cors,
+            json: route.request().url().includes('/releases/')
+              ? release
+              : { name: release.name, nickname: release.nickname, releases: [release] },
+          })
+        }
       )
-      let body = await readFile(file)
-      if (relative === 'mf-manifest.json') {
-        const manifest = JSON.parse(body.toString())
-        manifest.metaData.publicPath = 'auto'
-        body = Buffer.from(JSON.stringify(manifest))
-      }
-      const contentType = relative.endsWith('.js')
-        ? 'application/javascript'
-        : relative.endsWith('.css')
-          ? 'text/css'
-          : 'application/json'
-      await route.fulfill({ headers: cors, contentType, body })
-    })
+      await page.route(`${assetBase}**`, async (route) => {
+        const relative = new URL(route.request().url()).pathname.split('/module-federation/')[1]
+        if (holdRemoteEntry && relative === 'remoteEntry.js') {
+          remoteEntryPending = true
+          await remoteEntryGate
+        }
+        const file = fileURLToPath(
+          new URL(`../../extensions/github/dist/web/${relative}`, import.meta.url)
+        )
+        let body = await readFile(file)
+        if (relative === 'mf-manifest.json') {
+          const manifest = JSON.parse(body.toString())
+          manifest.metaData.publicPath = 'auto'
+          body = Buffer.from(JSON.stringify(manifest))
+        }
+        const contentType = relative.endsWith('.js')
+          ? 'application/javascript'
+          : relative.endsWith('.css')
+            ? 'text/css'
+            : 'application/json'
+        await route.fulfill({ headers: cors, contentType, body })
+      })
+    }
     await page.addInitScript(
       ({ postgrestUrl, jwtSecret, peerId }) => {
         const previous = JSON.parse(localStorage.getItem('inkcre_app_config') ?? '{}')
@@ -130,7 +142,21 @@ export function registerGitHubNativeTests(): void {
       createdRelations.push(relation.id)
       return relation.id
     }
+    let configuredRegistry = false
     try {
+      if (registryOrigin) {
+        const response = await fetch(`${postgrestUrl}configs`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            key: 'extension.registry',
+            schema: 'extension.registry.config.v1',
+            value: { extension_registry_url: registryOrigin },
+          }),
+        })
+        expect(response.status, await response.text()).toBe(201)
+        configuredRegistry = true
+      }
       const user = await createBlock('extensions.github.account.v1', {
         node_id: 'FixtureUser',
         kind: 'user',
@@ -186,14 +212,16 @@ export function registerGitHubNativeTests(): void {
       const row = card.locator('.extension-card__peer-row').filter({ hasText: 'This browser' })
       await row.getByRole('button', { name: 'Enable', exact: true }).click()
       await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
-      holdRemoteEntry = true
+      holdRemoteEntry = !registryOrigin
       await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
-      await expect.poll(() => remoteEntryPending).toBe(true)
-      await expect(
-        page.getByRole('button', { name: `Explore entry #${list}`, exact: true })
-      ).toBeVisible()
-      releaseRemoteEntry()
-      holdRemoteEntry = false
+      if (!registryOrigin) {
+        await expect.poll(() => remoteEntryPending).toBe(true)
+        await expect(
+          page.getByRole('button', { name: `Explore entry #${list}`, exact: true })
+        ).toBeVisible()
+        releaseRemoteEntry()
+        holdRemoteEntry = false
+      }
       await expect(
         page
           .getByRole('button', { name: `Explore entry #${list}`, exact: true })
@@ -437,6 +465,15 @@ export function registerGitHubNativeTests(): void {
         // UI replaces the host-side MF instance while restoring extensions during a
         // participation cycle, so identity no longer holds on this branch.
       ).toEqual({ resolverRegistered: true })
+      if (registryOrigin) {
+        expect([...registryResponses]).toEqual(
+          expect.arrayContaining([
+            releasePath,
+            new URL('mf-manifest.json', assetBase).pathname,
+            new URL('remoteEntry.js', assetBase).pathname,
+          ])
+        )
+      }
       expect(githubApiCalls).toBe(0)
     } finally {
       releaseRemoteEntry()
@@ -451,6 +488,12 @@ export function registerGitHubNativeTests(): void {
         { method: 'DELETE', headers }
       )
       await fetch(`${postgrestUrl}peers?id=eq.${peerId}`, { method: 'DELETE', headers })
+      if (configuredRegistry) {
+        await fetch(`${postgrestUrl}configs?key=eq.extension.registry`, {
+          method: 'DELETE',
+          headers,
+        })
+      }
     }
   })
 }
