@@ -10,61 +10,6 @@
   box-sizing: border-box;
   padding: clamp(16px, 4vw, 32px);
 
-  &--index {
-    display: block;
-    padding: clamp(24px, 5vw, 64px) clamp(20px, 7vw, 96px);
-
-    > * {
-      width: min(880px, 100%);
-      margin-inline: auto;
-    }
-
-    .job-view__metadata,
-    .job-view__logs {
-      padding-inline: 0;
-    }
-
-    .job-view__logs {
-      display: block;
-    }
-
-    .metadata__header {
-      flex-wrap: wrap;
-      justify-content: flex-start;
-      align-items: baseline;
-      gap: sys-var(space, sm) sys-var(space, md);
-      margin: 0;
-    }
-
-    .metadata__title {
-      @include apply-font(headline-lg);
-    }
-  }
-
-  &__return {
-    margin-bottom: sys-var(space, sm);
-  }
-
-  &__search {
-    align-self: flex-start;
-  }
-
-  &__raw,
-  &__logs:is(details) {
-    border-top: 1px solid sys-var(color, border, subtle);
-    padding-block: sys-var(space, md);
-
-    summary {
-      @include apply-font(label-lg);
-      cursor: pointer;
-      width: fit-content;
-    }
-
-    &[open] summary {
-      margin-bottom: sys-var(space, sm);
-    }
-  }
-
   &__skeleton-row {
     display: grid;
     gap: sys-var(space, sm);
@@ -107,28 +52,6 @@
       color: sys-var(color, text, base);
       margin: 0;
     }
-  }
-}
-
-.index-report {
-  border-block: 1px solid sys-var(color, border, subtle);
-  padding-block: sys-var(space, md);
-
-  h2 {
-    @include apply-font(title-sm);
-    margin: 0;
-  }
-
-  dl {
-    display: flex;
-    flex-wrap: wrap;
-    gap: sys-var(space, sm) sys-var(space, xl);
-    margin: sys-var(space, sm) 0 0;
-  }
-
-  dd {
-    @include apply-font(title-sm);
-    margin: 0;
   }
 }
 

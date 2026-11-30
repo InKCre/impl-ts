@@ -1753,10 +1753,6 @@ test('semantic search opens existing content and preserves its mode', async ({ p
     ).toBeVisible()
     await page.reload()
     await expect(page.getByRole('combobox', { name: 'Search mode' })).toHaveText('Semantic')
-    await page.getByRole('link', { name: 'Keyword index maintenance' }).click()
-    await expect(page).toHaveURL(/\/info-base\/index\?q=remembered\+meaning&mode=semantic$/)
-    await page.getByRole('link', { name: 'Back to search' }).click()
-    await expect(page.getByRole('combobox', { name: 'Search mode' })).toHaveText('Semantic')
     await page.getByRole('button', { name: new RegExp(`block:${blocks[0].id}`) }).click()
     await page.getByRole('button', { name: 'View content', exact: true }).click()
     await expect(
@@ -1765,10 +1761,6 @@ test('semantic search opens existing content and preserves its mode', async ({ p
     expect(new URL(page.url()).searchParams.get('q')).toBe('remembered meaning')
     expect(new URL(page.url()).searchParams.get('mode')).toBe('semantic')
     await page.getByRole('button', { name: 'Close', exact: true }).click()
-    await page
-      .getByRole('dialog', { name: 'Entry' })
-      .getByRole('button', { name: 'Close', exact: true })
-      .click()
     fail = true
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(
@@ -1844,34 +1836,16 @@ test('Info Base queues keyword index maintenance and shows the durable Job on mo
   page,
 }) => {
   const type = 'core.feature_retrieval.lexical.maintain.v1'
-  const query = `keywordindex${crypto.randomUUID().replaceAll('-', '')}`
   let jobId: number | undefined
   const authorization = `Bearer ${await token()}`
-  const created = await fetch(`${postgrestUrl}blocks`, {
-    method: 'POST',
-    headers: {
-      Authorization: authorization,
-      'Content-Type': 'application/json',
-      Prefer: 'return=representation',
-    },
-    body: JSON.stringify({ resolver: 'core.text.v1', storage: null, content: query }),
-  })
-  expect(created.status).toBe(201)
-  const [block] = await created.json()
-  test.setTimeout(60_000)
   try {
     await page.setViewportSize({ width: 375, height: 812 })
-    await page.goto(`/?q=${query}`)
-    await page.getByRole('link', { name: 'Check index tasks' }).click()
-    await expect(
-      page.getByRole('heading', { level: 1, name: 'Keyword index maintenance' })
-    ).toBeFocused()
-    await page.getByRole('button', { name: 'Rebuild index', exact: true }).click()
-    const confirmation = page.getByRole('dialog', { name: 'Rebuild index' })
-    await expect(confirmation.getByText(/may fetch external content/)).toBeVisible()
-    await confirmation.getByRole('button', { name: 'Cancel' }).click()
-    await expect(confirmation).toBeHidden()
-    const queue = page.getByRole('button', { name: 'Run incremental maintenance' })
+    await page.goto('/info-base/list')
+    await page.getByText('Keyword index maintenance', { exact: true }).click()
+    const section = page.locator('section').filter({
+      has: page.getByRole('heading', { name: 'Incremental maintenance', exact: true }),
+    })
+    const queue = section.getByRole('button', { name: 'Queue new job' })
     await expect(queue).toBeEnabled()
     const response = page.waitForResponse(
       (result) =>
@@ -1884,25 +1858,15 @@ test('Info Base queues keyword index maintenance and shows the durable Job on mo
     expect(submitted.status()).toBe(201)
     const job = await submitted.json()
     jobId = job.id
-    const recent = page.getByRole('region', { name: 'Recent jobs' })
-    const jobLink = recent.getByRole('link', { name: `View job #${jobId}` })
+    const jobLink = section.getByRole('link', { name: `Job #${jobId}` })
     await expect(jobLink).toBeVisible()
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true)
     await jobLink.click()
-    await expect(page).toHaveURL(new RegExp(`/jobs/${jobId}\\?`))
-    await expect(page.getByRole('status').filter({ hasText: 'Finished' })).toBeVisible({
-      timeout: 38_000,
-    })
-    await expect(
-      page.getByRole('region', { name: 'Batch result' }).getByText('Indexed', { exact: true })
-    ).toBeVisible()
-    await page.getByText('State', { exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/jobs/${jobId}$`))
+    await expect(page.getByText('finished', { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(page.getByLabel('State', { exact: true })).toContainText('"indexed"')
-    await page.getByRole('link', { name: 'Back to search' }).click()
-    await expect(page.getByRole('searchbox', { name: 'Search the info base' })).toHaveValue(query)
-    await expect(page.getByRole('button', { name: new RegExp(query) })).toBeVisible()
   } finally {
     if (jobId !== undefined) {
       await fetch(`${postgrestUrl}jobs?id=eq.${jobId}`, {
@@ -1910,10 +1874,6 @@ test('Info Base queues keyword index maintenance and shows the durable Job on mo
         headers: { Authorization: authorization },
       })
     }
-    await fetch(`${postgrestUrl}blocks?id=eq.${block.id}`, {
-      method: 'DELETE',
-      headers: { Authorization: authorization },
-    })
   }
 })
 
