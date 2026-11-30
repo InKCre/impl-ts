@@ -1,5 +1,5 @@
 ---
-applyTo: 'src/components/**/*.md'
+applyTo: 'apps/web/src/components/**/*.md'
 description: 'Guide for writing component documentation.'
 ---
 

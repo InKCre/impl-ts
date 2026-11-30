@@ -1,5 +1,7 @@
 # UI 2.0 真实下游迁移
 
+这是 UI 2.0 迁移的验收记录。当前 UI 依赖与源码联调入口见[开发运行手册](../../docs/40-deployment/development-runtime.md#joint-development-lanes)。
+
 2026-09-13，用户授权发布 UI，并在独立分支与 worktree 中迁移 client-web 及各 extensions。本工作包拥有消费者实施与验证；UI 生产者的 `tasks/ui-foundations/packet.md` 继续拥有总图和发布依赖。
 
 I4 已完成：Twitter setup、Mail 全部 renderer 与 Graph 已按设计原则重组，真实远端全旅程与完整 CI 通过。三组实现和状态验收见文末。已安装正式 UI 2.0.1，完整 check 与本地 Host／Mail／Twitter 浏览器验收通过，已推送 PR #104 并通过真实远端页面复验。此前 I3 已通过 PR preview；SSH 已恢复，本机真实数据库 E2E 也通过。结果与交付身份见文末。该结论限定于来源工作流和关联修复，不代表全部消费者的视觉复审完成。

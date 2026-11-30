@@ -12,6 +12,7 @@
 - `extensions/` - Independently versioned native Module Federation producers.
 - `packages/core/` - Shared models, protocols, storage/resolver mechanics, and Extension Host.
 - `packages/ext-dev-utils/` - Extension development utilities.
+- `packages/web-collection/` - Browser material extraction and graph contract shared across browser consumers.
 - `runtime/` - Portable local and SSH database topology.
 - `scripts/` - Development orchestration, contract generation, verification, and release tooling.
 - `tasks/` - Active, disposable Task Packets.

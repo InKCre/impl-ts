@@ -22,6 +22,7 @@ Before choosing a design, identify shared state, business contracts, and each pa
 - Cross-unit contracts and topology: `docs/_shared/20-product-tdd/`
 - Repository topology and package boundaries: `ARCHITECTURE.md`
 - Physical layout and entrypoints: `FILESYSTEM.md`
+- Local check selection and CI evidence: [CONTRIBUTING.md](CONTRIBUTING.md#verification-and-pull-requests)
 - Logical Unit internals: `docs/30-unit-tdd/`
 - Runtime, development capabilities, and delivery: `docs/40-deployment/`
 - Volatile task state: `tasks/`
@@ -34,7 +35,8 @@ Before choosing a design, identify shared state, business contracts, and each pa
 - `apps/webext/`: WXT browser extension (the browser-extension peer)
 - `packages/core/`: shared models, protocols, storage/resolver mechanics, Extension Host
 - `packages/ext-dev-utils/`: extension development utilities
-- `extensions/`: independently versioned native Module Federation producers (mail, memos, twitter)
+- `packages/web-collection/`: browser material DTOs, extraction, and ordinary graph operations
+- `extensions/`: independently versioned native Module Federation producers
 - `contracts/`: checked upstream release and compatibility inputs (generated, do not hand-edit)
 - `runtime/`: portable local and SSH database topology
 - `scripts/`: development orchestration, contract generation, verification, release tooling
@@ -45,7 +47,7 @@ For UI work, read the installed `@inkcre/ui-web` package's `DESIGN.md` and `skil
 
 ## Development Constraints
 
-- Runtime: Node.js 22.22.3; package manager: pnpm 11.11.0. Exact commands live in `package.json` and `docs/40-deployment/`.
+- Use the Node.js and pnpm versions pinned in [package.json](package.json). Follow the [contributor setup](CONTRIBUTING.md#setup).
 - `.env` files are dotenv data, not shell scripts. Load them through the application because values may contain shell metacharacters.
 - Generated contracts under `contracts/` are checked-in projections. Change their source and regenerate; do not edit them directly.
 - The `apps/webext/` WXT extension and the `apps/web/` Vue SPA share `@inkcre/core` but run in different security contexts. Changes that cross the seam must be validated against both runtimes.

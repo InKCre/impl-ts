@@ -2,6 +2,8 @@
 
 # client-web Peer 与 Extension 体验
 
+这是当时的候选任务记录。当前浏览器 Extension 行为见[原生运行时](../../docs/30-unit-tdd/native-extension-runtime.md)。
+
 ## 2026-09-23 最终合并复核
 
 本任务尚开放的产品 PR 为 client-web#118（acbd83f）、Registry#56（b82d29b）和 docs#31（d90ec73）；已转为 Ready，尚未合并。三者读取到的检查均通过、无未解决 review thread，Core/UI 依赖已合并发布。Registry 预览 revision 与 #56 head 相同，目录已有 RSS 0.2.1。最终人工验收实际经过目录搜索、版本选择、点击安装链接，进入已连接 Web 的精确版本页，并识别现有安装；未写入安装记录或更改部署配置。旧的“空目录”描述不再成立。

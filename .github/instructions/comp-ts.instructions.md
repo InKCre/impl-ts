@@ -1,5 +1,5 @@
 ---
-applyTo: 'src/components/**/*.ts'
+applyTo: 'apps/web/src/components/**/*.ts'
 ---
 
 ## Example

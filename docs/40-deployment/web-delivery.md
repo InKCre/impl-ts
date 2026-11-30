@@ -10,9 +10,9 @@ Pages 只提供静态托管，本仓库没有应用 Worker 或运行时配置接
 两个入口都先执行源码配置检查，再检查构建输出，独立 release 验证与 workspace CI 使用相同的部署配置规则。
 
 The **App checks** workflow in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
-validates the candidate but uploads no deployable SPA, Module Federation, or Registry handoff
-artifact. Preview and production each build at their own authority boundary and cannot publish
-first-party Extensions.
+validates the candidate. The [preview workflows](#pull-request-preview) exchange their own short-lived
+static build artifact. Production builds and deploys its own artifact. Pages delivery and
+[Extension publication](native-extension-delivery.md) use separate workflows.
 
 The browser-side authority behind this invariant belongs to
 [App Runtime and Delegation](../30-unit-tdd/app-runtime-and-delegation.md).
@@ -130,7 +130,7 @@ identity; never substitute the current controller SHA or overwrite an existing t
 [`.github/workflows/pages-preview-build.yml`](../../.github/workflows/pages-preview-build.yml)
 在普通 `pull_request` 低权限作业中，为指向 `main` 的同仓开放 PR 构建精确 head；fork PR 不参与预览。
 该作业安装候选的冻结 pnpm/PDM 环境，应用临时 Changesets 预发版本，构建 SPA、Module Federation
-快照和 `.github/preview/extensions.json` 指定的同源静态 Registry facade。`PREVIEW_ORIGIN` 来自 PR
+快照和[清单](../../.github/preview/extensions.json)指定的同源静态 Registry facade。`PREVIEW_ORIGIN` 来自 PR
 编号及仓库级非秘密变量 `CLOUDFLARE_PAGES_PROJECT`，静态输出按 head SHA 命名并上传为短期 artifact。
 
 [`.github/workflows/pages-preview.yml`](../../.github/workflows/pages-preview.yml) 由成功的
@@ -145,9 +145,8 @@ projection, not Registry publication: the workflow has no
 through Pages and reports the provider deployment result. The GitHub environment links to the
 Pages branch alias; the job summary includes that alias, the deployment-specific URL, and the exact
 source SHA. This reporting reads Wrangler outputs without adding network acceptance checks.
-`workflow_run` 使用默认分支上的可信部署流程，因此报告逻辑变更到达 `main` 后才生效，不会重写已完成 run 的摘要。 It does not turn edge propagation,
-deep route traversal, cache behavior, or byte comparison into synchronous delivery gates; consumer
-acceptance is a separate black-box activity.
+`workflow_run` 使用默认分支上的可信部署流程，因此报告逻辑变更到达 `main` 后才生效。
+待边缘部署传播后，另行验证深链接、缓存与实际业务旅程。
 
 Toolkit 完成校验后，trusted controller 的 `prepare-pages-preview.mjs` 只将部署暂存目录内 MF manifest
 的 `publicPath` 改为 `auto`。锁定的 MF runtime 会以实际取得的 manifest URL 为基准解析资源，因此从

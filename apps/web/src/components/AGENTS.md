@@ -17,4 +17,4 @@ runtime and Info-Base semantics belong to `../../../../docs/30-unit-tdd/`.
 ## Checks
 
 - Run `pnpm --filter @inkcre/web type-check` after changing component contracts or Vue code.
-- Run `pnpm test:e2e:web` for changes to a covered Web user flow. Use Playwright's `--grep` to focus that flow.
+- Run `pnpm test:e2e:web` for changes to a covered Web user flow. Use Playwright's `--grep` to focus that flow. See [verification and pull requests](../../../../CONTRIBUTING.md#verification-and-pull-requests).

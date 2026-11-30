@@ -1,5 +1,5 @@
 ---
-applyTo: 'src/components/**/*.vue'
+applyTo: 'apps/web/src/components/**/*.vue'
 ---
 
 ## Example
