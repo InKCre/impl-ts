@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { SignJWT } from 'jose'
 import { readFileSync } from 'node:fs'
 import { registerGitHubNativeTests } from './github-native'
+import { registerMailPreviewTest } from './mail-preview'
 
 const postgrestUrl = process.env.INKCRE_E2E_POSTGREST_URL!
 const jwtSecret = process.env.INKCRE_E2E_JWT_SECRET!
@@ -94,6 +95,166 @@ test('built browser artifact reads and writes the peer protocol', async ({ page 
   expect(result.writeStatus).toBe(201)
   expect(result.writeBody[0].id).toBe('11111111-1111-4111-8111-111111111111')
   expect(result.cleanupStatus).toBe(204)
+})
+
+for (const action of ['save', 'import'] as const) {
+  test(`${action} retains the active connection when the candidate Peer config is invalid`, async ({
+    page,
+  }) => {
+    await page.goto('/settings')
+    const connectionUrl = page.getByLabel('PostgREST URL')
+    await expect(connectionUrl).toHaveValue(postgrestUrl)
+    const before = await page.evaluate(() => localStorage.getItem('inkcre_app_config'))
+    const candidateUrl = 'https://candidate.example/'
+    const invalidPeer = {
+      id: crypto.randomUUID(),
+      name: 'Candidate',
+      config: { peer_http_timeout_ms: 'invalid' },
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }
+    const candidateRequests: string[] = []
+    await page.route(`${candidateUrl}**`, async (route) => {
+      const request = route.request()
+      const method = request.method()
+      candidateRequests.push(method)
+      const headers = { 'Access-Control-Allow-Origin': '*' }
+      if (method === 'OPTIONS') {
+        await route.fulfill({
+          status: 204,
+          headers: {
+            ...headers,
+            'Access-Control-Allow-Methods': 'GET, PATCH, POST',
+            'Access-Control-Allow-Headers':
+              request.headers()['access-control-request-headers'] ?? '',
+          },
+        })
+      } else if (request.url().includes('/rpc/renew_peer_lease')) {
+        await route.fulfill({ headers, json: new Date(Date.now() + 90_000).toISOString() })
+      } else if (method === 'GET' || method === 'PATCH') {
+        // GET uses maybeSingle; PATCH requests a single representation.
+        const id = new URL(request.url()).searchParams.get('id')!.slice('eq.'.length)
+        const peer = { ...invalidPeer, id }
+        await route.fulfill({ headers, json: method === 'GET' ? [peer] : peer })
+      } else {
+        await route.fulfill({
+          status: 500,
+          headers,
+          json: { message: 'Unexpected fixture request' },
+        })
+      }
+    })
+
+    if (action === 'save') {
+      await connectionUrl.fill(candidateUrl)
+      await page.getByRole('button', { name: 'Save and use connection', exact: true }).click()
+      await expect(page.getByText('Unable to save. Please try again.').first()).toBeVisible()
+      await expect(connectionUrl).toHaveValue(candidateUrl)
+    } else {
+      const metaConfig = {
+        INKCRE_PGREST_URL: candidateUrl,
+        INKCRE_JWT_SECRET: 'candidate-fixture',
+        INKCRE_PEER_ID: invalidPeer.id,
+      }
+      const connection = { id: crypto.randomUUID(), name: 'Imported', config: metaConfig }
+      await page.locator('input[type="file"]').setInputFiles({
+        name: 'candidate.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(
+          JSON.stringify({
+            version: 3,
+            locale: 'en',
+            metaConfig,
+            connections: { activeConnectionId: connection.id, connections: [connection] },
+          })
+        ),
+      })
+      await expect(
+        page.getByText('Unable to restore configuration. Check the file and your connection.')
+      ).toBeVisible()
+      await expect(connectionUrl).toHaveValue(postgrestUrl)
+    }
+
+    expect(candidateRequests).toContain('PATCH')
+    expect(candidateRequests).toContain('POST')
+    expect(
+      await page.evaluate((saved) => localStorage.getItem('inkcre_app_config') === saved, before)
+    ).toBe(true)
+    await page.reload()
+    await expect(connectionUrl).toHaveValue(postgrestUrl)
+  })
+}
+
+test('a dense PostgREST graph still renders its older bridge in a path scene', async ({ page }) => {
+  const headers = {
+    Authorization: `Bearer ${await token()}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=representation',
+  }
+  const contents = ['Dense origin', 'Dense parallel neighbor', 'Dense destination']
+  const insertBlocks = await fetch(`${postgrestUrl}blocks?select=id`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(
+      contents.map((content) => ({ content, resolver: 'core.text.v1', storage: null }))
+    ),
+  })
+  const blockBody = await insertBlocks.text()
+  expect(insertBlocks.ok, blockBody).toBe(true)
+  const [{ id: from }, { id: neighbor }, { id: to }] = JSON.parse(blockBody) as { id: number }[]
+  try {
+    const bridge = await fetch(`${postgrestUrl}relations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ from_: from, to_: to, content: 'bridge' }),
+    })
+    expect(bridge.ok, await bridge.text()).toBe(true)
+    const parallel = await fetch(`${postgrestUrl}relations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(
+        Array.from({ length: 9 }, () => ({
+          from_: from,
+          to_: neighbor,
+          content: 'parallel',
+        }))
+      ),
+    })
+    expect(parallel.ok, await parallel.text()).toBe(true)
+
+    const cursors: string[] = []
+    const resolverRelationReads: string[] = []
+    await page.route('**/relations?**', async (route) => {
+      const url = new URL(route.request().url())
+      const query = url.searchParams
+      if (query.has('or')) resolverRelationReads.push(query.get('or')!)
+      if (query.get('from_') !== `in.(${from})` || !query.has('limit')) {
+        await route.continue()
+        return
+      }
+      const cursor = query.get('id')
+      if (cursor) cursors.push(cursor)
+      // Model a lower row cap while keeping the actual PostgREST query and result.
+      query.set('limit', '3')
+      await route.continue({ url: url.href })
+    })
+    await page.goto(`/info-base/graph?path_from=${from}&path_to=${to}`)
+    await expect(page.locator(`.vue-flow__node[data-id="${from}"]`)).toContainText('Dense origin')
+    await expect(page.locator(`.vue-flow__node[data-id="${to}"]`)).toContainText(
+      'Dense destination'
+    )
+    await expect(page.locator('.vue-flow__edge')).toHaveCount(1)
+    await expect(page.locator(`.vue-flow__node[data-id="${neighbor}"]`)).toHaveCount(0)
+    expect(cursors.length).toBeGreaterThan(1)
+    expect(cursors.every((cursor) => cursor.startsWith('lt.'))).toBe(true)
+    expect(resolverRelationReads).toEqual([])
+  } finally {
+    const removed = await fetch(`${postgrestUrl}blocks?id=in.(${from},${neighbor},${to})`, {
+      method: 'DELETE',
+      headers,
+    })
+    expect(removed.ok, await removed.text()).toBe(true)
+  }
 })
 
 test('startup shows pending and failed states without trapping a deep link', async ({ page }) => {
@@ -2085,3 +2246,4 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
 })
 
 registerGitHubNativeTests()
+registerMailPreviewTest()
