@@ -46,6 +46,9 @@ const pageTypes = new Set([
   'collection-control-import',
   'collection-save-draft',
 ])
+const automaticScriptId = 'inkcre-auto-collection'
+const automaticScriptFile = 'content-scripts/collection.js'
+let automaticScriptSync = Promise.resolve()
 const tabErrors = new Map<number, string>()
 let migrationWarning = ''
 let work: Promise<void> | undefined
@@ -101,7 +104,7 @@ async function automaticAllowed(tab: { url: string; incognito?: boolean }) {
 async function getCapture(tabId: number, selection: boolean): Promise<PageCapture> {
   await browser.scripting.executeScript({
     target: { tabId },
-    files: ['/content-scripts/collection.js'],
+    files: [`/${automaticScriptFile}`],
   })
   return PageCaptureSchema.parse(
     await browser.tabs.sendMessage(tabId, { type: 'collection-capture', selection }, { frameId: 0 })
@@ -135,28 +138,49 @@ async function enqueueCapture(capture: PageCapture, automatic: boolean) {
     observationKey: automatic ? observationKey : undefined,
   })
 }
-export async function syncAutomaticScripts() {
-  const existing = (await browser.scripting.getRegisteredContentScripts()).filter(
-    (script) => script.id === 'inkcre-auto-collection'
-  )
-  if (existing.length)
-    await browser.scripting.unregisterContentScripts({ ids: existing.map((script) => script.id) })
+export function syncAutomaticScripts(): Promise<void> {
+  const sync = automaticScriptSync.then(reconcileAutomaticScript)
+  automaticScriptSync = sync.catch(() => undefined)
+  return sync
+}
+
+async function reconcileAutomaticScript(): Promise<void> {
   const config = await settings()
   const matches = new Set<string>()
-  for (const origin of config.origins)
-    if (await browser.permissions.contains({ origins: [siteMatchPattern(origin)] }))
-      matches.add(siteMatchPattern(origin))
-  if (matches.size)
-    await browser.scripting.registerContentScripts([
-      {
-        id: 'inkcre-auto-collection',
-        matches: [...matches],
-        js: ['content-scripts/collection.js'],
-        runAt: 'document_idle',
-        persistAcrossSessions: true,
-        allFrames: false,
-      },
-    ])
+  for (const pattern of new Set(config.origins.map(siteMatchPattern)))
+    if (await browser.permissions.contains({ origins: [pattern] })) matches.add(pattern)
+
+  const target = {
+    id: automaticScriptId,
+    matches: [...matches],
+    js: [automaticScriptFile],
+    runAt: 'document_idle',
+    persistAcrossSessions: true,
+    allFrames: false,
+  } satisfies Browser.scripting.RegisteredContentScript
+  const [existing] = await browser.scripting.getRegisteredContentScripts({
+    ids: [automaticScriptId],
+  })
+  if (existing) {
+    const sameMatches =
+      new Set(existing.matches).size === matches.size &&
+      existing.matches?.every((pattern) => matches.has(pattern))
+    const sameScript =
+      existing.js?.length === 1 && existing.js[0]?.replace(/^\//, '') === automaticScriptFile
+    const sameOptions =
+      (existing.runAt ?? 'document_idle') === target.runAt &&
+      (existing.persistAcrossSessions ?? true) === target.persistAcrossSessions &&
+      (existing.allFrames ?? false) === target.allFrames &&
+      !existing.matchOriginAsFallback &&
+      (existing.world ?? 'ISOLATED') === 'ISOLATED' &&
+      !existing.css?.length &&
+      !existing.excludeMatches?.length
+    if (matches.size && sameMatches && sameScript && sameOptions) return
+    await browser.scripting.unregisterContentScripts({ ids: [automaticScriptId] })
+  }
+
+  if (!matches.size) return
+  await browser.scripting.registerContentScripts([target])
 }
 export async function initializeCollection() {
   await migrateLegacyStorage()
@@ -196,7 +220,6 @@ export async function initializeCollection() {
       migrationWarning = '旧连接配置不能自动转换，原值已保留。请在下方配置新的数据库连接。'
     }
   }
-  await syncAutomaticScripts()
   await browser.alarms.create('inkcre-collection', { periodInMinutes: 1 })
 }
 export async function collectionStatus() {
@@ -332,7 +355,7 @@ export async function handleCollectionMessage(
     for (const tab of await browser.tabs.query({ url: siteMatchPattern(origin) }))
       if (tab.id && !tab.incognito && tab.url && new URL(tab.url).origin === origin)
         await browser.scripting
-          .executeScript({ target: { tabId: tab.id }, files: ['/content-scripts/collection.js'] })
+          .executeScript({ target: { tabId: tab.id }, files: [`/${automaticScriptFile}`] })
           .catch(() => undefined)
     return
   }

@@ -20,20 +20,24 @@ const StateSchema = z.object({
 })
 type State = z.infer<typeof StateSchema>
 type Port = Browser.runtime.Port
+type TabAttachment = { detached: boolean }
 type Session = {
   id: string
   provider: string
   client: string
+  instance: string
   port: Port
   tabId: number
   created: boolean
   transport: ExtensionTransport
-  detached: boolean
+  attachment: TabAttachment
+  state: 'opening' | 'open' | 'closing'
   closing?: Promise<void>
 }
 const epoch = crypto.randomUUID()
 const sessions = new Map<string, Session>()
-const occupiedTabs = new Set<number>()
+const openingSessions = new Set<string>()
+const tabAttachments = new Map<number, TabAttachment>()
 const ports = new Map<Port, string>()
 const tabReferences = new Map<string, { tab: BrowserTabRef; port: Port; client: string }>()
 
@@ -125,29 +129,54 @@ function post(port: Port, value: unknown): void {
 
 function release(session: Session): Promise<void> {
   if (session.closing) return session.closing
-  if (!sessions.has(session.id)) return Promise.resolve()
-  session.closing = (async () => {
-    try {
-      await session.transport.close()
-    } catch (error) {
-      if (!session.detached) throw error
-    } finally {
-      if (session.created) await browser.tabs.remove(session.tabId).catch(() => undefined)
+  if (sessions.get(session.id) !== session) return Promise.resolve()
+  const firstClose = session.state !== 'closing'
+  session.state = 'closing'
+  session.closing = Promise.resolve()
+    .then(async () => {
+      // ExtensionTransport also removes its event listener on the first close.
+      if (firstClose || !session.attachment.detached) {
+        try {
+          await session.transport.close()
+          session.attachment.detached = true
+        } catch (error) {
+          if (!session.created && !session.attachment.detached) {
+            const targets = await browser.debugger.getTargets()
+            if (targets.some((target) => target.tabId === session.tabId && target.attached))
+              throw error
+          }
+        }
+      }
+      if (session.created) {
+        try {
+          await browser.tabs.remove(session.tabId)
+        } catch (error) {
+          const tabs = await browser.tabs.query({})
+          if (tabs.some((tab) => tab.id === session.tabId)) throw error
+        }
+      }
+
       sessions.delete(session.id)
-      occupiedTabs.delete(session.tabId)
-      const state = await automationState()
+      tabAttachments.delete(session.tabId)
       post(session.port, {
         protocol: BROWSER_AUTOMATION_PROTOCOL,
         kind: 'event',
         client: session.client,
         provider: session.provider,
-        instance: state.instance,
+        instance: session.instance,
         session: session.id,
         event: 'closed',
       })
-    }
-  })()
+    })
+    .finally(() => {
+      // A failed native cleanup can be retried through close while the tab stays reserved.
+      delete session.closing
+    })
   return session.closing
+}
+
+function reportReleaseError(error: unknown): void {
+  console.error('Browser automation cleanup failed:', error)
 }
 
 async function providers(origin: string): Promise<BrowserProviderBinding[]> {
@@ -204,8 +233,10 @@ async function dispatch(
         ]),
       })
       .parse(request.parameters)
-    if (sessions.has(parameters.session)) throw new Error('浏览器会话身份已被使用。')
+    if (sessions.has(parameters.session) || openingSessions.has(parameters.session))
+      throw new Error('浏览器会话身份已被使用。')
     const created = parameters.target.kind === 'new'
+    const attachment = { detached: false }
     if (parameters.target.kind === 'existing') {
       const ref = parameters.target.tab
       if (
@@ -224,58 +255,80 @@ async function dispatch(
         throw new Error('标签页引用已经使用或过期，请刷新标签页列表。')
       if (ref.tabId === port.sender?.tab?.id)
         throw new Error('不能控制正在运行此 Source 的 Web 标签页。')
-      if (occupiedTabs.has(ref.tabId)) throw new Error('此标签页正在被另一个自动化会话使用。')
+      if (tabAttachments.has(ref.tabId)) throw new Error('此标签页正在被另一个自动化会话使用。')
       for (const [reference, issued] of tabReferences)
         if (issued.tab.tabId === ref.tabId) tabReferences.delete(reference)
-      occupiedTabs.add(ref.tabId)
+      tabAttachments.set(ref.tabId, attachment)
     }
-    let tab: Browser.tabs.Tab | undefined
-    let transport: ExtensionTransport | undefined
+    openingSessions.add(parameters.session)
+    let tabId = parameters.target.kind === 'existing' ? parameters.target.tab.tabId : undefined
+    let openedTab: Browser.tabs.Tab
+    let session: Session
     try {
-      tab = created
-        ? await browser.tabs.create({ url: 'about:blank', active: true })
-        : await browser.tabs.update(
-            parameters.target.kind === 'existing' ? parameters.target.tab.tabId : -1,
-            { active: true }
-          )
+      const tab =
+        tabId === undefined
+          ? await browser.tabs.create({ url: 'about:blank', active: true })
+          : await browser.tabs.update(tabId, { active: true })
       if (!tab || tab.id === undefined) throw new Error('无法取得浏览器标签页。')
-      occupiedTabs.add(tab.id)
-      transport = await ExtensionTransport.connectTab(tab.id)
-      const session: Session = {
+      openedTab = tab
+      tabId = tab.id
+      if (created) tabAttachments.set(tabId, attachment)
+      attachment.detached = false
+      const transport = await ExtensionTransport.connectTab(tabId)
+      session = {
         id: parameters.session,
         provider: binding.provider,
         client: request.client,
+        instance: binding.instance,
         port,
-        tabId: tab.id,
+        tabId,
         created,
         transport,
-        detached: false,
+        attachment,
+        state: 'opening',
       }
       sessions.set(session.id, session)
-      transport.onmessage = (data) =>
-        post(port, {
-          protocol: BROWSER_AUTOMATION_PROTOCOL,
-          kind: 'event',
-          client: request.client,
-          provider: binding.provider,
-          instance: binding.instance,
-          session: session.id,
-          event: 'message',
-          data,
-        })
-      transport.onclose = () => void release(session)
-      if (!ports.has(port)) {
-        await release(session)
-        throw new Error('调用页面已断开，浏览器会话已释放。')
-      }
-      return { session: session.id, tab: tabRef(tab, binding) }
     } catch (error) {
-      if (tab?.id !== undefined) {
-        occupiedTabs.delete(tab.id)
-        await transport?.close()
-        if (created) await browser.tabs.remove(tab.id).catch(() => undefined)
-      } else if (parameters.target.kind === 'existing')
-        occupiedTabs.delete(parameters.target.tab.tabId)
+      if (tabId !== undefined) {
+        tabAttachments.delete(tabId)
+        if (created) await browser.tabs.remove(tabId).catch(reportReleaseError)
+      }
+      throw error
+    } finally {
+      openingSessions.delete(parameters.session)
+    }
+
+    session.transport.onmessage = (data) => {
+      if (session.state !== 'open') return
+      post(port, {
+        protocol: BROWSER_AUTOMATION_PROTOCOL,
+        kind: 'event',
+        client: session.client,
+        provider: session.provider,
+        instance: session.instance,
+        session: session.id,
+        event: 'message',
+        data,
+      })
+    }
+    session.transport.onclose = () => void release(session).catch(reportReleaseError)
+    try {
+      const origin = ports.get(port)
+      if (!origin) throw new Error('调用页面已断开，浏览器会话已释放。')
+      if (session.attachment.detached) throw new Error('浏览器调试连接已断开。')
+      // A permission change before registration could only see the previous sessions.
+      const allowed = (await providers(origin)).some(
+        (candidate) =>
+          candidate.provider === session.provider && candidate.instance === session.instance
+      )
+      if (ports.get(port) !== origin) throw new Error('调用页面已断开，浏览器会话已释放。')
+      if (!allowed) throw new Error('浏览器会话授权已撤回。')
+      if (session.state !== 'opening') throw new Error('浏览器调试连接已断开。')
+      session.state = 'open'
+      return { session: session.id, tab: tabRef(openedTab, binding) }
+    } catch (error) {
+      if (session.state === 'closing') await session.closing
+      else await release(session)
       throw error
     }
   }
@@ -297,7 +350,8 @@ async function dispatch(
     return null
   }
   if (request.operation === 'cdp') {
-    if (session.closing) throw new Error('浏览器会话正在释放。')
+    if (session.state === 'closing') throw new Error('浏览器会话正在释放。')
+    if (session.state !== 'open') throw new Error('浏览器会话尚未打开。')
     session.transport.send(z.string().parse(request.parameters.message))
     return null
   }
@@ -405,15 +459,19 @@ export function initializeBrowserAutomation(): void {
       ports.delete(port)
       for (const [reference, issued] of tabReferences)
         if (issued.port === port) tabReferences.delete(reference)
-      for (const session of sessions.values()) if (session.port === port) void release(session)
+      for (const session of sessions.values())
+        if (session.port === port) void release(session).catch(reportReleaseError)
     })
   })
   if (import.meta.env.CHROME)
     browser.debugger.onDetach.addListener((source) => {
+      if (source.tabId === undefined) return
+      const attachment = tabAttachments.get(source.tabId)
+      if (!attachment) return
+      attachment.detached = true
       for (const session of sessions.values()) {
         if (session.tabId !== source.tabId) continue
-        session.detached = true
-        void release(session).catch(() => undefined)
+        void release(session).catch(reportReleaseError)
       }
     })
   browser.permissions.onRemoved.addListener(() => {
@@ -423,7 +481,7 @@ export function initializeBrowserAutomation(): void {
       if (origin)
         void providers(origin).then((available) => {
           if (!available.some((binding) => binding.provider === session.provider))
-            void release(session)
+            void release(session).catch(reportReleaseError)
         })
     }
   })

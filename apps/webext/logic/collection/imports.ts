@@ -3,7 +3,7 @@ import { browser, type Browser } from 'wxt/browser'
 import { materialClient } from './database'
 import { fetchMaterial } from './fetch'
 import { coordinate, queueSubmission } from './outbox'
-import { connection, idbResult, outbox, settings, transaction, updateOutbox } from './store'
+import { connection, idbResult, outboxItem, settings, transaction, updateOutbox } from './store'
 
 const ItemSchema = z.object({
   key: z.string(),
@@ -38,6 +38,11 @@ type BookmarkNode = Browser.bookmarks.BookmarkTreeNode
 export async function importRuns(): Promise<ImportRun[]> {
   return transaction(['imports'], 'readonly', async (tx) =>
     z.array(ImportSchema).parse(await idbResult(tx.objectStore('imports').getAll()))
+  )
+}
+async function importRun(id: string): Promise<ImportRun | undefined> {
+  return transaction(['imports'], 'readonly', async (tx) =>
+    ImportSchema.optional().parse(await idbResult(tx.objectStore('imports').get(id)))
   )
 }
 async function saveRun(run: ImportRun) {
@@ -143,11 +148,11 @@ export async function previewImport(options: {
 }
 export async function changeImport(id: string, action: 'start' | 'pause' | 'resume' | 'retry') {
   await coordinate(async () => {
-    const run = (await importRuns()).find((entry) => entry.id === id)
+    const run = await importRun(id)
     if (!run) throw new Error('导入任务不存在。')
     if (action === 'pause') run.state = 'paused'
     else {
-      const pending = (await outbox()).find((item) => item.id === run.requestId)
+      const pending = run.requestId ? await outboxItem(run.requestId) : undefined
       if (pending?.state === 'blocked')
         await updateOutbox({ ...pending, state: 'pending', error: undefined })
       if (action === 'retry') {
@@ -172,8 +177,8 @@ export async function importStep(): Promise<boolean> {
   try {
     if (run.stage === 'record') {
       return await coordinate(async () => {
-        const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-        if (latest.state !== 'running') return false
+        const latest = await importRun(run.id)
+        if (latest?.state !== 'running') return false
         run.requestId = crypto.randomUUID()
         run.stage = 'record-wait'
         await queueSubmission(
@@ -189,7 +194,7 @@ export async function importStep(): Promise<boolean> {
       })
     }
     if (run.stage === 'record-wait' || run.stage === 'content-wait') {
-      const pending = (await outbox()).find((entry) => entry.id === run.requestId)
+      const pending = run.requestId ? await outboxItem(run.requestId) : undefined
       if (!pending) throw new Error('本机提交记录缺失，请保留任务并检查存储。')
       if (pending.state === 'blocked') {
         // Keep the accepted payload and checkpoint; retry must not fetch the source again.
@@ -221,8 +226,8 @@ export async function importStep(): Promise<boolean> {
     }
     const fetched = await fetchMaterial(item.url)
     return await coordinate(async () => {
-      const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-      if (latest.state !== 'running') return false
+      const latest = await importRun(run.id)
+      if (latest?.state !== 'running') return false
       run.requestId = crypto.randomUUID()
       run.stage = 'content-wait'
       await queueSubmission(
@@ -255,7 +260,8 @@ function completeItem(run: ImportRun) {
 }
 async function persistProgress(run: ImportRun) {
   await coordinate(async () => {
-    const latest = (await importRuns()).find((entry) => entry.id === run.id)!
+    const latest = await importRun(run.id)
+    if (!latest) throw new Error('导入任务不存在。')
     if (latest.state === 'paused') run.state = 'paused'
     await saveRun(run)
   })

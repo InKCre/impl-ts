@@ -36,7 +36,12 @@ export default defineBackground(() => {
         .then(() => Promise.all([wakeWork(), refreshPeers()]))
         .catch((error) => console.error('Collection batch failed:', error))
   })
-  browser.permissions.onRemoved.addListener(() => {
-    void initialized.then(() => syncAutomaticScripts())
-  })
+  function syncCollectionPermissions() {
+    void initialized
+      .then(syncAutomaticScripts)
+      .catch((error) => console.error('Collection script synchronization failed:', error))
+  }
+  syncCollectionPermissions()
+  browser.permissions.onAdded.addListener(syncCollectionPermissions)
+  browser.permissions.onRemoved.addListener(syncCollectionPermissions)
 })
