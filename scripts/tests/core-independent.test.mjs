@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -111,7 +111,7 @@ void test('packed SDK works without UI, source aliases, startup or selected App 
 })
 
 void test('extension installations project Peer selections and compare exact pins when writing', async (t) => {
-  const { configStore, ExtensionParticipationModel } =
+  const { configStore, ExtensionParticipationModel, shutdownTelemetry } =
     await import('../../packages/core/dist/index.js')
   const name = 'example/mail'
   const peerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -123,7 +123,10 @@ void test('extension installations project Peer selections and compare exact pin
     INKCRE_JWT_SECRET: 'test-extension-installation-connection',
   }
   Object.assign(configStore.metaConfig, original)
-  t.after(() => Object.assign(configStore.metaConfig, previousMeta))
+  t.after(async () => {
+    await shutdownTelemetry()
+    Object.assign(configStore.metaConfig, previousMeta)
+  })
 
   const selection = { distribution: null, version: '1.0.0', source_repository: null }
   const legacy = { ...selection, config_schema: null, enabled: true }
@@ -138,6 +141,9 @@ void test('extension installations project Peer selections and compare exact pin
   let rpcResult = null
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input)
+    if (url.pathname.endsWith('/configs') || url.pathname.endsWith('/logs')) {
+      return Response.json([])
+    }
     assert.ok(new Headers(init.headers).get('Authorization')?.startsWith('Bearer '))
     requests.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
     if (init.method === 'POST') {

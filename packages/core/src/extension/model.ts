@@ -2,6 +2,7 @@ import { parse as parseSemVer } from 'semver'
 import type { Component } from 'vue'
 import { z } from 'zod'
 import { APIError, DBAPIClient } from '../base'
+import { DatabaseClient } from '../base/client'
 import { MetaConfigSchema, type MetaConfig } from '../config'
 import { signDatabaseToken } from '../auth'
 import type { Json } from '../database'
@@ -230,18 +231,15 @@ export class ExtensionParticipationModel implements ExtensionParticipation {
     name: string
   ): Promise<ExtensionParticipation | null> {
     const exact = MetaConfigSchema.parse(meta)
-    const database = new DBAPIClient(
-      'extensions',
-      undefined,
-      'inkcre',
-      exact.INKCRE_PGREST_URL,
-      () => signDatabaseToken(exact.INKCRE_JWT_SECRET)
-    )
+    const database = new DatabaseClient('extensions', undefined, {
+      baseUrl: exact.INKCRE_PGREST_URL,
+      tokenProvider: () => signDatabaseToken(exact.INKCRE_JWT_SECRET),
+    })
     return this.#read(database, peerId, name, 'observe selection')
   }
 
   static async #read(
-    database: DBAPIClient<'extensions'>,
+    database: DatabaseClient<'extensions'>,
     peerId: string,
     name: string,
     operation: string
