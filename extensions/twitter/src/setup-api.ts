@@ -23,6 +23,7 @@ import {
   type JsonValue,
 } from '@inkcre/core'
 import { z } from 'zod'
+import type { BookmarkExport } from './bookmark-export'
 
 const EXTENSION_NAME = 'inkcre/twitter'
 const EXTENSION_MANAGEMENT_CAPABILITY = 'core.extension.management.v2'
@@ -31,6 +32,7 @@ const TWITTER_OAUTH_APP_CONFIGURE_CAPABILITY = 'inkcre.twitter.oauth-app.configu
 const TWITTER_OAUTH_BEGIN_CAPABILITY = 'inkcre.twitter.oauth.begin.v1'
 const TWITTER_OAUTH_TRANSACTION_READ_CAPABILITY = 'inkcre.twitter.oauth.transaction.read.v1'
 const TWITTER_OAUTH_DISCONNECT_CAPABILITY = 'inkcre.twitter.oauth.disconnect.v1'
+const TWITTER_ARCHIVE_SUPPLEMENT_CAPABILITY = 'inkcre.twitter.archive.supplement.v1'
 const BOOKMARK_SOURCE_TYPE = 'extensions.twitter.bookmark.Source'
 const SOURCE_COLLECT_JOB_TYPE = 'core.source.collect.v1'
 type TwitterPeerRequest = z.input<typeof PeerProtocolRequestSchema>
@@ -90,6 +92,7 @@ export interface CorePeerCandidate {
   extension: InstalledExtension
   enabled: boolean
   setupAvailable: boolean
+  bookmarkImportAvailable: boolean
 }
 
 function advertises(peer: Peer, capability: string): boolean {
@@ -127,6 +130,7 @@ export async function discoverCoreCandidates(signal?: AbortSignal): Promise<Core
         (row) => row.name === EXTENSION_NAME && row.peer_id === peer.id && row.enabled
       ),
       setupAvailable: advertises(peer, TWITTER_SETUP_STATUS_CAPABILITY),
+      bookmarkImportAvailable: advertises(peer, TWITTER_ARCHIVE_SUPPLEMENT_CAPABILITY),
     }))
 }
 
@@ -218,6 +222,22 @@ export class TwitterSetupAPI {
       signal
     )
   }
+}
+
+export type TwitterArchiveBatch = Pick<BookmarkExport, 'posts' | 'users' | 'media'>
+
+export async function supplementTwitterArchive(
+  peer: Peer,
+  batch: TwitterArchiveBatch,
+  signal: AbortSignal
+): Promise<void> {
+  await delegateTwitterRequest(
+    peer,
+    TWITTER_ARCHIVE_SUPPLEMENT_CAPABILITY,
+    { body: JSON.parse(JSON.stringify(batch)) as JsonValue },
+    z.object({ accepted: z.literal(true) }),
+    signal
+  )
 }
 
 export interface BookmarkCollectionSetup {
