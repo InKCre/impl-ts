@@ -10,7 +10,6 @@ const fixture = (name: string) =>
 void test('the phone calendar retains the master, offline exception and all-day date boundaries', () => {
   const result = parseResource(resource(fixture('calendar.ics')), 'calendar')
   assert.equal(result.kind, 'calendar')
-  if (result.kind !== 'calendar') return
   assert.equal(result.items.length, 3)
   const master = result.items.find((item) => item.title === 'InKCre Preview Event')!
   assert.ok(master.recurrence.some((rule) => rule.includes('COUNT=3')))
@@ -26,7 +25,6 @@ void test('the phone calendar retains the master, offline exception and all-day 
 void test('Tasks.org parent references and completion state remain readable', () => {
   const result = parseResource(resource(fixture('tasks.ics')), 'calendar')
   assert.equal(result.kind, 'calendar')
-  if (result.kind !== 'calendar') return
   const parent = result.items.find((item) => item.title === 'InKCre Preview Parent')!
   const child = result.items.find((item) => item.title === 'InKCre Preview Child')!
   assert.equal(child.kind, 'vtodo')
@@ -37,7 +35,6 @@ void test('Tasks.org parent references and completion state remain readable', ()
 void test('a real Android vCard retains its two phones and embedded raster photo', () => {
   const result = parseResource(resource(fixture('contact.vcf')), 'contact')
   assert.equal(result.kind, 'contact')
-  if (result.kind !== 'contact') return
   assert.equal(result.title, 'InKCre Preview Photo Contact')
   assert.equal(result.fields.find((field) => field.name === 'tel')?.values.length, 2)
   assert.match(result.photo ?? '', /^data:image\/jpeg;base64,/)
@@ -63,7 +60,6 @@ void test('floating and unknown TZID wall times are not converted; folded text a
   ].join('\r\n')
   const result = parseResource(resource(text), 'calendar')
   assert.equal(result.kind, 'calendar')
-  if (result.kind !== 'calendar') return
   const item = result.items[0]!
   assert.equal(item.title, 'Folded, titlecontinuation')
   assert.deepEqual(item.start, {
@@ -91,7 +87,7 @@ void test('unsafe photos and links cannot become active content; remote photos r
       'contact'
     )
     assert.equal(result.kind, 'contact')
-    if (result.kind !== 'contact') continue
+    assert.equal(result.kind, 'contact')
     assert.equal(result.photo, embedded)
     assert.equal(result.photoLink, link)
   }
@@ -102,5 +98,5 @@ void test('malformed records preserve original content and the principal is not 
   assert.deepEqual(invalid, { kind: 'invalid', text: 'not a calendar' })
   const principal = parseCollection(JSON.stringify({ path: 'inkcre', props: {} }))
   assert.equal(principal.kind, 'collection')
-  if (principal.kind === 'collection') assert.equal(principal.tag, '')
+  assert.equal(principal.tag, '')
 })

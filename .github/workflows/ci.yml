@@ -10,6 +10,11 @@ on:
       - reopened
       - ready_for_review
   workflow_dispatch:
+    inputs:
+      core_revision:
+        description: Exact InKCre/impl-py commit for cross-repository browser acceptance
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -39,6 +44,62 @@ jobs:
 
       - name: Validate GitHub Actions definitions
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
+
+  cross-repository-browser:
+    name: Browser acceptance against Core source
+    if: github.event_name == 'workflow_dispatch' && inputs.core_revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Require an exact Core commit
+        env:
+          CORE_REVISION: ${{ inputs.core_revision }}
+        run: test "${#CORE_REVISION}" -eq 40 && [[ "$CORE_REVISION" =~ ^[0-9a-f]+$ ]]
+
+      - name: Checkout TypeScript
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout Core
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: InKCre/impl-py
+          ref: ${{ inputs.core_revision }}
+          path: .core-candidate
+          persist-credentials: false
+
+      - name: Install the pinned pnpm release
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+
+      - name: Set up Python and PDM
+        uses: pdm-project/setup-pdm@973541a5febeafcfdadf8a51211435be6ecfd90f # v4.5
+        with:
+          python-version-file: .core-candidate/.python-version
+          version: 2.28.0
+
+      - name: Build Core and run the two isolated suites
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:e2e:core .core-candidate
+
+      - name: Upload browser and database evidence on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: core-source-browser-failure
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
   core-release:
     name: Resolve admitted Core release
@@ -111,7 +172,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: 校验源代码格式、静态规则和类型
-        run: pnpm format:check && pnpm lint && pnpm type-check
+        run: pnpm check:source
 
       - name: 读取待处理的版本计划
         id: build-versions
@@ -129,30 +190,23 @@ jobs:
       - name: 构建并校验相互兼容的 Host 与 MF 产物
         run: pnpm build
 
-      - name: Verify independent SDK and Job observations
-        run: pnpm check:sdk && pnpm check:web
-
-      - name: 验证 B 站收藏采集规则
-        run: pnpm --filter @inkcre/ext-bilibili test
-
-      - name: Verify independent MF publication
-        run: >-
-          node --test scripts/test-extension-publication.mjs scripts/test-core-sdk-publication.mjs
-          scripts/tests/independent-extension-release.test.mjs
-          scripts/tests/release-checkout.test.mjs
-          scripts/tests/core-sdk-compatibility.test.mjs
-          scripts/tests/pages-preview.test.mjs
-          scripts/tests/browser-automation-transport.test.mjs
-          scripts/tests/job-cancellation.test.mjs
-          scripts/tests/source-anchor.test.mjs
+      - name: Verify workspace contracts against the built packages
+        run: pnpm test:contracts
 
   peer-database:
     # Existing branch protection binds this exact check name.
     name: client-web E2E
     needs: core-release
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Require an admitted Core image
+        if: ${{ !cancelled() && (needs.core-release.result != 'success' || needs.core-release.outputs.image == '') }}
+        run: |
+          echo '::error::No admitted Core image. Check the Resolve admitted Core release job.'
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -199,8 +253,17 @@ jobs:
   browser-extension:
     # Existing branch protection binds this exact check name.
     name: client-webext E2E
+    needs: core-release
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
+      - name: Require an admitted Core image
+        if: ${{ !cancelled() && (needs.core-release.result != 'success' || needs.core-release.outputs.image == '') }}
+        run: |
+          echo '::error::No admitted Core image. Check the Resolve admitted Core release job.'
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -221,20 +284,31 @@ jobs:
       - name: Install the exact browser engine
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Load the exact Chromium extension build
+      - name: Authenticate to GHCR
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify Chromium extension and its isolated database
         run: pnpm test:e2e:webext
+        env:
+          INKCRE_CORE_IMAGE: ${{ needs.core-release.outputs.image }}
 
-      - name: Build the Firefox extension
-        run: pnpm --filter @inkcre/webext build:firefox
+      - name: Verify browser automation through native messaging and CDP
+        run: pnpm verify:browser-automation
 
-      - name: Verify WebExt delivery rules
-        run: node --test scripts/tests/webext-release.test.mjs
+      - name: Verify Chromium and Firefox delivery artifacts
+        run: pnpm verify:webext-delivery
 
       - name: Upload browser evidence on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-extension-failure-evidence
-          path: test-results/playwright
+          path: |
+            test-results/playwright
+            test-results/database/webext
           if-no-files-found: ignore
           retention-days: 7

@@ -16,13 +16,13 @@ HTML／Markdown／text 是 inline 语义内容，PDF 通过所选 Storage 保存
 
 旧 `part.html|text|pdf` 图仍可读取：html 是原材料，text／pdf 是正文。冻结旧载荷只在提交内存中映射用途，不修改待办。current 更新复用旧正文 Block 和关系，先重标用途再更新实际格式；旧 fixed 保留关系形状及已有内容，只补缺失部件。多个正文候选明确报错，不用优先级掩盖歧义。没有全库迁移或第二份正文。
 
-`@inkcre/web-collection` 根入口只导出 DTO、关系选择和字节转换，避免 content script 连带加载 core 运行态。`/extract` 只解析已经取得的 HTML／DOM 和 JSON-LD，不初始化 core、网络或数据库；`/client` 是普通图读取/写入入口，接收固定 URL 和 token provider；`/resolvers` 提供两个根的 Resolver 实现，使用者像 core Resolver 一样绑定自己的呈现并注册。另一 Peer 可沿 Relation 直接读取标准语义内容，不要求 WebExt 在线；未安装领域解码能力的 Peer 不应猜测自定义根的含义。
+`@inkcre/web-collection` 根入口只导出 DTO、关系选择和字节转换，避免 content script 连带加载 core 运行态。`/extract` 只解析已经取得的 HTML／DOM 和 JSON-LD，不初始化 core、网络或数据库；`/client` 是普通图读取/写入入口，接收固定 URL 和 token provider。另一 Peer 可沿 Relation 直接读取标准语义内容，不要求 WebExt 在线；未安装领域解码能力的 Peer 不应猜测自定义根的含义。
 
 ## 生命周期与恢复
 
 后台收到材料后先写本机 IndexedDB 待办，再分批发送。待办绑定连接，不读取发送时的全局当前连接。关系操作复用连接绑定的 DBAPIClient；PostgreSQLBinaryStorage 的已有字节传输支持注入同一连接和 token，不修改全局 SDK 配置。
 
-Peer 登记和续租在本机初始化之后、新增连接或修改地址/密钥后及一分钟 alarm 中独立进行，不阻塞初始化、配置保存或材料 CRUD；纯改名或修改 PDF 存储不触发登记或重新请求主机权限。后台按连接复用 core WebPeerRuntime，地址、密钥或 Peer 身份变化时替换；同一 runtime 的并行检查共用正在进行的 Promise。错误呈现在对应连接下，成功后清除。90 秒租约是 best-effort 活跃信号，浏览器挂起可使其过期，不是数据库访问权限。没有增加常驻页面或另一套保活机制。
+Peer 登记和续租在本机初始化之后、新增连接或修改地址/密钥后及一分钟 alarm 中独立进行，不阻塞初始化、配置保存或材料 CRUD；纯改名或修改 PDF 存储不触发登记或重新请求主机权限。后台按连接复用 core WebPeerRuntime，地址、密钥或 Peer 身份变化时替换；同一 runtime 的并行检查共用正在进行的 Promise。错误呈现在对应连接下，成功后清除。租约是 best-effort 活跃信号，浏览器挂起可使其过期。材料仍以数据库凭据进行 CRUD。WebExt 使用 [Core 默认续租参数](../../packages/core/src/config/schema.ts)，[后台 alarm](../../apps/webext/entrypoints/background.ts) 会尝试刷新已配置连接，关闭自动采集仍会续租。Web App 的零续租设置只作用于 Web App。
 
 根存在不代表保存完成：本次所有部分及附注关系得到确认之后，才保存本机结果并释放载荷。恢复查询可见根与关系，继续缺失部分。不提供跨请求事务、全局 exactly-once、删除防复活或跨语句同快照；失联/并发可留下重复根、未关联语义块或 blob。失败保留待办及原因，不建设操作日志、补偿框架或孤儿清理器。
 
@@ -50,6 +50,6 @@ SPA 路由使用 WXT 的 location-change 能力，不另建后台导航转发；
 
 可编辑草稿排除，`contenteditable="false"` 的只读正文保留。JSON-LD 只作为来源声明数据解析；不解析任意应用启动脚本、不展开隐藏评论、不下载字幕或附件。正文直接使用普通 HTML，保留代码空白、表格单元、引用与链接；不为每帖建 Block，也不增加 Organization 操作。
 
-[Hister](https://github.com/asciimoo/hister) 的来源结构处理与取得后浏览器内提取提供了参考，核对修订 `2e017c05cf544b812b8fd509ff3fc07c5c7e464e`。本实现独立编写，复用已有 Mozilla Readability 与普通格式库；未复制、改写或运行其 AGPL-3.0-or-later 源码。致谢属于项目说明，不进入用户正文，也不表示上游背书。
+已获取页面的来源结构处理使用 Mozilla Readability 与普通格式库。设计参考与许可说明见[第三方声明](../../THIRD_PARTY_NOTICES.txt)。
 
-Chromium 当前最低版本为 116，不能直接使用更高版本的 offscreen 检查接口而只靠类型检查宣布支持。Firefox 构建与运行分别验证。运行代码随扩展打包，不加载 web 的远程 Module Federation 模块。
+[WXT manifest](../../apps/webext/wxt.config.ts) 定义两种浏览器的最低版本。Chromium 的 offscreen API 使用及 Firefox 运行兼容性需要在各自浏览器中验证。运行代码随扩展打包。

@@ -9,6 +9,7 @@ const extensionPath = fileURLToPath(
 )
 
 export const test = base.extend<{
+  collectionPermissions: boolean
   extensionRuntime: {
     context: BrowserContext
     restart: (upgrade?: {
@@ -25,7 +26,8 @@ export const test = base.extend<{
     relocate?: boolean
   }) => Promise<BrowserContext>
 }>({
-  extensionRuntime: async ({ browserName: _browserName, headless }, use) => {
+  collectionPermissions: [false, { option: true }],
+  extensionRuntime: async ({ collectionPermissions, headless }, use) => {
     const executablePath = process.env.INKCRE_CHROMIUM_BINARY
     const profile = await mkdtemp(join(tmpdir(), 'inkcre-webext-test-'))
     let loadedExtension = join(profile, 'fixture-extension')
@@ -33,8 +35,8 @@ export const test = base.extend<{
     const originalManifest = JSON.parse(
       await readFile(join(loadedExtension, 'manifest.json'), 'utf8')
     )
-    if (process.env.INKCRE_E2E_WEBEXT_PGREST) {
-      const manifest = JSON.parse(await readFile(join(loadedExtension, 'manifest.json'), 'utf8'))
+    if (collectionPermissions) {
+      const manifest = { ...originalManifest }
       // Native permission UX is checked separately. This profile contains only
       // synthetic localhost pages, bookmarks and history; browser APIs stay real.
       manifest.host_permissions = ['http://127.0.0.1/*']
@@ -94,6 +96,22 @@ export const test = base.extend<{
 
     const extensionId = new URL(serviceWorker.url()).hostname
     await use(extensionId)
+  },
+})
+
+export const dbTest = test.extend<{
+  db: { endpoint: string; secret: string }
+}>({
+  collectionPermissions: true,
+  db: async ({ browserName }, use) => {
+    const endpoint = process.env.INKCRE_E2E_WEBEXT_PGREST
+    const secret = process.env.INKCRE_E2E_WEBEXT_JWT_SECRET
+    if (!endpoint || !secret) {
+      throw new Error(
+        `${browserName} WebExt database scenarios require the disposable runtime from pnpm test:e2e:webext`
+      )
+    }
+    await use({ endpoint: endpoint.replace(/\/$/, ''), secret })
   },
 })
 

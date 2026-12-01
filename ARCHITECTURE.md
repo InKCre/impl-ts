@@ -1,7 +1,6 @@
 # Repository Architecture
 
-This monorepo implements three logical browser units across shared packages, applications, and
-independently built Extension producers.
+This monorepo implements browser Peers, shared libraries, and independently built Extension producers.
 
 ```text
 Vue web application -----------+
@@ -44,6 +43,7 @@ locations, not Unit boundaries.
 - `apps/webext/` - WXT browser surfaces and content scripts.
 - `extensions/` - independently built native Module Federation producers.
 - `packages/ext-dev-utils/` - producer development support consumed by applications.
+- `packages/web-collection/` - material DTOs, extraction, and ordinary graph operations for browser collection.
 
 The package graph is ESM-first. Workspace Vite and WXT applications consume `@inkcre/core` source
 aliases, while external package consumers resolve its tsdown `dist` contract. Generated database
@@ -59,12 +59,7 @@ types and runtime metadata project the admitted impl-py contract through stable 
   Registry publication, provenance, and release secret boundaries.
 - [WebExt 版本与分发](docs/40-deployment/webext-delivery.md) 管理独立浏览器 Peer 的版本、下载包、更新与身份迁移，不使用 MF Registry。
 
-Pull-request preview authority is a trusted same-repository controller. It checks out the exact PR
-head separately, installs frozen pnpm/PDM environments, builds the SPA and selected Module
-Federation snapshots, uses `inkcre-ext preview build` to add a same-origin static Registry facade,
-and directly deploys the combined output to the deterministic PR alias. Protected `main` is the
-independent production authority and builds its own frozen exact-main artifact before direct Pages
-delivery. Validation checks upload no deployable SPA, MF, or Registry handoff artifacts.
+The [Web delivery guide](docs/40-deployment/web-delivery.md) explains candidate identity and how the trusted preview controller and protected-main delivery build and deploy their own artifacts.
 
 Executable configuration, scripts, tests, and workflows remain authoritative for exact commands
 and wire values.

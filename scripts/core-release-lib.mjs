@@ -218,6 +218,30 @@ export function inspectCoreRelease(runDocker, image, { allowLocalImage = false }
   return { image, manifest, runtime_contract: runtimeContract }
 }
 
+export function inspectCoreCandidate(runDocker, candidate) {
+  if (
+    candidate?.format !== 1 ||
+    typeof candidate.daemon_id !== 'string' ||
+    !candidate.daemon_id ||
+    typeof candidate.image !== 'string' ||
+    !localImageIdPattern.test(candidate.image)
+  ) {
+    throw new Error('Core candidate must identify a local immutable image and its Docker daemon')
+  }
+  if (runDocker(['info', '--format', '{{.ID}}']) !== candidate.daemon_id) {
+    throw new Error('Core candidate was built on a different Docker daemon')
+  }
+  const release = inspectCoreRelease(runDocker, candidate.image, { allowLocalImage: true })
+  if (
+    release.manifest.source_revision !== candidate.source_revision ||
+    release.manifest.contract_revision !== candidate.contract_revision ||
+    release.manifest.schema.sha256 !== candidate.schema_digest
+  ) {
+    throw new Error('Core candidate receipt does not match the embedded schema manifest')
+  }
+  return release
+}
+
 export function sha256(content) {
   return createHash('sha256').update(content).digest('hex')
 }

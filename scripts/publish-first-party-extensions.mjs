@@ -100,6 +100,7 @@ export async function captureCandidates({
   deliveryDirectory,
   registryUrl,
   provenance,
+  extensionDirectories,
   pendingPackages = new Set(),
   fetchImplementation = fetch,
 }) {
@@ -108,7 +109,11 @@ export async function captureCandidates({
   for (const directory of await readdir(path.join(workspace, 'extensions'), {
     withFileTypes: true,
   })) {
-    if (!directory.isDirectory()) continue
+    if (
+      !directory.isDirectory() ||
+      (extensionDirectories && !extensionDirectories.has(directory.name))
+    )
+      continue
     const packagePath = path.join(workspace, 'extensions', directory.name, 'package.json')
     let manifest
     try {

@@ -15,6 +15,8 @@ not architectural boundaries.
   boundary, native Module Federation loading, durable enabled intent, and compensated lifecycle.
 - [Web Source 本机浏览器能力](browser-automation.md) owns origin pairing, exact browser binding,
   Puppeteer transport, and the lifetime of borrowed or created automation tabs.
+- [WebExt 运行时与网页材料](webext-collection.md) covers material acquisition, local retry, and persistent graph reads.
+- [B 站收藏夹插件](bilibili-extension.md) covers site adaptation, paginated collection, graph identity, and resumption.
 
 Repository/package topology remains in [`../../ARCHITECTURE.md`](../../ARCHITECTURE.md). Observable
 product behavior and cross-unit contracts remain in the read-only

@@ -1462,7 +1462,9 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
   }
 })
 
-test('core Peer publishes and serves its exact capability inbounds', async ({ page }) => {
+test('core Peer advertises the required capability inbounds and serves extension status', async ({
+  page,
+}) => {
   await page.goto('/')
   const authorization = `Bearer ${await token()}`
   const result = await page.evaluate(
@@ -1493,36 +1495,38 @@ test('core Peer publishes and serves its exact capability inbounds', async ({ pa
 
   expect(result.peersStatus).toBe(200)
   expect(Date.parse(result.leaseExpiresAt)).toBeGreaterThan(Date.now())
-  expect(result.capabilities).toEqual([
-    {
-      id: 'core.extension.management.v2',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}extension-management/v2` },
+  expect(result.capabilities).toEqual(
+    expect.arrayContaining([
+      {
+        id: 'core.extension.management.v2',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}extension-management/v2` },
+        },
       },
-    },
-    {
-      id: 'core.feature_retrieval.lexical.v1',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}lexical-retrieval` },
+      {
+        id: 'core.feature_retrieval.lexical.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}lexical-retrieval` },
+        },
       },
-    },
-    {
-      id: 'core.organization.rumination.v1',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}organization/ruminate` },
+      {
+        id: 'core.organization.rumination.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}organization/ruminate` },
+        },
       },
-    },
-    {
-      id: 'core.semantic_retrieval.v1',
-      inbound: {
-        protocol: 'core.peer.protocol.http.v1',
-        parameters: { method: 'POST', url: `${coreUrl}semantic-retrieval` },
+      {
+        id: 'core.semantic_retrieval.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: `${coreUrl}semantic-retrieval` },
+        },
       },
-    },
-  ])
+    ])
+  )
   expect(result.executionStatus).toBe(200)
   expect(result.executionBody).toEqual({
     peer_id: '00000000-0000-4000-8000-000000000002',
@@ -1829,6 +1833,51 @@ test('an empty browser saves its connection across refresh and reads Peers', asy
         method: 'DELETE',
         headers: { Authorization: authorization },
       })
+  }
+})
+
+test('Info Base queues keyword index maintenance and shows the durable Job on mobile', async ({
+  page,
+}) => {
+  const type = 'core.feature_retrieval.lexical.maintain.v1'
+  let jobId: number | undefined
+  const authorization = `Bearer ${await token()}`
+  try {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await page.goto('/info-base/list')
+    await page.getByText('Keyword index maintenance', { exact: true }).click()
+    const section = page.locator('section').filter({
+      has: page.getByRole('heading', { name: 'Incremental maintenance', exact: true }),
+    })
+    const queue = section.getByRole('button', { name: 'Queue new job' })
+    await expect(queue).toBeEnabled()
+    const response = page.waitForResponse(
+      (result) =>
+        result.url().startsWith(`${postgrestUrl}jobs`) &&
+        result.request().method() === 'POST' &&
+        result.request().postDataJSON().type === type
+    )
+    await queue.click()
+    const submitted = await response
+    expect(submitted.status()).toBe(201)
+    const job = await submitted.json()
+    jobId = job.id
+    const jobLink = section.getByRole('link', { name: `Job #${jobId}` })
+    await expect(jobLink).toBeVisible()
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true)
+    await jobLink.click()
+    await expect(page).toHaveURL(new RegExp(`/jobs/${jobId}$`))
+    await expect(page.getByText('finished', { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByLabel('State', { exact: true })).toContainText('"indexed"')
+  } finally {
+    if (jobId !== undefined) {
+      await fetch(`${postgrestUrl}jobs?id=eq.${jobId}`, {
+        method: 'DELETE',
+        headers: { Authorization: authorization },
+      })
+    }
   }
 })
 

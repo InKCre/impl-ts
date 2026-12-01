@@ -1,42 +1,36 @@
 # InKCre TypeScript Implementation
 
-The TypeScript peer of InKCre — the web application, the browser extension, and first-party TypeScript extensions, built around the shared `@inkcre/core` SDK.
-
-`impl-ts` 是 InKCre 的 TypeScript 实现——一个承载 Web 应用、浏览器扩展和一方 TS 扩展的 peer monorepo。
+This repository ships the InKCre Web and browser-extension Peers, the shared `@inkcre/core` SDK, and first-party TypeScript Extension distributions.
 
 ## Repository shape
 
 - `packages/core/` — `@inkcre/core` shared SDK (info-base model, storage, resolvers, retrieval, extension host)
 - `apps/web/` — Vue 3 web application (static Vite artifact)
 - `apps/webext/` — WXT browser extension
-- `extensions/` — independently built native Module Federation producers (`ext-github`, `ext-mail`, `ext-twitter`, `ext-memos`)
+- `extensions/` — independently versioned Module Federation distributions
 
 ## Quickstart
 
 ### Use the product
 
-End users consume the published web build and browser extension through the deployed instance — see [inkcre.dev](https://inkcre.dev) for entry points. To self-host the underlying peer, see [`InKCre/impl-py`](https://github.com/InKCre/impl-py).
+- Open the [Web App](https://app.inkcre.dev) and use Settings to join your info-base. For setup and configuration, see the [browser runtime guide](docs/40-deployment/development-runtime.md#browser-runtime-configuration).
+- Install or update the [browser extension](docs/40-deployment/webext-delivery.md#安装和手动更新), then use it to [collect and import browser material](apps/webext/README.md).
+- For a self-hosted info-base and database protocol endpoint, see [InKCre/impl-py](https://github.com/InKCre/impl-py).
 
 ### Develop locally
 
-Read the [contribution guide](CONTRIBUTING.md) before installing. Locked UI packages download from
-public Release assets; local setup requires no organization package token.
+Follow [contributor setup](CONTRIBUTING.md#setup), then run `pnpm dev` for the Web App. Choose
+[verification for your change](CONTRIBUTING.md#verification-and-pull-requests) and consult the
+[development runtime guide](docs/40-deployment/development-runtime.md) for databases, worktree
+connections, WebExt, or joint development with UI or local Extension builds.
 
-```bash
-git submodule update --init --recursive
-pnpm install --frozen-lockfile
-pnpm run doctor
-pnpm dev
-```
-
-`pnpm check` is the required format/lint/type/test/build gate used by CI. See
-[docs/40-deployment/development-runtime.md](docs/40-deployment/development-runtime.md) for the full
-local and SSH runtime contract.
+Independent TypeScript programs can start from the [Core SDK package guide](packages/core/README.md).
 
 ## Documentation
 
 - [Repository architecture](ARCHITECTURE.md)
 - [Agent operating guide](AGENTS.md)
 - [Deployment and runtime](docs/40-deployment/README.md)
+- [App naming and retained deployment identifiers](docs/40-deployment/web-delivery.md#app-命名与兼容身份)
 - [Documentation index](docs/index.md)
 - Shared product truth Hub: [`InKCre/docs`](https://github.com/InKCre/docs) (mounted read-only at `docs/_shared/`)

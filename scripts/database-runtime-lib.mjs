@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { SignJWT } from 'jose'
 
 import {
+  inspectCoreCandidate,
   inspectCoreRelease,
   readJson,
   resolveConfiguredCoreRelease,
@@ -14,6 +15,7 @@ import {
   validateCoreReleaseConfig,
 } from './core-release-lib.mjs'
 import {
+  assertLocalDatabaseAccess,
   closeDatabaseAccess,
   databaseAccessReady,
   openDatabaseAccess,
@@ -186,10 +188,13 @@ async function externalRuntimeState(instance, provider) {
   }
 }
 
-export async function runtimeState(instance, { create = false } = {}) {
+export async function runtimeState(instance, { create = false, coreCandidate } = {}) {
   const configuredProvider = resolveDatabaseProviderConfig()
   if (configuredProvider.kind === 'external') {
     return externalRuntimeState(instance, configuredProvider)
+  }
+  if (create && configuredProvider.kind === 'local') {
+    assertLocalDatabaseAccess(configuredProvider)
   }
 
   const directory = runtimeDirectory(instance)
@@ -213,9 +218,16 @@ export async function runtimeState(instance, { create = false } = {}) {
     await readJson(`${repoRoot}/contracts/core-release.json`)
   )
   const runDocker = (args, options) => runDatabaseDocker(provider, args, options)
-  const release = process.env.INKCRE_CORE_IMAGE
-    ? inspectCoreRelease(runDocker, process.env.INKCRE_CORE_IMAGE, { allowLocalImage: true })
-    : resolveConfiguredCoreRelease(runDocker, releaseConfig)
+  let release
+  if (coreCandidate !== undefined) {
+    release = inspectCoreCandidate(runDocker, coreCandidate)
+  } else if (process.env.INKCRE_CORE_IMAGE) {
+    release = inspectCoreRelease(runDocker, process.env.INKCRE_CORE_IMAGE, {
+      allowLocalImage: true,
+    })
+  } else {
+    release = resolveConfiguredCoreRelease(runDocker, releaseConfig)
+  }
   const localPorts = {
     postgres: await availablePort(),
     core: await availablePort(),
@@ -302,7 +314,7 @@ async function exposeRuntime(state) {
 }
 
 export async function ensureDatabaseRuntime(instance, options = {}) {
-  const state = await runtimeState(instance, { create: true })
+  const state = await runtimeState(instance, { create: true, coreCandidate: options.coreCandidate })
   if (state.provider.kind === 'external') return state
   compose(
     instance,
