@@ -8,4 +8,6 @@ Twitter 扩展提供四步配置视图，宿主 Extensions dialog 挂载组件�
 
 来源选择、创建和每日调度围绕当前对象显示。保存完成后进入确认，只有明确激活 Start collecting bookmarks 才启用调度并触发首次采集。普通进度保持中性色，错误直接显示；请求等待期间禁止重复动作与组件内 Close，关闭或卸载会停止授权轮询。宿主 dialog 自身的关闭策略仍由宿主负责。
 
-有在线 Peer 发布 `inkcre.twitter.archive.supplement.v1` 时，向导显示 Import bookmarks from JSON。它接收 twitter-web-exporter v1.4.3 在 Bookmarks 视图以 Include all metadata 导出的 JSON。浏览器解析文件并预览可归档书签数，用户确认后才逐批提交规范化记录。这个入口只写入帖子归档，并沿用 Twitter 原生 ID。个别无效书签会跳过，缺失的上下文在预览中提示。提交中断后可从最后一个确认批次继续。账号授权、采集来源和调度独立设置。
+Import bookmarks from JSON 接收 twitter-web-exporter v1.4.3 在 Bookmarks 视图以 Include all metadata 导出的 JSON。浏览器解析并预览可归档书签数，获得用户确认后，通过当前 Web 连接逐批写入信息库。文件导入复用已有原生 ID 和归档内容，再补齐缺失的记录与关系。账号授权、采集来源和调度独立设置。
+
+导入先写记录，再补关系。提交中断时，重试会重新读取中断批次，补齐剩余部分。与其他采集同时首次写入同一原生 ID 可能产生重复记录。
