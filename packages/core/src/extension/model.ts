@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { APIError, DBAPIClient } from '../base'
 import { MetaConfigSchema, type MetaConfig } from '../config'
 import { signDatabaseToken } from '../auth'
+import type { Json } from '../database'
 
 const EXTENSION_NAME_PATTERN =
   /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?\/[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
@@ -51,14 +52,24 @@ export interface ExtensionModelInstallInput {
   nickname: string
 }
 
-export const ExtensionParticipationSchema = z.object({
-  name: ExtensionNameSchema,
-  peer_id: z.uuid(),
+const ExtensionInstallationSchema = z.object({
   distribution: NativeDistributionSchema.nullable(),
   version: ExtensionVersionSchema,
-  source_repository: z.string().nullable().optional(),
+  source_repository: z.string().nullable(),
   enabled: z.boolean(),
   config_schema: z.record(z.string(), z.unknown()).nullable(),
+})
+type ExtensionInstallation = z.infer<typeof ExtensionInstallationSchema>
+const ExtensionPeerIdSchema = z.uuid().toLowerCase()
+const ExtensionInstallationsSchema = z.object({
+  name: ExtensionNameSchema,
+  installations: z.record(ExtensionPeerIdSchema, ExtensionInstallationSchema),
+})
+
+export const ExtensionParticipationSchema = ExtensionInstallationSchema.extend({
+  name: ExtensionNameSchema,
+  peer_id: ExtensionPeerIdSchema,
+  source_repository: ExtensionInstallationSchema.shape.source_repository.optional(),
 })
 export type ExtensionParticipation = z.infer<typeof ExtensionParticipationSchema>
 export const ExtensionRuntimeStatusSchema = ExtensionParticipationSchema.omit({
@@ -75,8 +86,8 @@ export const ExtensionRuntimeStatusSchema = ExtensionParticipationSchema.omit({
 export type ExtensionRuntimeStatus = z.infer<typeof ExtensionRuntimeStatusSchema>
 
 const EXTENSION_PROJECTION = 'name,nickname,config' as const
-// Older deployments omit the additive source column from their participation rows.
-const PARTICIPATION_PROJECTION = '*' as const
+const INSTALLATIONS_PROJECTION = 'name,installations' as const
+const SELECTION_CHANGED = 'The Peer selection changed; refresh and retry.'
 
 export class ExtensionPersistenceError extends Error {
   constructor(operation: string, cause?: unknown) {
@@ -146,20 +157,19 @@ export class ExtensionModel implements InstalledExtension {
   }
 
   async uninstall(): Promise<void> {
-    const participations = await ExtensionParticipationModel.list()
-    if (participations.some((row) => row.name === this.name)) {
+    const response = await ExtensionModel.#dbApi
+      .from()
+      .delete()
+      .eq('name', this.name)
+      .eq('installations', '{}')
+      .select('name')
+    assertSuccess(response, 'uninstall')
+    if (response.data?.length !== 1) {
       throw new ExtensionPersistenceError(
         'uninstall',
         new Error('Remove every Peer participation before deleting the shared Extension.')
       )
     }
-    const response = await ExtensionModel.#dbApi
-      .from()
-      .delete()
-      .eq('name', this.name)
-      .select('name')
-    assertSuccess(response, 'uninstall')
-    if (response.data?.length !== 1) throw new ExtensionPersistenceError('uninstall')
   }
 
   private static fromRow(this: void, row: unknown): ExtensionModel {
@@ -169,9 +179,8 @@ export class ExtensionModel implements InstalledExtension {
 
 /** One exact native selection. Runtime facts are obtained from the hosting Peer. */
 export class ExtensionParticipationModel implements ExtensionParticipation {
-  static readonly #dbApi = new DBAPIClient<'extension_peer_participations'>(
-    'extension_peer_participations'
-  )
+  static readonly #dbApi = new DBAPIClient<'extensions'>('extensions')
+
   readonly name: string
   readonly peer_id: string
   readonly distribution: NativeDistribution | null
@@ -192,24 +201,26 @@ export class ExtensionParticipationModel implements ExtensionParticipation {
   }
 
   static async list(peerId?: string): Promise<ExtensionParticipationModel[]> {
-    let query = this.#dbApi.from().select(PARTICIPATION_PROJECTION).order('name')
-    if (peerId) query = query.eq('peer_id', peerId)
+    let query = this.#dbApi.from().select(INSTALLATIONS_PROJECTION).order('name')
+    const selected = peerId === undefined ? undefined : ExtensionPeerIdSchema.parse(peerId)
+    if (selected !== undefined) query = query.contains('installations', { [selected]: {} })
     const response = await query
     assertSuccess(response, 'list participation')
-    return ExtensionParticipationSchema.array()
+    return ExtensionInstallationsSchema.array()
       .parse(response.data ?? [])
-      .map(this.fromRow)
+      .flatMap(({ name, installations }) =>
+        Object.entries(installations)
+          .filter(([id]) => selected === undefined || id === selected)
+          .map(
+            ([id, installation]) =>
+              new ExtensionParticipationModel({ ...installation, name, peer_id: id })
+          )
+      )
   }
 
   static async get(peerId: string, name: string): Promise<ExtensionParticipationModel | null> {
-    const response = await this.#dbApi
-      .from()
-      .select(PARTICIPATION_PROJECTION)
-      .eq('peer_id', peerId)
-      .eq('name', name)
-      .maybeSingle()
-    assertSuccess(response, 'read participation')
-    return response.data === null ? null : this.fromRow(response.data)
+    const row = await this.#read(this.#dbApi, peerId, name, 'read participation')
+    return row === null ? null : new ExtensionParticipationModel(row)
   }
 
   /** Read a selection snapshot from the original connection, without creating a cross-connection mutator. */
@@ -219,21 +230,33 @@ export class ExtensionParticipationModel implements ExtensionParticipation {
     name: string
   ): Promise<ExtensionParticipation | null> {
     const exact = MetaConfigSchema.parse(meta)
-    const database = new DBAPIClient<'extension_peer_participations'>(
-      'extension_peer_participations',
+    const database = new DBAPIClient(
+      'extensions',
       undefined,
       'inkcre',
       exact.INKCRE_PGREST_URL,
       () => signDatabaseToken(exact.INKCRE_JWT_SECRET)
     )
+    return this.#read(database, peerId, name, 'observe selection')
+  }
+
+  static async #read(
+    database: DBAPIClient<'extensions'>,
+    peerId: string,
+    name: string,
+    operation: string
+  ): Promise<ExtensionParticipation | null> {
+    const id = ExtensionPeerIdSchema.parse(peerId)
     const response = await database
       .from()
-      .select(PARTICIPATION_PROJECTION)
-      .eq('peer_id', peerId)
+      .select(INSTALLATIONS_PROJECTION)
       .eq('name', name)
       .maybeSingle()
-    assertSuccess(response, 'observe selection')
-    return response.data === null ? null : ExtensionParticipationSchema.parse(response.data)
+    assertSuccess(response, operation)
+    if (response.data === null) return null
+    const row = ExtensionInstallationsSchema.parse(response.data)
+    const installation = row.installations[id]
+    return installation ? { ...installation, name: row.name, peer_id: id } : null
   }
 
   static async select(input: {
@@ -245,145 +268,111 @@ export class ExtensionParticipationModel implements ExtensionParticipation {
     expectedSourceRepository?: string | null
     sourceRepository?: string | null
   }): Promise<ExtensionParticipationModel> {
-    const exact = ExtensionParticipationSchema.parse({
-      name: input.name,
-      peer_id: input.peerId,
-      distribution: input.distribution,
-      version: input.version,
-      enabled: false,
-      config_schema: null,
-    })
-    const existing = await this.get(exact.peer_id, exact.name)
+    const name = ExtensionNameSchema.parse(input.name)
+    const peerId = ExtensionPeerIdSchema.parse(input.peerId)
+    const distribution = NativeDistributionSchema.parse(input.distribution)
+    const version = ExtensionVersionSchema.parse(input.version)
+    const existing = await this.get(peerId, name)
     const sourceRepository =
       typeof input.sourceRepository === 'string'
         ? normalizeExtensionSourceRepository(input.sourceRepository)
         : input.sourceRepository === null
           ? null
-          : existing?.source_repository
+          : (existing?.source_repository ?? null)
+    const selection = { distribution, version, source_repository: sourceRepository }
+    const operation = 'select version'
     if (!existing) {
       if (input.expectedVersion !== undefined || input.expectedSourceRepository !== undefined)
         throw new ExtensionPersistenceError(
-          'select version',
+          operation,
           new Error('The previous selection no longer exists.')
         )
-      const values = {
-        ...exact,
-        ...(sourceRepository ? { source_repository: sourceRepository } : {}),
-      }
-      const response = await this.#dbApi.insert(values).select(PARTICIPATION_PROJECTION).single()
-      assertSuccess(response, 'select version')
-      return this.fromRow(response.data)
-    }
-    if (
-      (input.expectedVersion !== undefined && existing.version !== input.expectedVersion) ||
-      (input.expectedSourceRepository !== undefined &&
-        (existing.source_repository ?? null) !== input.expectedSourceRepository)
-    ) {
-      throw new ExtensionPersistenceError(
-        'select version',
-        new Error('The Peer selection changed; refresh and retry.')
+      return this.#patch(
+        name,
+        peerId,
+        { ...selection, config_schema: null, enabled: false },
+        null,
+        operation
       )
     }
+    const expected = existing.#selection
     if (
-      existing.distribution === exact.distribution &&
-      existing.version === exact.version &&
-      (existing.source_repository ?? null) === (sourceRepository ?? null)
+      (input.expectedVersion !== undefined && expected.version !== input.expectedVersion) ||
+      (input.expectedSourceRepository !== undefined &&
+        expected.source_repository !== input.expectedSourceRepository)
+    ) {
+      throw new ExtensionPersistenceError(operation, new Error(SELECTION_CHANGED))
+    }
+    if (
+      expected.distribution === selection.distribution &&
+      expected.version === selection.version &&
+      expected.source_repository === selection.source_repository
     )
       return existing
-    const expected = input.expectedVersion ?? existing.version
-    const updates = {
-      distribution: exact.distribution,
-      version: exact.version,
-      config_schema: null,
-      ...(sourceRepository !== undefined &&
-        (sourceRepository !== null || existing.source_repository !== undefined) && {
-          source_repository: sourceRepository,
-        }),
-    }
-    let query = this.#dbApi
-      .update(updates)
-      .eq('peer_id', exact.peer_id)
-      .eq('name', exact.name)
-      .eq('version', expected)
-    // Resolving a legacy pin must not replace a selection made by another Host.
-    query =
-      existing.distribution === null
-        ? query.is('distribution', null)
-        : query.eq('distribution', existing.distribution)
-    matchSourceRepository(query, existing.source_repository)
-    const response = await query.select(PARTICIPATION_PROJECTION).maybeSingle()
-    assertSuccess(response, 'select version')
-    if (!response.data)
-      throw new ExtensionPersistenceError(
-        'select version',
-        new Error('The Peer selection changed; refresh and retry.')
-      )
-    return this.fromRow(response.data)
+
+    return this.#patch(name, peerId, { ...selection, config_schema: null }, expected, operation)
   }
 
   async setEnabled(enabled: boolean): Promise<ExtensionParticipationModel> {
-    return this.updateExact({ enabled }, enabled ? 'enable Peer' : 'disable Peer')
+    return ExtensionParticipationModel.#patch(
+      this.name,
+      this.peer_id,
+      { enabled },
+      this.#selection,
+      enabled ? 'enable Peer' : 'disable Peer'
+    )
   }
 
   async updateConfigSchema(
     config_schema: Record<string, unknown> | null
   ): Promise<ExtensionParticipationModel> {
-    return this.updateExact({ config_schema }, 'update config schema')
+    return ExtensionParticipationModel.#patch(
+      this.name,
+      this.peer_id,
+      { config_schema },
+      this.#selection,
+      'update config schema'
+    )
   }
 
   async remove(): Promise<void> {
-    const query = ExtensionParticipationModel.#dbApi
-      .from()
-      .delete()
-      .eq('peer_id', this.peer_id)
-      .eq('name', this.name)
-      .eq('enabled', false)
-      .eq('version', this.version)
-    matchSourceRepository(query, this.source_repository)
-    const response = await query.select('name')
-    assertSuccess(response, 'remove participation')
-    if (response.data?.length !== 1)
-      throw new ExtensionPersistenceError(
-        'remove participation',
-        new Error('Disable this Peer or refresh its selection first.')
-      )
+    await ExtensionParticipationModel.#patch(
+      this.name,
+      this.peer_id,
+      null,
+      { ...this.#selection, enabled: false },
+      'remove participation',
+      'Disable this Peer or refresh its selection first.'
+    )
   }
 
-  private async updateExact(
-    values: Record<string, unknown>,
-    operation: string
+  get #selection() {
+    return {
+      distribution: this.distribution,
+      version: this.version,
+      source_repository: this.source_repository ?? null,
+    }
+  }
+
+  static async #patch(
+    name: string,
+    peerId: string,
+    patch: Partial<ExtensionInstallation> | null,
+    expected: Partial<ExtensionInstallation> | null,
+    operation: string,
+    conflict = SELECTION_CHANGED
   ): Promise<ExtensionParticipationModel> {
-    let query = ExtensionParticipationModel.#dbApi
-      .update(values)
-      .eq('peer_id', this.peer_id)
-      .eq('name', this.name)
-      .eq('version', this.version)
-    query =
-      this.distribution === null
-        ? query.is('distribution', null)
-        : query.eq('distribution', this.distribution)
-    matchSourceRepository(query, this.source_repository)
-    const response = await query.select(PARTICIPATION_PROJECTION).maybeSingle()
+    const response = await this.#dbApi.rpc('patch_extension_installation', {
+      p_name: name,
+      p_peer_id: peerId,
+      p_patch: patch as Json,
+      p_expected: expected as Json,
+    })
     assertSuccess(response, operation)
-    if (!response.data)
-      throw new ExtensionPersistenceError(
-        operation,
-        new Error('The Peer selection changed; refresh and retry.')
-      )
-    return ExtensionParticipationModel.fromRow(response.data)
+    if (response.data === null) throw new ExtensionPersistenceError(operation, new Error(conflict))
+    const installation = ExtensionInstallationSchema.parse(response.data)
+    return new ExtensionParticipationModel({ ...installation, name, peer_id: peerId })
   }
-
-  private static fromRow(this: void, row: unknown): ExtensionParticipationModel {
-    return new ExtensionParticipationModel(ExtensionParticipationSchema.parse(row))
-  }
-}
-
-function matchSourceRepository(
-  query: { filter(column: string, operator: string, value: unknown): unknown },
-  sourceRepository: string | null | undefined
-): void {
-  if (sourceRepository !== undefined)
-    query.filter('source_repository', sourceRepository === null ? 'is' : 'eq', sourceRepository)
 }
 
 function assertSuccess(response: { error?: { message: string } | null }, operation: string): void {

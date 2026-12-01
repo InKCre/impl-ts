@@ -110,6 +110,103 @@ void test('packed SDK works without UI, source aliases, startup or selected App 
   }
 })
 
+void test('extension installations project Peer selections and compare exact pins when writing', async (t) => {
+  const { configStore, ExtensionParticipationModel } =
+    await import('../../packages/core/dist/index.js')
+  const name = 'example/mail'
+  const peerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const otherPeerId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+  const previousMeta = { ...configStore.metaConfig }
+  const original = {
+    ...previousMeta,
+    INKCRE_PGREST_URL: 'http://localhost:39990/inkcre/',
+    INKCRE_JWT_SECRET: 'test-extension-installation-connection',
+  }
+  Object.assign(configStore.metaConfig, original)
+  t.after(() => Object.assign(configStore.metaConfig, previousMeta))
+
+  const selection = { distribution: null, version: '1.0.0', source_repository: null }
+  const legacy = { ...selection, config_schema: null, enabled: true }
+  const other = {
+    ...legacy,
+    distribution: 'python',
+    version: '2.0.0',
+    config_schema: { type: 'object' },
+  }
+  const row = { name, installations: { [peerId]: legacy, [otherPeerId]: other } }
+  const requests = []
+  let rpcResult = null
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input)
+    assert.ok(new Headers(init.headers).get('Authorization')?.startsWith('Bearer '))
+    requests.push({ url, body: init.body ? JSON.parse(init.body) : undefined })
+    if (init.method === 'POST') {
+      assert.equal(url.pathname, '/inkcre/rpc/patch_extension_installation')
+      return Response.json(rpcResult)
+    }
+    assert.equal(url.pathname, '/inkcre/extensions')
+    assert.equal(url.searchParams.get('select'), 'name,installations')
+    return Response.json([row])
+  })
+
+  const both = await ExtensionParticipationModel.list()
+  assert.deepEqual(
+    both.map(({ peer_id, version }) => [peer_id, version]),
+    [
+      [peerId, '1.0.0'],
+      [otherPeerId, '2.0.0'],
+    ]
+  )
+  const [pin] = await ExtensionParticipationModel.list(peerId.toUpperCase())
+  assert.equal(pin.peer_id, peerId)
+  assert.equal(requests.at(-1).url.searchParams.get('installations'), `cs.{"${peerId}":{}}`)
+
+  const next = {
+    distribution: 'module_federation',
+    version: '1.1.0',
+    source_repository: 'https://github.com/Example/Mail',
+    config_schema: null,
+  }
+  rpcResult = { ...next, enabled: true }
+  const installed = await ExtensionParticipationModel.select({
+    peerId,
+    name,
+    distribution: next.distribution,
+    version: next.version,
+    sourceRepository: 'https://github.com/Example/Mail.git/',
+    expectedVersion: '1.0.0',
+    expectedSourceRepository: null,
+  })
+  assert.equal(installed.enabled, true)
+  assert.deepEqual(requests.at(-1).body, {
+    p_name: name,
+    p_peer_id: peerId,
+    p_patch: next,
+    p_expected: selection,
+  })
+
+  rpcResult = null
+  await assert.rejects(() => pin.setEnabled(false), /selection changed/)
+  assert.deepEqual(requests.at(-1).body.p_patch, { enabled: false })
+  assert.deepEqual(requests.at(-1).body.p_expected, selection)
+  await assert.rejects(() => installed.remove(), /Disable this Peer/)
+  assert.equal(requests.at(-1).body.p_patch, null)
+  assert.deepEqual(requests.at(-1).body.p_expected, {
+    distribution: next.distribution,
+    version: next.version,
+    source_repository: next.source_repository,
+    enabled: false,
+  })
+
+  configStore.metaConfig.INKCRE_PGREST_URL = 'https://changed.example'
+  assert.deepEqual(await ExtensionParticipationModel.readForConnection(original, peerId, name), {
+    name,
+    peer_id: peerId,
+    ...legacy,
+  })
+  assert.equal(requests.at(-1).url.origin, 'http://localhost:39990')
+})
+
 void test('Python setup follows the selected Web release and the same rule for any publisher', async (t) => {
   const { ExtensionParticipationModel, getGitHubPythonSetupRelease } =
     await import('../../packages/core/dist/index.js')

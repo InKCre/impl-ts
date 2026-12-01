@@ -14,3 +14,5 @@
 Resolve repository-backed Extension selections, use the matching Python repository during first-party setup, and publish all existing first-party Web Extensions through their repository.
 
 Support both manifest and single-script Module Federation releases from a publisher repository.
+
+Read and update Peer installation choices through the shared Extension record. This requires the `extension-installations-v1` database contract.
