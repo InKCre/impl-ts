@@ -4,7 +4,7 @@ WebExt 是独立交付的浏览器 Peer，不属于 Module Federation Extension�
 
 ## 安装和手动更新
 
-GitHub Release 使用 `webext-v<版本>` 标签。下载其中的 `inkcre-webext-<版本>-chrome.zip`，解压到长期保留的目录，在浏览器扩展管理页启用开发者模式并“加载已解压的扩展”。不要加载 ZIP 本身，也不要使用解压工具自动套出的外层目录：选择直接包含 `manifest.json` 的目录。
+在 [impl-ts Releases](https://github.com/InKCre/impl-ts/releases) 找到 `webext-v<版本>` 标签。下载其中的 `inkcre-webext-<版本>-chrome.zip`，解压到长期保留的目录，在浏览器扩展管理页启用开发者模式并“加载已解压的扩展”。不要加载 ZIP 本身，也不要使用解压工具自动套出的外层目录：选择直接包含 `manifest.json` 的目录。
 
 更新时先保留旧目录副本，将新版完整解压到同一目录，再在扩展管理页重新加载。不要通过卸载重装更新；卸载会删除该安装的本机数据。设置页标题显示实际安装版本。刷新已经打开的网页，让旧内容脚本退出。下载包不会自动更新，暂不自建更新服务器。
 
@@ -25,7 +25,7 @@ Firefox ZIP **未签名，仅供 `about:debugging` 临时加载**，不能作为
 
 ## 准备版本与产物
 
-用户可见变更携带针对 `@inkcre/webext` 的 Changeset。复用工作区 Version PR 消费这些文件，更新版本和 changelog；不要手改生成的 manifest。重写首次交付使用 minor 变更意图，由 Version PR 将当前 `0.1.4` 准备为 `0.2.0`，不是仅合并功能 PR 就发布当前版本。
+用户可见变更携带针对 `@inkcre/webext` 的 Changeset。复用工作区 Version PR 消费这些文件，更新版本和 changelog；不要手改生成的 manifest。当前版本见 [WebExt package.json](../../apps/webext/package.json)。合并功能 PR 后，仍需 Version PR 消费 WebExt 的待发布变更。
 
 版本使用三段纯数字 SemVer，每段不超过 65535。不要以 `-beta` 后缀区分浏览器包：WXT 会把后缀从 manifest 版本中去掉，两个候选可能因此成为同一个浏览器版本。测试候选用来源提交区分，不冒充正式新版本。
 

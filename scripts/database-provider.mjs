@@ -321,6 +321,51 @@ export function runDatabaseDocker(provider, args, options = {}) {
   }
 }
 
+export function assertLocalDatabaseAccess(provider) {
+  const endpoint = runDatabaseDocker(
+    provider,
+    ['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'],
+    { timeout: 5000 }
+  )
+  if (endpoint.startsWith('ssh://')) {
+    throw new Error(
+      'The local database provider cannot reach ports published by an SSH Docker context. Use INKCRE_DATABASE_PROVIDER=ssh with INKCRE_DATABASE_SSH_TARGET, or select a local Docker context.'
+    )
+  }
+}
+
+export function configureOwnedCandidateProvider() {
+  let provider = resolveDatabaseProviderConfig()
+  if (provider.kind === 'external' && process.env.INKCRE_E2E_DATABASE_PROVIDER) {
+    process.env.INKCRE_DATABASE_PROVIDER = process.env.INKCRE_E2E_DATABASE_PROVIDER
+    provider = resolveDatabaseProviderConfig()
+    if (provider.kind === 'external') {
+      throw new Error('Candidate verification requires an owned local or SSH database runtime')
+    }
+  }
+  if (provider.kind === 'ssh') return provider
+
+  const endpoint =
+    (!process.env.DOCKER_CONTEXT && process.env.DOCKER_HOST) ||
+    runDatabaseDocker({ kind: 'local' }, [
+      'context',
+      'inspect',
+      '--format',
+      '{{.Endpoints.docker.Host}}',
+    ])
+  // The SSH provider also makes loopback ports reachable by consumer processes.
+  const target = endpoint.match(/^ssh:\/\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})$/)?.[1]
+  if (target && (!process.env.INKCRE_DATABASE_PROVIDER || provider.kind === 'external')) {
+    process.env.INKCRE_DATABASE_PROVIDER = 'ssh'
+    process.env.INKCRE_DATABASE_SSH_TARGET = target
+  } else if (provider.kind === 'external') {
+    process.env.INKCRE_DATABASE_PROVIDER = 'local'
+  }
+  provider = resolveDatabaseProviderConfig()
+  if (provider.kind === 'local') assertLocalDatabaseAccess(provider)
+  return provider
+}
+
 export function readExternalDatabaseDescriptor(provider) {
   const descriptor = JSON.parse(readFileSync(provider.descriptor, 'utf8'))
   if (descriptor.owner_repository !== 'InKCre/impl-py') {
@@ -369,6 +414,7 @@ export function diagnoseDatabaseProvider(provider) {
     }
   }
   if (provider.kind === 'local') {
+    assertLocalDatabaseAccess(provider)
     const engine = execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], {
       cwd: repoRoot,
       encoding: 'utf8',

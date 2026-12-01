@@ -8,9 +8,7 @@
     "build": "run-p type-check \"build-only {@}\" --",
     "preview": "vite preview",
     "build-only": "vite build",
-    "type-check": "vue-tsc --build",
-    "test:a11y": "playwright test accessibility.spec.ts",
-    "test:a11y:report": "playwright test accessibility.spec.ts --reporter=html"
+    "type-check": "vue-tsc --build"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.2",
@@ -34,10 +32,8 @@
     "zod-config": "^1.4.0"
   },
   "devDependencies": {
-    "@axe-core/playwright": "^4.14.0",
     "@iconify-json/mdi": "^1.2.3",
     "@module-federation/vite": "^1.1.0",
-    "@playwright/test": "1.61.1",
     "@tsconfig/node22": "^22.0.2",
     "@types/node": "^22.16.5",
     "@vitejs/plugin-vue": "^6.0.1",

@@ -1,5 +1,17 @@
 # @inkcre/ext-twitter
 
+## 0.6.1
+
+### Patch Changes
+
+- febd71f: 书签 JSON 导入通过当前 Web 数据库连接完成。向导可直接预览并提交，重试时复用已写入的记录。
+
+## 0.6.0
+
+### Minor Changes
+
+- f3ddef8: 在 Twitter 设置向导中导入 twitter-web-exporter v1.4.3 的书签 JSON。支持确认前预览、分批写入和从已确认批次继续。
+
 ## 0.5.4
 
 ### Patch Changes

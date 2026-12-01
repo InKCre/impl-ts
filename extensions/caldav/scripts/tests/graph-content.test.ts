@@ -29,8 +29,8 @@ void test('Python-authored contact graph composes the same phones, photo and unk
     JSON.stringify({ href: 'contact.vcf', text: sample.text }),
     'contact'
   )
-  assert.notEqual(actual.kind, 'invalid')
-  if (actual.kind !== 'contact' || expected.kind !== 'contact') return
+  assert.equal(actual.kind, 'contact')
+  assert.equal(expected.kind, 'contact')
   assert.equal(actual.title, expected.title)
   assert.deepEqual(actual.fields, expected.fields)
   assert.equal(actual.photo, expected.photo)
@@ -48,8 +48,8 @@ void test('component identity retains TZID exceptions and audio-alarm attachment
     JSON.stringify({ href: 'event.ics', text: sample.text }),
     'calendar'
   )
-  assert.notEqual(actual.kind, 'invalid')
-  if (actual.kind !== 'calendar' || expected.kind !== 'calendar') return
+  assert.equal(actual.kind, 'calendar')
+  assert.equal(expected.kind, 'calendar')
   assert.deepEqual(actual.items, expected.items)
   const root = new ICAL.Component(ICAL.parse(text))
   const attachment = root

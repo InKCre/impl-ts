@@ -21,6 +21,7 @@ import {
   type TwitterOAuthAppConfig,
   type TwitterSetupStatus,
 } from '../../setup-api'
+import BookmarkImportPanel from './bookmarkImportPanel.vue'
 import { TWITTER_SETUP_STEPS, twitterSetupWizardEmits } from './twitterSetupWizard'
 
 const emit = defineEmits(twitterSetupWizardEmits)
@@ -30,6 +31,8 @@ const status = ref<TwitterSetupStatus | null>(null)
 const currentStep = ref(0)
 const loading = ref(true)
 const pending = ref<string | null>(null)
+const showBookmarkImport = ref(false)
+const importBusy = ref(false)
 const error = ref<string | null>(null)
 const clientId = ref('')
 const clientSecret = ref('')
@@ -52,7 +55,7 @@ const api = computed(() =>
   selectedCandidate.value ? new TwitterSetupAPI(selectedCandidate.value.peer) : null
 )
 const selectedCoreEnabled = computed(() => selectedCandidate.value?.enabled ?? false)
-const busy = computed(() => pending.value !== null)
+const busy = computed(() => pending.value !== null || importBusy.value)
 const oauthAppConfigured = computed(() =>
   Boolean(savedOAuthApp.value?.client_id && savedOAuthApp.value?.client_secret)
 )
@@ -308,8 +311,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="twitter-setup" :aria-busy="loading || busy">
-    <ol class="twitter-setup__steps" aria-label="Twitter setup progress">
+  <section class="twitter-setup" :aria-busy="(!showBookmarkImport && loading) || busy">
+    <div class="twitter-setup__actions">
+      <InkButton
+        :text="showBookmarkImport ? 'Back to X account setup' : 'Import bookmarks from JSON'"
+        theme="subtle"
+        :disabled="busy"
+        @click="showBookmarkImport = !showBookmarkImport"
+      />
+    </div>
+    <BookmarkImportPanel v-if="showBookmarkImport" v-model:busy="importBusy" />
+    <ol v-if="!showBookmarkImport" class="twitter-setup__steps" aria-label="Twitter setup progress">
       <li
         v-for="(step, index) in TWITTER_SETUP_STEPS"
         :key="step"
@@ -331,11 +343,11 @@ onBeforeUnmount(() => {
         >
       </li>
     </ol>
-    <div v-if="loading" class="twitter-setup__loading" role="status">
+    <div v-if="!showBookmarkImport && loading" class="twitter-setup__loading" role="status">
       <InkLoading />
       <p>Loading Twitter settings…</p>
     </div>
-    <template v-else>
+    <template v-else-if="!showBookmarkImport">
       <p v-if="error" class="twitter-setup__error" role="alert">{{ error }}</p>
       <div v-if="currentStep === 0" class="twitter-setup__panel">
         <h3>Choose an authorization Peer</h3>
