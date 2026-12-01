@@ -99,8 +99,11 @@ abstract class RemoteBlobStorage {
     const current = await this.request('HEAD', pointer)
     if (current.status === 404) return false
     requireSuccess(current)
-    const condition = this.updateCondition(current)
-    const response = await this.request('PUT', pointer, { 'If-Match': condition }, content)
+    const etag = current.headers.get('ETag')
+    if (!etag || !/^"[^"]*"$/.test(etag)) {
+      throw new Error('Storage HEAD response must return a strong ETag for update')
+    }
+    const response = await this.request('PUT', pointer, { 'If-Match': etag }, content)
     if ([404, 412].includes(response.status) || this.isConcurrentUpdate(response)) return false
     requireSuccess(response)
     return true
@@ -113,10 +116,6 @@ abstract class RemoteBlobStorage {
   }
 
   protected abstract authorize(url: URL, request: StorageRequest): Request | Promise<Request>
-
-  protected updateCondition(_current: Response): string {
-    return '*'
-  }
 
   protected isConcurrentUpdate(_response: Response): boolean {
     return false
@@ -198,12 +197,6 @@ export class S3BlobStorage extends RemoteBlobStorage {
       request.headers.set('X-Amz-Content-Sha256', hex.join(''))
     }
     return this.client.sign(url.toString(), { ...request, aws: { allHeaders: true } })
-  }
-
-  protected override updateCondition(current: Response): string {
-    const etag = current.headers.get('ETag')
-    if (!etag) throw new Error('S3 HEAD response is missing the ETag required for update')
-    return etag
   }
 
   protected override isConcurrentUpdate(response: Response): boolean {

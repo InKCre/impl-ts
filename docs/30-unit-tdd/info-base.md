@@ -47,7 +47,9 @@ or solved meaning.
   update/delete address the exact UUID row. Storage operations never query or rewrite Blocks.
 - `s3` 与 `webdav` 使用存储实例地址下的 UUID 对象，和 Python Peer 共享指针格式。浏览器直接向
   存储域发请求，沿用该实例的 SigV4 或 Basic 凭据。`@inkcre/core/sdk` 提供独立字节操作，
-  Vue 入口把同一实现接到 Block hydration 及现有 PDF 存储选择。
+  Vue 入口把同一实现接到 Block hydration 及 WebExt 的 PDF 存储选择。
+  TypeScript 更新先读取 HEAD 返回的强 ETag，再通过 `If-Match` 替换同一对象。对象消失或
+  ETag 已变时返回 `false`。浏览器直连配置见[远程字节存储](../40-deployment/web-delivery.md#远程字节存储)。
 - `rawPostgrestFetch()` reuses browser origin and JWT authority while preserving a byte-capable
   response rather than forcing the JSON client abstraction.
 
