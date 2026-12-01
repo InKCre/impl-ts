@@ -116,10 +116,11 @@ export const useConfigStore = defineStore('inkcre-config', () => {
       const WebPeerRuntime = await lazyWebPeerRuntime()
       const connection = await WebPeerRuntime.connect(nextMeta, identity)
       candidateRuntime = connection.runtime
+      const nextPeerConfig = PeerConfigSchema.parse(connection.peer.config)
       await metaAdapter.value.write({ ...nextMeta, ...nextSettings })
       connectionSettings.value = nextSettings
       metaConfig.value = nextMeta
-      peerConfig.value = PeerConfigSchema.parse(connection.peer.config)
+      peerConfig.value = nextPeerConfig
       return candidateRuntime
     } catch (err) {
       candidateRuntime?.stop()

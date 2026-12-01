@@ -91,7 +91,7 @@ await withE2eDatabase('web', async (state, jwtSecret) => {
   const baseline = developmentFingerprint(instance)
 
   run('pnpm', ['--filter', '@inkcre/web', 'build-only'])
-  run('pnpm', ['--filter', '@inkcre/ext-github...', 'build'])
+  run('pnpm', ['--filter', '@inkcre/ext-github...', '--filter', '@inkcre/ext-mail', 'build'])
   await publishRegistryFixture()
   const webPort = await availablePort()
   const webUrl = `http://127.0.0.1:${webPort}/`

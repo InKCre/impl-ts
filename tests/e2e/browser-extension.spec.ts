@@ -757,3 +757,80 @@ test('named connections migrate atomically and survive reload and cross-page swi
   )
   expect(legacyUrl).toBe('https://legacy-api.example')
 })
+
+test.describe('automatic script registration', () => {
+  test.use({ collectionPermissions: true })
+
+  test('repairs a stale definition after restart and keeps the same registration when paused', async ({
+    page,
+    extensionId,
+    restartContext,
+  }) => {
+    const options = `chrome-extension://${extensionId}/options.html`
+    const origin = 'http://127.0.0.1:38921'
+    await page.goto(options)
+    async function configure(currentPage: typeof page, paused: boolean, origins = [origin]) {
+      const response = await currentPage.evaluate(
+        async (value) => {
+          const api = (globalThis as any).chrome
+          const status = await api.runtime.sendMessage({ type: 'collection-status' })
+          return api.runtime.sendMessage({
+            type: 'collection-settings',
+            settings: { ...status.value.config, origins: value.origins, paused: value.paused },
+          })
+        },
+        { origins, paused }
+      )
+      expect(response.ok, JSON.stringify(response)).toBe(true)
+    }
+    await configure(page, false)
+    await page.evaluate(async () => {
+      const api = (globalThis as any).chrome.scripting
+      const id = 'inkcre-auto-collection'
+      await api.unregisterContentScripts({ ids: [id] })
+      await api.registerContentScripts([
+        {
+          id,
+          js: ['content-scripts/collection.js'],
+          matches: ['http://127.0.0.1/*'],
+          runAt: 'document_start',
+        },
+      ])
+    })
+
+    const restarted = await restartContext()
+    const settings = await restarted.newPage()
+    await settings.goto(options)
+    await expect
+      .poll(() =>
+        settings.evaluate(async () => {
+          const api = (globalThis as any).chrome.scripting
+          const [script] = await api.getRegisteredContentScripts({
+            ids: ['inkcre-auto-collection'],
+          })
+          return script?.runAt
+        })
+      )
+      .toBe('document_idle')
+
+    const worker = restarted.serviceWorkers()[0]!
+    await worker.evaluate(() => {
+      const runtime = globalThis as any
+      runtime.fixtureScriptChanges = []
+      for (const method of ['registerContentScripts', 'unregisterContentScripts']) {
+        const api = runtime.chrome.scripting
+        const native = api[method].bind(api)
+        api[method] = (...args: unknown[]) => {
+          runtime.fixtureScriptChanges.push(method)
+          return native(...args)
+        }
+      }
+    })
+    await Promise.all([configure(settings, true), configure(settings, false)])
+    expect(await worker.evaluate(() => (globalThis as any).fixtureScriptChanges)).toEqual([])
+    await configure(settings, false, [])
+    expect(await worker.evaluate(() => (globalThis as any).fixtureScriptChanges)).toEqual([
+      'unregisterContentScripts',
+    ])
+  })
+})

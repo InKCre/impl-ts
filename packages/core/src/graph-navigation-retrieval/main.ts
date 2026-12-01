@@ -61,8 +61,9 @@ const MAX_MAX_HOPS = 8
 const DEFAULT_MAX_EXPLORED_BLOCKS = 1000
 const MAX_MAX_EXPLORED_BLOCKS = 10000
 const FRONTIER_QUERY_SIZE = 200
+const FRONTIER_RELATION_PAGE_SIZE = 500
 
-type PathStep = { block: BlockRef; relation: RelationRef } | null
+type PathStep = { block: BlockRef; relation: Relation } | null
 
 export class GraphNavigationRetrievalManager {
   static getRandomBlock(): Promise<Block | null> {
@@ -177,13 +178,15 @@ export class GraphNavigationRetrievalManager {
       }) as PathResult
     }
 
+    const exploredBlocks = new Set([fromBlock, toBlock])
+    if (exploredBlocks.size > maxExplored) return { status: 'limit_reached' }
+
     const forwardSteps = new Map<BlockRef, PathStep>([[fromBlock, null]])
     const backwardSteps = new Map<BlockRef, PathStep>([[toBlock, null]])
     const forwardDepths = new Map<BlockRef, number>([[fromBlock, 0]])
     const backwardDepths = new Map<BlockRef, number>([[toBlock, 0]])
     let forwardFrontier = new Set([fromBlock])
     let backwardFrontier = new Set([toBlock])
-    const traversedRelations = new Map<RelationRef, Relation>()
 
     while (forwardFrontier.size > 0 && backwardFrontier.size > 0) {
       const forwardLevel = forwardDepths.get(forwardFrontier.values().next().value!)!
@@ -199,13 +202,12 @@ export class GraphNavigationRetrievalManager {
         ownDepths: expandForward ? forwardDepths : backwardDepths,
         otherDepths: expandForward ? backwardDepths : forwardDepths,
         maxHops,
-        traversedRelations,
+        exploredBlocks,
+        maxExplored,
       })
+      if (!expanded) return { status: 'limit_reached' }
       if (expandForward) forwardFrontier = expanded.frontier
       else backwardFrontier = expanded.frontier
-      if (new Set([...forwardSteps.keys(), ...backwardSteps.keys()]).size > maxExplored) {
-        return { status: 'limit_reached' }
-      }
       if (expanded.meeting !== null) {
         return this.assemblePath({
           fromBlock,
@@ -213,7 +215,6 @@ export class GraphNavigationRetrievalManager {
           meeting: expanded.meeting,
           forwardSteps,
           backwardSteps,
-          traversedRelations,
         })
       }
     }
@@ -229,38 +230,44 @@ export class GraphNavigationRetrievalManager {
     ownDepths: Map<BlockRef, number>
     otherDepths: Map<BlockRef, number>
     maxHops: number
-    traversedRelations: Map<RelationRef, Relation>
-  }): Promise<{ frontier: Set<BlockRef>; meeting: BlockRef | null }> {
+    exploredBlocks: Set<BlockRef>
+    maxExplored: number
+  }): Promise<{ frontier: Set<BlockRef>; meeting: BlockRef | null } | null> {
     const blocks = [...options.frontier]
     const nextFrontier = new Set<BlockRef>()
     let meeting: BlockRef | null = null
     let bestHops = Number.POSITIVE_INFINITY
+    const endpoints: ('from_' | 'to_')[] = []
+    if (options.direction !== (options.reverse ? 'out' : 'in')) endpoints.push('from_')
+    if (options.direction !== (options.reverse ? 'in' : 'out')) endpoints.push('to_')
+
     for (let offset = 0; offset < blocks.length; offset += FRONTIER_QUERY_SIZE) {
-      const chunk = new Set(blocks.slice(offset, offset + FRONTIER_QUERY_SIZE))
-      const relations = await this.getFrontierRelations(
-        chunk,
-        options.direction,
-        options.contents,
-        options.reverse
-      )
-      for (const relation of relations) {
-        options.traversedRelations.set(relation.id, relation)
-        for (const [current, neighbor] of this.relationSteps(
-          relation,
-          chunk,
-          options.direction,
-          options.reverse
-        )) {
-          if (options.ownSteps.has(neighbor)) continue
-          options.ownSteps.set(neighbor, { block: current, relation: relation.id })
-          options.ownDepths.set(neighbor, options.ownDepths.get(current)! + 1)
-          nextFrontier.add(neighbor)
-          const otherDepth = options.otherDepths.get(neighbor)
-          if (otherDepth === undefined) continue
-          const hops = options.ownDepths.get(neighbor)! + otherDepth
-          if (hops <= options.maxHops && hops < bestHops) {
-            bestHops = hops
-            meeting = neighbor
+      const chunk = blocks.slice(offset, offset + FRONTIER_QUERY_SIZE)
+      for (const endpoint of endpoints) {
+        const opposite = endpoint === 'from_' ? 'to_' : 'from_'
+        for await (const page of this.getFrontierRelationPages(chunk, endpoint, options.contents)) {
+          for (const relation of page) {
+            const current = relation[endpoint]
+            const neighbor = relation[opposite]
+            if (options.ownSteps.has(neighbor)) continue
+            if (
+              !options.exploredBlocks.has(neighbor) &&
+              options.exploredBlocks.size >= options.maxExplored
+            ) {
+              return null
+            }
+            options.exploredBlocks.add(neighbor)
+            const depth = options.ownDepths.get(current)! + 1
+            options.ownSteps.set(neighbor, { block: current, relation })
+            options.ownDepths.set(neighbor, depth)
+            nextFrontier.add(neighbor)
+            const otherDepth = options.otherDepths.get(neighbor)
+            if (otherDepth === undefined) continue
+            const hops = depth + otherDepth
+            if (hops <= options.maxHops && hops < bestHops) {
+              bestHops = hops
+              meeting = neighbor
+            }
           }
         }
       }
@@ -268,61 +275,26 @@ export class GraphNavigationRetrievalManager {
     return { frontier: nextFrontier, meeting }
   }
 
-  private static async getFrontierRelations(
-    frontier: Set<BlockRef>,
-    direction: GraphDirection,
-    contents: string[],
-    reverse: boolean
-  ): Promise<Relation[]> {
-    const needsFrom = reverse ? direction !== 'out' : direction !== 'in'
-    const needsTo = reverse ? direction !== 'in' : direction !== 'out'
-    const queries: Promise<Relation[]>[] = []
-    if (needsFrom) {
-      queries.push(
-        Relation.getEndpointPage({
-          blockIds: frontier,
-          endpoint: 'from_',
-          contents,
-          limit: MAX_MAX_EXPLORED_BLOCKS,
-        })
-      )
+  private static async *getFrontierRelationPages(
+    blockIds: BlockRef[],
+    endpoint: 'from_' | 'to_',
+    contents: string[]
+  ): AsyncGenerator<Relation[]> {
+    let cursor: RelationRef | undefined
+    while (true) {
+      const page = await Relation.getEndpointPage({
+        blockIds,
+        endpoint,
+        contents,
+        cursor,
+        limit: FRONTIER_RELATION_PAGE_SIZE,
+      })
+      const last = page.at(-1)
+      // A gateway may cap the response below the requested page size.
+      if (!last) return
+      yield page
+      cursor = last.id
     }
-    if (needsTo) {
-      queries.push(
-        Relation.getEndpointPage({
-          blockIds: frontier,
-          endpoint: 'to_',
-          contents,
-          limit: MAX_MAX_EXPLORED_BLOCKS,
-        })
-      )
-    }
-    return [...new Map((await Promise.all(queries)).flat().map((item) => [item.id, item])).values()]
-  }
-
-  private static relationSteps(
-    relation: Relation,
-    frontier: Set<BlockRef>,
-    direction: GraphDirection,
-    reverse: boolean
-  ): [BlockRef, BlockRef][] {
-    const steps: [BlockRef, BlockRef][] = []
-    if (!reverse) {
-      if (direction !== 'in' && frontier.has(relation.from_)) {
-        steps.push([relation.from_, relation.to_])
-      }
-      if (direction !== 'out' && frontier.has(relation.to_)) {
-        steps.push([relation.to_, relation.from_])
-      }
-    } else {
-      if (direction !== 'in' && frontier.has(relation.to_)) {
-        steps.push([relation.to_, relation.from_])
-      }
-      if (direction !== 'out' && frontier.has(relation.from_)) {
-        steps.push([relation.from_, relation.to_])
-      }
-    }
-    return steps
   }
 
   private static async assemblePath(options: {
@@ -331,41 +303,36 @@ export class GraphNavigationRetrievalManager {
     meeting: BlockRef
     forwardSteps: Map<BlockRef, PathStep>
     backwardSteps: Map<BlockRef, PathStep>
-    traversedRelations: Map<RelationRef, Relation>
   }): Promise<PathResult> {
     const blockPath = [options.meeting]
-    const relationPath: RelationRef[] = []
+    const relations: Relation[] = []
     let current = options.meeting
     while (current !== options.fromBlock) {
       const step = options.forwardSteps.get(current)
       if (!step) throw new Error('Path reconstruction lost its parent.')
       current = step.block
       blockPath.push(current)
-      relationPath.push(step.relation)
+      relations.push(step.relation)
     }
     blockPath.reverse()
-    relationPath.reverse()
+    relations.reverse()
     current = options.meeting
     while (current !== options.toBlock) {
       const step = options.backwardSteps.get(current)
       if (!step) throw new Error('Path reconstruction lost its next step.')
       current = step.block
       blockPath.push(current)
-      relationPath.push(step.relation)
+      relations.push(step.relation)
     }
     const blocks = await Block.getMany(blockPath)
-    const relations = relationPath.flatMap((id) => {
-      const relation = options.traversedRelations.get(id)
-      return relation ? [relation] : []
-    })
-    if (blocks.length !== new Set(blockPath).size || relations.length !== relationPath.length) {
+    if (blocks.length !== new Set(blockPath).size) {
       return { status: 'not_found' }
     }
     return PathFoundSchema.parse({
       status: 'found',
       graph: { blocks, relations },
       block_path: blockPath,
-      relation_path: relationPath,
+      relation_path: relations.map((relation) => relation.id),
     }) as PathResult
   }
 }
