@@ -55,9 +55,6 @@ const api = computed(() =>
   selectedCandidate.value ? new TwitterSetupAPI(selectedCandidate.value.peer) : null
 )
 const selectedCoreEnabled = computed(() => selectedCandidate.value?.enabled ?? false)
-const bookmarkImportAvailable = computed(() =>
-  candidates.value.some((item) => item.enabled && item.bookmarkImportAvailable)
-)
 const busy = computed(() => pending.value !== null || importBusy.value)
 const oauthAppConfigured = computed(() =>
   Boolean(savedOAuthApp.value?.client_id && savedOAuthApp.value?.client_secret)
@@ -314,21 +311,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="twitter-setup" :aria-busy="loading || busy">
-    <div v-if="bookmarkImportAvailable || showBookmarkImport" class="twitter-setup__actions">
+  <section class="twitter-setup" :aria-busy="(!showBookmarkImport && loading) || busy">
+    <div class="twitter-setup__actions">
       <InkButton
         :text="showBookmarkImport ? 'Back to X account setup' : 'Import bookmarks from JSON'"
         theme="subtle"
-        :disabled="loading || busy"
+        :disabled="busy"
         @click="showBookmarkImport = !showBookmarkImport"
       />
     </div>
-    <BookmarkImportPanel
-      v-if="showBookmarkImport"
-      v-model:busy="importBusy"
-      :candidates="candidates"
-      :preferred-peer-id="selectedPeerId"
-    />
+    <BookmarkImportPanel v-if="showBookmarkImport" v-model:busy="importBusy" />
     <ol v-if="!showBookmarkImport" class="twitter-setup__steps" aria-label="Twitter setup progress">
       <li
         v-for="(step, index) in TWITTER_SETUP_STEPS"

@@ -1,32 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, useId, watch } from 'vue'
-import { InkButton, InkDropdown, InkField } from '@inkcre/ui-web'
+import { computed, onBeforeUnmount, ref, shallowRef, useId } from 'vue'
+import { InkButton, InkField } from '@inkcre/ui-web'
 import { parseBookmarkExport, type BookmarkExport } from '../../bookmark-export'
-import {
-  supplementTwitterArchive,
-  type CorePeerCandidate,
-  type TwitterArchiveBatch,
-} from '../../setup-api'
+import { importBookmarkBatch } from '../../bookmark-import'
 
-const props = defineProps<{
-  candidates: CorePeerCandidate[]
-  preferredPeerId: string | number | null
-}>()
 const busy = defineModel<boolean>('busy', { required: true })
 const inputId = useId()
 const archive = shallowRef<BookmarkExport | null>(null)
-const peerId = ref<string | number | null>(null)
 const error = ref('')
 const importing = ref(false)
 const confirmedBatches = ref(0)
 const lifecycle = new AbortController()
 const recordsPerKind = 50
 
-const peers = computed(() => props.candidates.filter((c) => c.enabled && c.bookmarkImportAvailable))
-const peer = computed(() => peers.value.find((c) => c.peer.id === peerId.value)?.peer)
-const options = computed(() =>
-  peers.value.map(({ peer }) => ({ value: peer.id, label: peer.name }))
-)
 const skipped = computed(
   () => archive.value?.issues.filter((issue) => issue.kind === 'bookmark').length ?? 0
 )
@@ -38,16 +24,6 @@ const totalBatches = computed(() => {
 })
 const finished = computed(
   () => totalBatches.value > 0 && confirmedBatches.value === totalBatches.value
-)
-
-watch(
-  peers,
-  (next) => {
-    if (next.some((c) => c.peer.id === peerId.value)) return
-    const preferred = next.find((c) => c.peer.id === props.preferredPeerId)
-    peerId.value = (preferred ?? next[0])?.peer.id ?? null
-  },
-  { immediate: true }
 )
 
 async function selectFile(event: Event): Promise<void> {
@@ -75,21 +51,19 @@ async function selectFile(event: Event): Promise<void> {
 
 async function importBookmarks(): Promise<void> {
   const selection = archive.value
-  const destination = peer.value
-  if (!selection || !destination || busy.value || finished.value) return
+  if (!selection || busy.value || finished.value) return
   error.value = ''
   busy.value = true
   importing.value = true
   try {
-    while (confirmedBatches.value < totalBatches.value) {
+    while (!lifecycle.signal.aborted && confirmedBatches.value < totalBatches.value) {
       const start = confirmedBatches.value * recordsPerKind
       const end = start + recordsPerKind
-      const batch: TwitterArchiveBatch = {
+      await importBookmarkBatch({
         posts: selection.posts.slice(start, end),
         users: selection.users.slice(start, end),
         media: selection.media.slice(start, end),
-      }
-      await supplementTwitterArchive(destination, batch, lifecycle.signal)
+      })
       confirmedBatches.value++
     }
   } catch {
@@ -108,16 +82,6 @@ onBeforeUnmount(() => lifecycle.abort())
     <h3>Import X bookmarks</h3>
     <p class="bookmark-import__hint">
       Export Bookmarks as JSON from twitter-web-exporter v1.4.3 with “Include all metadata” enabled.
-    </p>
-    <InkDropdown
-      v-if="options.length > 1"
-      v-model="peerId"
-      :options="options"
-      label="Import Peer"
-      :editable="!busy && confirmedBatches === 0"
-    />
-    <p v-if="!peer" class="bookmark-import__hint">
-      Connect a Peer with a Twitter extension that supports bookmark import.
     </p>
     <InkField :for="inputId" label="Bookmarks JSON file">
       <input
@@ -149,7 +113,7 @@ onBeforeUnmount(() => lifecycle.abort())
         <InkButton
           :text="error ? 'Retry import' : 'Import bookmarks'"
           theme="primary"
-          :disabled="busy || !peer"
+          :disabled="busy"
           :is-loading="importing"
           @click="importBookmarks"
         />
