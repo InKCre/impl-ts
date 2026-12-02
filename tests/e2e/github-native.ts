@@ -483,10 +483,6 @@ export function registerGitHubNativeTests(): void {
         await fetch(`${postgrestUrl}relations?id=eq.${id}`, { method: 'DELETE', headers })
       for (const id of createdBlocks)
         await fetch(`${postgrestUrl}blocks?id=eq.${id}`, { method: 'DELETE', headers })
-      await fetch(
-        `${postgrestUrl}extension_peer_participations?name=eq.inkcre/github&peer_id=eq.${peerId}`,
-        { method: 'DELETE', headers }
-      )
       await fetch(`${postgrestUrl}peers?id=eq.${peerId}`, { method: 'DELETE', headers })
       if (configuredRegistry) {
         await fetch(`${postgrestUrl}configs?key=eq.extension.registry`, {

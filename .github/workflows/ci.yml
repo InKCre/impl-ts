@@ -190,6 +190,13 @@ jobs:
       - name: 构建并校验相互兼容的 Host 与 MF 产物
         run: pnpm build
 
+      - name: Install the locked Extension publishing tools
+        working-directory: .github/actions/publish-extension
+        run: npm ci --ignore-scripts
+
+      - name: Verify GitHub Release packaging
+        run: node --test scripts/extension-release/pack-classic.test.mjs
+
       - name: Verify workspace contracts against the built packages
         run: pnpm test:contracts
 

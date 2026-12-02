@@ -62,11 +62,10 @@ jobs:
 
       - name: Inspect pending preview versions
         id: preview-versions
-        env:
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
         working-directory: candidate
         run: |
-          git show-ref --verify --quiet refs/heads/main || git branch main "origin/$PR_BASE_REF"
+          # Read the candidate's checked-in Changesets, including a prepared Version PR with no remaining intents.
+          git branch -f main HEAD
           pnpm exec changeset status --output "$RUNNER_TEMP/preview-versions.json"
           node -e 'console.log("needed=" + (require(process.argv[1]).releases.length > 0))' "$RUNNER_TEMP/preview-versions.json" >> "$GITHUB_OUTPUT"
 

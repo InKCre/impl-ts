@@ -7,8 +7,8 @@
     "postgrest": "postgrest/postgrest:v14.15@sha256:2f8e7b656f09db697a8875177694b417b35cb76c21370de07fc54e711e902326"
   },
   "canonical_candidate": {
-    "image": "ghcr.io/inkcre/impl-py@sha256:c30502e05c0fe6fdd2eeca91b4dd431d0ab1dcc305f6a68feef3cc72b8f57440",
-    "source_revision": "93316dc01f6ddfb6fb629ba59f8267a0a6264a26",
-    "contract_revision": "extension-peer-participation-v2"
+    "image": "ghcr.io/inkcre/impl-py@sha256:b2bdb0d0c0db1bb5a6d45ab24db67dde22ede70b02ea97be454db9ac7e65c904",
+    "source_revision": "2e2c916246d0283d7cfeaa77e2e8155e2f6ddbeb",
+    "contract_revision": "extension-installations-v1"
   }
 }

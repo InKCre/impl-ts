@@ -29,6 +29,20 @@ async function token(secret = jwtSecret) {
     .sign(new TextEncoder().encode(secret))
 }
 
+function patchInstallation(
+  headers: HeadersInit,
+  name: string,
+  peerId: string,
+  patch: Record<string, unknown> | null,
+  expected: Record<string, unknown> | null
+) {
+  return fetch(`${postgrestUrl}rpc/patch_extension_installation`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ p_name: name, p_peer_id: peerId, p_patch: patch, p_expected: expected }),
+  })
+}
+
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(
     ({ postgrestUrl, jwtSecret }) => {
@@ -248,18 +262,24 @@ test('a pending initial lease does not block pages or admit the browser worker',
   let extensionReads = 0
   let enabledReleaseReads = 0
   let leasePending = false
-  await page.route('**/extension_peer_participations?**', async (route) => {
+  await page.route('**/extensions?**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('select') !== 'name,installations') return route.fallback()
     extensionReads++
     await route.fulfill({
       headers: { 'Access-Control-Allow-Origin': '*' },
       json: [
         {
           name: 'e2e/lease-order',
-          peer_id: '00000000-0000-4000-8000-000000000001',
-          distribution: 'module_federation',
-          version: '1.0.0',
-          enabled: true,
-          config_schema: null,
+          installations: {
+            '00000000-0000-4000-8000-000000000001': {
+              distribution: 'module_federation',
+              version: '1.0.0',
+              enabled: true,
+              config_schema: null,
+              source_repository: null,
+            },
+          },
         },
       ],
     })
@@ -530,7 +550,9 @@ test('zero participation persists, stays idle, and a custom interval resumes lea
     if (new URL(route.request().url()).searchParams.get('status') === 'eq.pending') scans++
     await route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: [] })
   })
-  await page.route('**/extension_peer_participations?**', async (route) => {
+  await page.route('**/extensions?**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.searchParams.get('select') !== 'name,installations') return route.fallback()
     extensionReads++
     await route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, json: [] })
   })
@@ -785,10 +807,10 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
 }) => {
   const extensionName = 'e2e/handoff'
   const endpoint = `${postgrestUrl}extensions?name=eq.${encodeURIComponent(extensionName)}`
-  const selections = `${postgrestUrl}extension_peer_participations?name=eq.${encodeURIComponent(extensionName)}`
   const authorization = `Bearer ${await token()}`
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const peerIds = [crypto.randomUUID(), crypto.randomUUID()]
+  const browserId = '00000000-0000-4000-8000-000000000001'
   await page.route(
     '**/v2/extensions/e2e/handoff/distributions/module_federation/releases/1.0.0',
     (route) =>
@@ -810,30 +832,28 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       })
   )
   const readPins = async () => {
-    const response = await fetch(
-      `${selections}&select=peer_id,distribution,version,enabled&order=peer_id`,
-      { headers }
-    )
+    const response = await fetch(`${endpoint}&select=installations`, { headers })
     const body = await response.json()
     expect(response.ok, JSON.stringify({ status: response.status, body })).toBe(true)
-    return body
+    return body[0]?.installations ?? {}
   }
   try {
     await page.goto(
       '/extensions?install=e2e%2Fhandoff&distribution=module_federation&version=1.0.0'
     )
     await expect(page.getByRole('heading', { name: 'Handoff check' })).toBeVisible()
-    expect(await readPins()).toEqual([])
+    expect(await readPins()).toEqual({})
     await page.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(page).toHaveURL(/\/extensions$/)
-    await expect.poll(readPins).toEqual([
-      {
-        peer_id: '00000000-0000-4000-8000-000000000001',
+    await expect.poll(readPins).toEqual({
+      [browserId]: {
         distribution: 'module_federation',
         version: '1.0.0',
         enabled: false,
+        config_schema: null,
+        source_repository: null,
       },
-    ])
+    })
     const seeded = await fetch(endpoint, {
       method: 'PATCH',
       headers,
@@ -859,51 +879,39 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       ),
     })
     expect(createdPeers.status).toBe(201)
-    const pins = await fetch(`${postgrestUrl}extension_peer_participations`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(
-        peerIds.map((peer_id, index) => ({
-          name: extensionName,
-          peer_id,
+    for (const [index, peerId] of peerIds.entries()) {
+      const pin = await patchInstallation(
+        headers,
+        extensionName,
+        peerId,
+        {
           distribution: 'python',
           version: index ? '2.0.0' : '1.0.0',
           enabled: false,
           config_schema: null,
-        }))
-      ),
-    })
-    expect(pins.status).toBe(201)
+          source_repository: null,
+        },
+        null
+      )
+      expect(pin.status, await pin.clone().text()).toBe(200)
+      expect(await pin.json()).toMatchObject({ distribution: 'python', enabled: false })
+    }
     await page.reload()
     const first = page
       .getByRole('article', { name: 'Handoff check' })
       .getByRole('region', { name: 'E2E Peer 1' })
     // Each row is its explicit target; one mutation cannot move the other Peer’s pin.
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
-    await expect
-      .poll(
-        async () =>
-          (await readPins())?.find((row: { peer_id: string }) => row.peer_id === peerIds[0])
-            ?.enabled
-      )
-      .toBe(true)
-    expect(
-      (await readPins())?.find((row: { peer_id: string }) => row.peer_id === peerIds[1])
-    ).toMatchObject({ distribution: 'python', version: '2.0.0', enabled: false })
+    await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
+    expect((await readPins())[peerIds[1]]).toMatchObject({
+      distribution: 'python',
+      version: '2.0.0',
+      enabled: false,
+    })
     await first.getByRole('button', { name: 'Disable', exact: true }).click()
-    await expect
-      .poll(
-        async () =>
-          (await readPins())?.find((row: { peer_id: string }) => row.peer_id === peerIds[0])
-            ?.enabled
-      )
-      .toBe(false)
+    await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(false)
     await first.getByRole('button', { name: 'Remove', exact: true }).click()
-    await expect
-      .poll(async () =>
-        (await readPins())?.some((row: { peer_id: string }) => row.peer_id === peerIds[0])
-      )
-      .toBe(false)
+    await expect.poll(async () => (await readPins())[peerIds[0]]).toBeUndefined()
     const shared = await fetch(`${endpoint}&select=name,config,state`, { headers })
     expect(await shared.json()).toEqual([
       {
@@ -912,13 +920,11 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
         state: { account: { id: 'saved-account' }, cursor: 'saved-cursor' },
       },
     ])
-    expect(
-      (await readPins())?.find((row: { peer_id: string }) => row.peer_id === peerIds[1])
-    ).toMatchObject({ version: '2.0.0', enabled: false })
+    expect((await readPins())[peerIds[1]]).toMatchObject({ version: '2.0.0', enabled: false })
   } finally {
-    await fetch(selections, { method: 'DELETE', headers })
-    await fetch(endpoint, { method: 'DELETE', headers })
+    await patchInstallation(headers, extensionName, browserId, null, { enabled: false })
     await fetch(`${postgrestUrl}peers?id=in.(${peerIds.join(',')})`, { method: 'DELETE', headers })
+    await fetch(endpoint, { method: 'DELETE', headers })
   }
 })
 
@@ -1017,7 +1023,7 @@ test('failed remote enablement reads back persisted intent without claiming a ru
   const authorization = `Bearer ${await token()}`
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const managementUrl = `${coreUrl}e2e-extension-management/v2`
-  const selectionUrl = `${postgrestUrl}extension_peer_participations?name=eq.${encodeURIComponent(name)}&peer_id=eq.${peerId}`
+  const extensionUrl = `${postgrestUrl}extensions?name=eq.${encodeURIComponent(name)}`
   let enabled = false
   let holdNextStatus = false
   let releaseStaleStatus!: () => void
@@ -1041,12 +1047,9 @@ test('failed remote enablement reads back persisted intent without claiming a ru
     }
     const command = route.request().postDataJSON()
     if (command.action === 'enable') {
-      const saved = await fetch(selectionUrl, {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ enabled: true }),
-      })
-      expect(saved.status).toBe(204)
+      const saved = await patchInstallation(headers, name, peerId, { enabled: true }, {})
+      expect(saved.status).toBe(200)
+      expect(await saved.json()).toMatchObject({ enabled: true })
       enabled = true
       await route.fulfill({
         status: 500,
@@ -1121,22 +1124,21 @@ test('failed remote enablement reads back persisted intent without claiming a ru
         })
       ).status
     ).toBe(201)
-    expect(
-      (
-        await fetch(`${postgrestUrl}extension_peer_participations`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({
-            name,
-            peer_id: peerId,
-            distribution: 'python',
-            version: '1.0.0',
-            enabled: false,
-            config_schema: null,
-          }),
-        })
-      ).status
-    ).toBe(201)
+    const installed = await patchInstallation(
+      headers,
+      name,
+      peerId,
+      {
+        distribution: 'python',
+        version: '1.0.0',
+        enabled: false,
+        config_schema: null,
+        source_repository: null,
+      },
+      null
+    )
+    expect(installed.status).toBe(200)
+    expect(await installed.json()).toMatchObject({ distribution: 'python', enabled: false })
     await page.goto('/extensions')
     const card = page.getByRole('article', { name: 'Intent failure', exact: true })
     const peer = card
@@ -1161,17 +1163,13 @@ test('failed remote enablement reads back persisted intent without claiming a ru
         )
     )
     await expect(peer).not.toContainText('Running 1.0.0')
-    const persisted = await fetch(selectionUrl, { headers })
+    const persisted = await fetch(`${extensionUrl}&select=installations`, { headers })
     expect(persisted.status).toBe(200)
-    expect((await persisted.json())[0].enabled).toBe(true)
+    expect((await persisted.json())[0].installations[peerId].enabled).toBe(true)
   } finally {
     releaseStaleStatus()
-    await fetch(selectionUrl, { method: 'DELETE', headers })
-    await fetch(`${postgrestUrl}extensions?name=eq.${encodeURIComponent(name)}`, {
-      method: 'DELETE',
-      headers,
-    })
     await fetch(`${postgrestUrl}peers?id=eq.${peerId}`, { method: 'DELETE', headers })
+    await fetch(extensionUrl, { method: 'DELETE', headers })
   }
 })
 
