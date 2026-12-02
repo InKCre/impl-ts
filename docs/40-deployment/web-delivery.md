@@ -72,24 +72,21 @@ Restore automatic delivery only after the cutover has been verified.
 
 ### Breaking database protocol upgrades
 
-Pages delivery changes the HTML and assets served to new visits; it does not replace JavaScript
-already running in an open tab. Web App 0.1.2 and Core SDK 0.3 use the global Extension
-`version`, `enabled` and `config_schema` columns. The Peer-participation migration removes those
-columns, so an old tab can fail Extension reads and writes even while unrelated information remains
-readable. Reloading before the matching App is deployed still loads an incompatible App.
+`extension-installations-v1` 把原参与表中的各 Peer 选择迁入 `inkcre.extensions.installations`。
+依赖原参与表的 Web App 与 Core SDK 无法在迁移后管理插件。Pages 更新只影响后续加载，
+已打开的标签页会继续执行旧代码。
 
-The deployment owner coordinates a maintenance window across the affected Core/PostgREST deployment
-and Web App. Pause browser writes and close old connected tabs before the database cutover. Keep
-the browser's connection settings and Peer ID. Resume use only after the deployment's
-`extension-peer-participation-v2` database and management endpoint are ready and Web App 0.1.3
-has been deployed, then fully reload each connected tab. A startup error's Retry button performs
-that full reload; it cannot repair an incompatible database or update a tab while it remains open.
-The Core deployment documentation owns backup, migration and service recovery commands.
+部署负责人安排 Core、PostgREST 和 Web 的维护窗口。迁移前暂停旧 Peer 并关闭已连接的浏览器
+标签页，保留浏览器的连接设置和 Peer ID。按 Core 的部署说明备份并迁移数据库，刷新 PostgREST
+schema cache，启动支持单表协议的 Core，并通过部署的 API 验证新协议。随后交付支持
+`extension-installations-v1` 的 Web App。确认对应的 Pages 部署可访问后，再重新加载各标签页，
+核对原有连接和插件选择，恢复写入。启动错误界面的 Retry 会重新加载整个页面。休眠的旧 Peer
+恢复运行前也要升级。
 
-This maintenance sequence does not install, upgrade or enable Extensions. The new Host restores
-existing enabled intent at the saved exact native version; it never substitutes latest. Historical
-MF releases retain their original SDK range and may require the user to select a supported release
-explicitly. Preserve shared configuration, state and stored information throughout the cutover.
+迁移保留共享配置、业务状态和每个 Peer 的安装选择。新版宿主按保存的来源和精确版本恢复已启用
+插件。原发行不可用或与宿主不兼容时，保留选择并报告需要修复。
+[Core 数据库部署说明](https://github.com/InKCre/impl-py/blob/main/docs/40-deployment/database-contract.md)
+维护备份、迁移和恢复要求。
 
 ## Core SDK assets
 
