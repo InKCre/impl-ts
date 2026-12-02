@@ -1,5 +1,17 @@
 # @inkcre/client-webext
 
+## 0.2.3
+
+### Patch Changes
+
+- 9147400: 暂态 HTTP 408 和 429 拒绝保留原请求与材料，按既有队列调度自动重试。
+- 9147400: 在设置中保留全部待发送和失败记录，并避免后台发送已被新观察替换的旧材料。
+- Updated dependencies [9147400]
+- Updated dependencies [c0db49e]
+- Updated dependencies [e3bd38c]
+  - @inkcre/core@0.4.6
+  - @inkcre/web-collection@0.1.4
+
 ## 0.2.2
 
 ### Patch Changes

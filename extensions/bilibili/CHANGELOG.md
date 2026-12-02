@@ -1,5 +1,20 @@
 # Bilibili Extension
 
+## 0.2.1
+
+### Patch Changes
+
+- c0db49e: Resolve repository-backed Extension selections, use the matching Python repository during first-party setup, and publish all existing first-party Web Extensions through their repository.
+
+  Support both manifest and single-script Module Federation releases from a publisher repository.
+
+  Read and update Peer installation choices through the shared Extension record. This requires the `extension-installations-v1` database contract.
+
+- Updated dependencies [9147400]
+- Updated dependencies [c0db49e]
+- Updated dependencies [e3bd38c]
+  - @inkcre/core@0.4.6
+
 ## 0.2.0
 
 ### Minor Changes
