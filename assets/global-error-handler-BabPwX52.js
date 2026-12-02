@@ -1,0 +1,2 @@
+import{d as o}from"./diag-api-CPfJlORh.js";function l(){return t=>{o.error(c(t))}}function c(t){return typeof t=="string"?t:JSON.stringify(f(t))}function f(t){const n={};let r=t;for(;r!==null;)Object.getOwnPropertyNames(r).forEach(e=>{if(n[e])return;const i=r[e];i&&(n[e]=String(i))}),r=Object.getPrototypeOf(r);return n}let g=l();function a(t){try{g(t)}catch{}}export{a as g};
+//# sourceMappingURL=global-error-handler-BabPwX52.js.map
