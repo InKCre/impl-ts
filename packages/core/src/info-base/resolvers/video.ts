@@ -12,10 +12,12 @@ export interface VideoSolvedContent extends ByteSolvedContent {
 }
 
 export class VideoResolver extends Resolver<Uint8Array, VideoSolvedContent> {
-  static readonly type = 'core.video.v1'
+  static override readonly type = 'core.video.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<VideoSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<VideoSolvedContent> {
     const rawContent = await this.getRawContent(options)
     return {
       ...this.actualContent.replace(rawContent),
@@ -32,7 +34,7 @@ export class VideoResolver extends Resolver<Uint8Array, VideoSolvedContent> {
     throw new UnsupportedResolverCapability(VideoResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }

@@ -40,7 +40,7 @@ export default defineConfig({
         ['toolbar/canvas-16.png', 'png/original-white/inkcre-original-white-16.png'],
         ['toolbar/canvas-32.png', 'png/2x/original-white/inkcre-original-white-16px@2x.png'],
         ['toolbar/canvas-48.png', 'png/3x/original-white/inkcre-original-white-16px@3x.png'],
-      ]) {
+      ] as const) {
         files.push({
           absoluteSrc: require.resolve(`@inkcre/ui-web/logo/${asset}`),
           relativeDest,

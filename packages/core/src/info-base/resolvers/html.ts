@@ -17,9 +17,9 @@ export type HtmlRawContent = string | Uint8Array
  * Apps bind the renderer without changing this Resolver contract.
  */
 export class HtmlResolver extends Resolver<HtmlRawContent, string> {
-  static readonly type = 'core.html.v1'
+  static override readonly type = 'core.html.v1'
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<string> {
+  protected override async _getSolvedContent(options: ProjectionOptions): Promise<string> {
     return decodeHtml(await this.getRawContent(options), HtmlResolver.type)
   }
 

@@ -11,10 +11,12 @@ export interface ZipSolvedContent extends ByteSolvedContent {
 }
 
 export class ZipResolver extends Resolver<Uint8Array, ZipSolvedContent> {
-  static readonly type = 'core.zip.v1'
+  static override readonly type = 'core.zip.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<ZipSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<ZipSolvedContent> {
     const rawContent = await this.getRawContent(options)
     return {
       ...this.actualContent.replace(rawContent, 'application/zip'),
@@ -30,7 +32,7 @@ export class ZipResolver extends Resolver<Uint8Array, ZipSolvedContent> {
     throw new UnsupportedResolverCapability(ZipResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }

@@ -29,7 +29,9 @@
     "@wxt-dev/module-vue": "^1.0.2",
     "sass": "^1.93.3",
     "typescript": "catalog:",
+    "vite": "7.3.6",
     "vue-tsc": "catalog:",
-    "wxt": "^0.20.6"
+    "web-ext": "9.4.0",
+    "wxt": "^0.21.5"
   }
 }

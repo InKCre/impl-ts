@@ -55,7 +55,7 @@ export class DBAPIClient<
   constructor(
     relation: Relation,
     defSchema?: { parse(input: unknown): DT },
-    public schemaName: 'inkcre' = 'inkcre',
+    public override schemaName: 'inkcre' = 'inkcre',
     baseUrl = '',
     tokenProvider?: DatabaseTokenProvider
   ) {

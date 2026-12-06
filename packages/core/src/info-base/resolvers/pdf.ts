@@ -11,10 +11,12 @@ export interface PdfSolvedContent extends ByteSolvedContent {
 }
 
 export class PdfResolver extends Resolver<Uint8Array, PdfSolvedContent> {
-  static readonly type = 'core.pdf.v1'
+  static override readonly type = 'core.pdf.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<PdfSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<PdfSolvedContent> {
     const rawContent = await this.getRawContent(options)
     return {
       ...this.actualContent.replace(rawContent, 'application/pdf'),
@@ -30,7 +32,7 @@ export class PdfResolver extends Resolver<Uint8Array, PdfSolvedContent> {
     throw new UnsupportedResolverCapability(PdfResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }

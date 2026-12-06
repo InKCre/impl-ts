@@ -17,7 +17,7 @@ export class PostgreSQLBinaryStorage extends WritableStorage<Uint8Array> {
     this.content = new PostgreSQLBlobStorage(request, blobs)
   }
 
-  protected _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
+  protected override _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
     return this.content.getRawContent(block.content)
   }
 
