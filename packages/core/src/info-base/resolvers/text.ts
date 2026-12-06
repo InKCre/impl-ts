@@ -14,9 +14,9 @@ import { decodeUnicode } from './decode'
  * Apps bind the renderer without changing this Resolver contract.
  */
 export class TextResolver extends Resolver<string | Uint8Array, string> {
-  static readonly type = 'core.text.v1'
+  static override readonly type = 'core.text.v1'
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<string> {
+  protected override async _getSolvedContent(options: ProjectionOptions): Promise<string> {
     return decodeUnicode(await this.getRawContent(options), TextResolver.type)
   }
 

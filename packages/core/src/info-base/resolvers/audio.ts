@@ -12,10 +12,12 @@ export interface AudioSolvedContent extends ByteSolvedContent {
 }
 
 export class AudioResolver extends Resolver<Uint8Array, AudioSolvedContent> {
-  static readonly type = 'core.audio.v1'
+  static override readonly type = 'core.audio.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<AudioSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<AudioSolvedContent> {
     const rawContent = await this.getRawContent(options)
     return {
       ...this.actualContent.replace(rawContent),
@@ -32,7 +34,7 @@ export class AudioResolver extends Resolver<Uint8Array, AudioSolvedContent> {
     throw new UnsupportedResolverCapability(AudioResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }

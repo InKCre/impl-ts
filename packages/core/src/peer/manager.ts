@@ -137,9 +137,10 @@ export class PeerManager {
   private static shuffled<Value>(values: Value[]): Value[] {
     const shuffled = [...values]
     for (let index = shuffled.length - 1; index > 0; index -= 1) {
-      const random = crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32
+      const random = crypto.getRandomValues(new Uint32Array(1))[0]! / 2 ** 32
       const other = Math.floor(random * (index + 1))
-      ;[shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]]
+      // Both indices are within the dense copy.
+      ;[shuffled[index], shuffled[other]] = [shuffled[other]!, shuffled[index]!]
     }
     return shuffled
   }
