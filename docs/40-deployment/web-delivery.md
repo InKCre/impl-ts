@@ -42,6 +42,16 @@ Do not place mutable files, Registry Release responses, or Extension executables
 scope: their own delivery authority determines freshness and readability. Route views are split
 into chunks and fetched on first navigation; repeat visits can reuse unchanged bytes.
 
+## 远程字节存储
+
+用 Python Core 登记 S3 或 WebDAV 存储实例。Web App 读取指向这些实例的 Block，WebExt 可在信息库连接的「PDF 可写存储 ID」填入实例 ID。[实例配置和上线步骤](https://github.com/InKCre/impl-py/blob/main/docs/40-deployment/database-contract.md#s3-兼容存储和-webdav)
+
+浏览器直连时，在存储域允许 Web App 的来源以及启用跨域直连的 WebExt 来源。跨域规则需覆盖
+`GET`、`HEAD`、`PUT`、`DELETE`，允许 `Authorization`、`Content-Type`、`If-Match`、
+`If-None-Match` 请求头。S3 还需允许签名的 `x-amz-*` 请求头。两个协议的更新都需要通过
+`Access-Control-Expose-Headers` 暴露 HEAD 返回的强 `ETag`。存储服务必须执行条件 PUT，旧
+ETag 须返回 412。部署在 HTTPS 的客户端应使用 HTTPS 存储地址。
+
 ## Production Pages
 
 [`.github/workflows/pages-deploy.yml`](../../.github/workflows/pages-deploy.yml) owns production
