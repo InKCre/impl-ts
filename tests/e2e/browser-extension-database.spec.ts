@@ -278,11 +278,11 @@ test('PDF storage pool records the selected member and reads it after removal fr
   expect(pool.error).toBeNull()
   const poolId = pool.data!.id
   const url = 'https://source.test/pool-document.pdf'
-  const submitPdf = (pdf: Buffer) =>
+  const submitPdf = (pdf: Buffer, storageId = poolId) =>
     client.submit({
       request_id: crypto.randomUUID(),
       mode: 'fixed',
-      storage_id: poolId,
+      storage_id: storageId,
       source: { scope: 'pool-test:' + crypto.randomUUID(), key: url, metadata: {} },
       material: {
         url,
@@ -315,6 +315,10 @@ test('PDF storage pool records the selected member and reads it after removal fr
     const read = await client.read(receipt.root_id)
     expect(Buffer.from(read.parts[0]!.base64, 'base64')).toEqual(bytes)
   }
+  await expect(submitPdf(secondBytes, 2_147_483_647)).rejects.toMatchObject({
+    name: 'APIError',
+    status: 406,
+  })
 })
 
 test('joining shares Web authentication and credential updates preserve this Peer', async ({
