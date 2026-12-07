@@ -1,5 +1,13 @@
 # @inkcre/ext-caldav
 
+## 0.1.6
+
+### Patch Changes
+
+- c9aed98: Web App 可打开内嵌附件保存在 S3 或 WebDAV 可写存储中的日历和联系人记录。
+- Updated dependencies [ec7e9a5]
+  - @inkcre/core@0.4.7
+
 ## 0.1.5
 
 ### Patch Changes

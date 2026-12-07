@@ -1,5 +1,13 @@
 # @inkcre/client-web
 
+## 0.3.1
+
+### Patch Changes
+
+- ec7e9a5: Web App 可读取存放在 S3 兼容存储和 WebDAV 中的 Block。WebExt 可选用这两种存储保存 PDF 并读回原始文件。Core SDK 提供字节的创建、读取、条件更新和删除接口。
+- Updated dependencies [ec7e9a5]
+  - @inkcre/core@0.4.7
+
 ## 0.3.0
 
 ### Minor Changes
