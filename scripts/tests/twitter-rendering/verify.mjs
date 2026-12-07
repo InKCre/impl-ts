@@ -186,6 +186,19 @@ try {
   await select(112)
   await page.locator('.tweet-media__load').click()
   await expect(page.locator('.tweet-media img')).toHaveJSProperty('naturalWidth', 900)
+  await select(113)
+  const archivedPath = '/archived-objects/d063b516-d96c-46b9-90dc-8b1fe648e09d'
+  await page.route(`**${archivedPath}`, (route) =>
+    route.fulfill({
+      path: resolve('scripts/tests/twitter-rendering/public/media.png'),
+      contentType: 'image/png',
+    })
+  )
+  const archiveRead = page.waitForRequest((request) => request.url().endsWith(archivedPath))
+  await page.locator('.tweet-media__load').click()
+  await archiveRead
+  await expect(page.locator('.tweet-media img')).toHaveJSProperty('naturalWidth', 900)
+  expect(reads.some((url) => url.endsWith('/retired.png'))).toBe(false)
   await select(104)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: '深色', exact: true }).click()

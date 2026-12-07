@@ -99,8 +99,8 @@ function fullscreenChanged(): void {
 
 <template>
   <div class="tweet-media" :class="{ 'tweet-media--loaded': result?.content }" :aria-busy="pending">
-    <div v-if="!media || media.unavailable" class="tweet-media__unavailable">
-      <TweetIcon name="photo" /><span>{{ media?.unavailable || 'Media not captured' }}</span>
+    <div v-if="!media" class="tweet-media__unavailable">
+      <TweetIcon name="photo" /><span>Media not captured</span>
     </div>
     <template v-else>
       <InkImage
@@ -150,7 +150,9 @@ function fullscreenChanged(): void {
         <span v-if="!opened">{{
           media.width && media.height ? `${media.width} × ${media.height}` : 'Load on demand'
         }}</span>
-        <p v-else>Media unavailable. Saved metadata is still accessible.</p>
+        <p v-else>
+          {{ media.unavailable || 'Media unavailable. Saved metadata is still accessible.' }}
+        </p>
         <p v-if="error" class="tweet-media__error" role="alert">{{ error }}</p>
       </div>
       <InkButton

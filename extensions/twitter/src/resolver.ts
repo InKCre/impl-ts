@@ -17,6 +17,10 @@ import {
   Resolver,
   ResolverCache,
   HttpStorage,
+  ImageResolver,
+  Storage,
+  VideoResolver,
+  WritableStorage,
   type ImageSolvedContent,
   type ProjectionOptions,
   type VideoSolvedContent,
@@ -281,19 +285,43 @@ export class ArchiveMediaResolver extends Resolver<string, MediaRecord> {
       .join('\n')
   }
 
-  async loadContent(_options: ProjectionOptions = {}): Promise<ArchiveMediaContentModel> {
-    const media = await this.getSolvedContent(_options)
+  private async loadArchivedBytes(
+    media: Media,
+    options: ProjectionOptions
+  ): Promise<Uint8Array | null> {
+    const relations = await this.getRelations({
+      includeIn: false,
+      includeOut: true,
+      refresh: options.refresh,
+    })
+    const blocks = await Block.getMany(
+      relations.filter((relation) => relation.content === 'content').map((relation) => relation.to_)
+    )
+    const resolverType = media.type === 'photo' ? ImageResolver.type : VideoResolver.type
+    for (const block of blocks) {
+      if (block.resolver !== resolverType || block.storage === null) continue
+      const storage = await Storage.get<Uint8Array>(block.storage)
+      if (storage instanceof WritableStorage) return storage.getRawContent(block)
+    }
+    return null
+  }
+
+  async loadContent(options: ProjectionOptions = {}): Promise<ArchiveMediaContentModel> {
+    const media = await this.getSolvedContent(options)
     if (!isMedia(media)) return { media, content: null }
     const source = media.type === 'photo' ? media.url : bestVideoUrl(media)
-    if (!source) return { media, content: null }
-
-    const bytes = await new HttpStorage({ type: 'http', config: {} }).getRawContent({
-      id: this.block.id,
-      storage: null,
-      content: source,
-    })
+    let bytes = await this.loadArchivedBytes(media, options)
+    if (!bytes && source && !media.unavailable) {
+      bytes = await new HttpStorage({ type: 'http', config: {} }).getRawContent({
+        id: this.block.id,
+        storage: null,
+        content: source,
+      })
+    }
+    if (!bytes) return { media, content: null }
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl)
-    const mediaType = media.type === 'photo' ? imageMediaType(new URL(source)) : 'video/mp4'
+    const mediaType =
+      media.type === 'photo' ? (source && imageMediaType(new URL(source))) || '' : 'video/mp4'
     this.objectUrl = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mediaType }))
     const byteContent = {
       content: bytes,
