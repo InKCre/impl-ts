@@ -366,63 +366,24 @@ export type Database = {
           },
         ]
       }
-      extension_peer_participations: {
-        Row: {
-          config_schema: Json | null
-          distribution: string | null
-          enabled: boolean
-          name: string
-          peer_id: string
-          version: string
-        }
-        Insert: {
-          config_schema?: Json | null
-          distribution?: string | null
-          enabled?: boolean
-          name: string
-          peer_id: string
-          version: string
-        }
-        Update: {
-          config_schema?: Json | null
-          distribution?: string | null
-          enabled?: boolean
-          name?: string
-          peer_id?: string
-          version?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: 'extension_peer_participations_name_fkey'
-            columns: ['name']
-            isOneToOne: false
-            referencedRelation: 'extensions'
-            referencedColumns: ['name']
-          },
-          {
-            foreignKeyName: 'extension_peer_participations_peer_id_fkey'
-            columns: ['peer_id']
-            isOneToOne: false
-            referencedRelation: 'peers'
-            referencedColumns: ['id']
-          },
-        ]
-      }
       extensions: {
         Row: {
           config: Json
+          installations: Json
           name: string
           nickname: string | null
           state: Json
         }
         Insert: {
           config?: Json
+          installations?: Json
           name: string
           nickname?: string | null
           state?: Json
         }
         Update: {
           config?: Json
+          installations?: Json
           name?: string
           nickname?: string | null
           state?: Json
@@ -855,6 +816,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      patch_extension_installation: {
+        Args: {
+          p_expected?: Json
+          p_name: string
+          p_patch: Json
+          p_peer_id: string
+        }
+        Returns: Json
+      }
       read_storage_blob: { Args: { blob_id: string }; Returns: unknown }
       renew_peer_lease: {
         Args: { peer: string; ttl_seconds: number }

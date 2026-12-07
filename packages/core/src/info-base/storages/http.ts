@@ -18,7 +18,7 @@ function positiveNumber(value: unknown, fallback: number): number {
 
 /** Fetch opaque bytes over HTTP(S) without assigning content semantics. */
 export class HttpStorage extends Storage<Uint8Array> {
-  protected async _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
+  protected override async _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
     const url = block.content.trim()
     const parsedUrl = new URL(url)
     if (!['http:', 'https:'].includes(parsedUrl.protocol)) {

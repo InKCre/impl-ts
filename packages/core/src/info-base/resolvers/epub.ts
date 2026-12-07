@@ -14,10 +14,12 @@ export interface EpubSolvedContent extends ByteSolvedContent {
 }
 
 export class EpubResolver extends Resolver<Uint8Array, EpubSolvedContent> {
-  static readonly type = 'core.epub.v1'
+  static override readonly type = 'core.epub.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<EpubSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<EpubSolvedContent> {
     const rawContent = await this.getRawContent(options)
     return {
       ...this.actualContent.replace(rawContent, 'application/epub+zip'),
@@ -36,7 +38,7 @@ export class EpubResolver extends Resolver<Uint8Array, EpubSolvedContent> {
     throw new UnsupportedResolverCapability(EpubResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }

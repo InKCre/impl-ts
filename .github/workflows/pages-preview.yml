@@ -76,7 +76,7 @@ jobs:
     needs: identity
     concurrency:
       group: pages-preview-client-web-${{ needs.identity.outputs.pull_number }}
-      cancel-in-progress: true
+      queue: max
     permissions:
       contents: read
       deployments: write

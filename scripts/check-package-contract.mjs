@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { access, readFile, readdir, realpath } from 'node:fs/promises'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inspectBrowserArtifact } from './browser-runtime-contract.mjs'
 import { inspectNativeModuleFederation } from './verify-native-extension-distribution.mjs'
@@ -22,14 +23,13 @@ async function requireFile(path) {
   try {
     await access(path)
   } catch {
-    errors.push(`missing build output: ${path.slice(repoRoot.length + 1)}`)
+    errors.push(`missing build output: ${relative(repoRoot, path)}`)
   }
 }
 
 await Promise.all(
   [
     'packages/core/dist/index.js',
-    'packages/core/dist/index.js.map',
     'packages/core/dist/index.d.ts',
     'packages/core/dist/index.d.ts.map',
     'apps/web/dist/index.html',
@@ -112,6 +112,17 @@ async function builtFiles(directory) {
   }
 
   return files
+}
+
+try {
+  for (const file of await builtFiles(`${coreRoot}/dist`)) {
+    if (!file.endsWith('.js')) continue
+    const code = await readFile(file, 'utf8')
+    const sourceMap = code.trimEnd().match(/(?:^|\n)\/\/# sourceMappingURL=([^\r\n]+)$/)?.[1]
+    if (sourceMap) await requireFile(resolve(dirname(file), sourceMap))
+  }
+} catch (error) {
+  errors.push(`@inkcre/core source map inspection failed: ${error.message}`)
 }
 
 const webDist = `${repoRoot}/apps/web/dist`

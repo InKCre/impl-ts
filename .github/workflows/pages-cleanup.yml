@@ -1,69 +1,66 @@
 name: Pages preview cleanup
 
 on:
-  pull_request_target:
-    branches:
-      - main
-    types:
-      - closed
+  workflow_run:
+    workflows: [Pages preview closed]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pull_number:
-        description: Closed pull request whose preview alias should be retired
+        description: Closed pull request whose preview should be retired
         required: true
         type: number
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
 
-concurrency:
-  group: pages-cleanup-client-web-${{ github.event.pull_request.number || inputs.pull_number }}
-  cancel-in-progress: false
-
 jobs:
-  cleanup:
-    name: Retire exact Pages preview
+  identity:
+    name: Resolve the preview close signal
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.base.repo.full_name == github.repository &&
-      github.event.pull_request.head.repo.full_name == github.repository)
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.event == 'pull_request' &&
+         github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-latest
+    outputs:
+      pull_number: ${{ steps.signal.outputs.pull_number }}
+      head_sha: ${{ steps.signal.outputs.head_sha }}
+      head_branch: ${{ steps.signal.outputs.head_branch }}
+    steps:
+      - name: Checkout the trusted cleanup controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Resolve the pull request from the exact close signal
+        id: signal
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { resolveRetirement } = await import(`file://${process.env.GITHUB_WORKSPACE}/scripts/resolve-pages-retirement.mjs`)
+            const signal = await resolveRetirement(github, context)
+            core.setOutput('pull_number', String(signal.pullNumber))
+            core.setOutput('head_sha', signal.headSha ?? '')
+            core.setOutput('head_branch', signal.headBranch ?? '')
+
+  cleanup:
+    name: Retire exact pull-request preview
+    needs: identity
+    concurrency:
+      group: pages-preview-client-web-${{ needs.identity.outputs.pull_number }}
+      queue: max
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
       name: preview
       url: ${{ steps.tombstone.outputs.pages-deployment-alias-url }}
     steps:
-      - name: Resolve the closed pull request
-        id: identity
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          REQUESTED_PULL_NUMBER: ${{ github.event.pull_request.number || inputs.pull_number }}
-        with:
-          script: |
-            const pullNumber = Number(process.env.REQUESTED_PULL_NUMBER)
-            if (!Number.isInteger(pullNumber) || pullNumber < 1) {
-              core.setFailed('A positive pull-request number is required.')
-              return
-            }
-            const { data: pull } = await github.rest.pulls.get({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              pull_number: pullNumber,
-            })
-            if (
-              pull.state !== 'closed' ||
-              pull.base.ref !== 'main' ||
-              pull.base.repo.full_name !== `${context.repo.owner}/${context.repo.repo}` ||
-              pull.head.repo?.full_name !== `${context.repo.owner}/${context.repo.repo}`
-            ) {
-              core.setFailed('Retirement only accepts a closed same-repository PR targeting main.')
-              return
-            }
-            core.setOutput('branch', `preview/client-web/pr-${pullNumber}`)
-
-      - name: Checkout trusted cleanup controller
+      - name: Checkout the trusted cleanup controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
@@ -78,8 +75,27 @@ jobs:
       - name: Prepare isolated closed-preview package
         run: cp -R controller/.github/pages-preview-closed .pages-preview-closed
 
+      - name: Recheck the exact PR before retiring its alias
+        id: closed
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          PREVIEW_PULL_NUMBER: ${{ needs.identity.outputs.pull_number }}
+          PREVIEW_HEAD_SHA: ${{ needs.identity.outputs.head_sha }}
+          PREVIEW_HEAD_BRANCH: ${{ needs.identity.outputs.head_branch }}
+        with:
+          script: |
+            const { isClosedPreview } = await import(`file://${process.env.GITHUB_WORKSPACE}/controller/scripts/resolve-pages-retirement.mjs`)
+            const ready = await isClosedPreview(github, context, {
+              pullNumber: Number(process.env.PREVIEW_PULL_NUMBER),
+              headSha: process.env.PREVIEW_HEAD_SHA,
+              headBranch: process.env.PREVIEW_HEAD_BRANCH,
+            })
+            if (!ready) core.notice('The close signal no longer matches this closed PR.')
+            core.setOutput('ready', String(ready))
+
       - name: Replace the stable preview alias with a closed-page tombstone
         id: tombstone
+        if: steps.closed.outputs.ready == 'true'
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -90,6 +106,6 @@ jobs:
           command: >-
             pages deploy .
             --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }}
-            --branch=${{ steps.identity.outputs.branch }}
+            --branch=preview/client-web/pr-${{ needs.identity.outputs.pull_number }}
             --commit-hash=${{ github.workflow_sha }}
             --commit-dirty=false

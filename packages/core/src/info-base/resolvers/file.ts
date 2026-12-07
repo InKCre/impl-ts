@@ -5,10 +5,12 @@ import { type ProjectionOptions, UnsupportedResolverCapability } from './contrac
 export type FileSolvedContent = ByteSolvedContent
 
 export class FileResolver extends Resolver<Uint8Array, FileSolvedContent> {
-  static readonly type = 'core.file.v1'
+  static override readonly type = 'core.file.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<FileSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<FileSolvedContent> {
     return this.actualContent.replace(await this.getRawContent(options))
   }
 
@@ -16,7 +18,7 @@ export class FileResolver extends Resolver<Uint8Array, FileSolvedContent> {
     throw new UnsupportedResolverCapability(FileResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }

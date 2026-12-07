@@ -1,5 +1,18 @@
 # @inkcre/core
 
+## 0.4.6
+
+### Patch Changes
+
+- 9147400: 默认数据库认证按连接快照签发和续签 JWT，在实际请求边界拒绝已切换连接的旧查询，避免过期凭据和跨连接认证竞态。保留显式 SDK token provider 的调用方式。
+- c0db49e: Resolve repository-backed Extension selections, use the matching Python repository during first-party setup, and publish all existing first-party Web Extensions through their repository.
+
+  Support both manifest and single-script Module Federation releases from a publisher repository.
+
+  Read and update Peer installation choices through the shared Extension record. This requires the `extension-installations-v1` database contract.
+
+- e3bd38c: 在 Info Base 查看词法索引维护任务，并提交增量维护或重建。支持从已完成的批次继续，使用普通 Job 详情查看状态、结果和诊断。
+
 ## 0.4.5
 
 ### Patch Changes

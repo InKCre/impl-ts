@@ -11,9 +11,9 @@ export const SourceAnchorSchema = z.strictObject({
 
 /** The Source anchor describes collection provenance; its outgoing relations lead to business data. */
 export class SourceResolver extends Resolver<string | Uint8Array, string> {
-  static readonly type = 'core.source.v1'
+  static override readonly type = 'core.source.v1'
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<string> {
+  protected override async _getSolvedContent(options: ProjectionOptions): Promise<string> {
     const raw = decodeUnicode(await this.getRawContent(options), SourceResolver.type)
     let decoded: unknown
     try {

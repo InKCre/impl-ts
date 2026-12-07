@@ -17,7 +17,7 @@ class RemoteWritableStorage extends WritableStorage<Uint8Array> {
         : new WebDAVBlobStorage(this.config as WebDAVStorageConfig)
   }
 
-  protected _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
+  protected override _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
     return this.blobs.getRawContent(block.content)
   }
 

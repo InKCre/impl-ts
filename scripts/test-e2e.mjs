@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { availablePort, compose, repoRoot } from './database-runtime-lib.mjs'
 import { withE2eDatabase } from './e2e-database.mjs'
-import { captureCandidates, publishCandidates } from './publish-first-party-extensions.mjs'
 
 const registryOrigin = process.env.INKCRE_E2E_REGISTRY_ORIGIN
 const registryToken = process.env.INKCRE_E2E_REGISTRY_TOKEN
@@ -16,7 +15,8 @@ async function publishRegistryFixture() {
   if (!/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/.test(registryOrigin) || !registryToken) {
     throw new Error('MF acceptance requires the isolated loopback Registry and its fixture token')
   }
-  const deliveryDirectory = await mkdtemp(join(tmpdir(), 'inkcre-mf-acceptance-'))
+  const { publishGitHubFixture } = await import('./tests/registry-publication-fixture.mjs')
+  const directory = await mkdtemp(join(tmpdir(), 'inkcre-mf-acceptance-'))
   try {
     const git = (args) =>
       execFileSync('git', args, {
@@ -29,24 +29,20 @@ async function publishRegistryFixture() {
     const revision = localChanges.length
       ? `${head}+${createHash('sha256').update(localChanges).digest('hex')}`
       : head
-    const options = {
+    await publishGitHubFixture({
       workspace: repoRoot,
-      deliveryDirectory,
-      registryUrl: registryOrigin,
+      directory,
+      origin: registryOrigin,
+      token: registryToken,
       provenance: {
         source_repository: 'https://github.com/InKCre/impl-ts',
         source_revision: revision,
-        build_id: basename(deliveryDirectory),
+        build_id: basename(directory),
       },
-    }
-    const plan = await captureCandidates({ ...options, extensionDirectories: new Set(['github']) })
-    if (plan.candidates.length !== 1 || plan.candidates[0].name !== 'inkcre/github') {
-      throw new Error('The empty Registry must receive exactly one GitHub MF Release')
-    }
+    })
     console.log(`[registry] GitHub MF source revision ${revision}`)
-    await publishCandidates({ ...options, token: registryToken })
   } finally {
-    await rm(deliveryDirectory, { recursive: true, force: true })
+    await rm(directory, { recursive: true, force: true })
   }
 }
 

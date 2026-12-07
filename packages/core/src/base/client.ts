@@ -136,7 +136,7 @@ export class DatabaseClient<
    * Get a query builder for the configured relation
    * (PostgREST method)
    */
-  public from() {
+  public override from() {
     return super.from(this.relation)
   }
 

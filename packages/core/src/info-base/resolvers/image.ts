@@ -10,10 +10,12 @@ export interface ImageSolvedContent extends ByteSolvedContent {
 }
 
 export class ImageResolver extends Resolver<Uint8Array, ImageSolvedContent> {
-  static readonly type = 'core.image.v1'
+  static override readonly type = 'core.image.v1'
   private readonly actualContent = new ActualContentHandle()
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<ImageSolvedContent> {
+  protected override async _getSolvedContent(
+    options: ProjectionOptions
+  ): Promise<ImageSolvedContent> {
     const rawContent = await this.getRawContent(options)
     return {
       ...this.actualContent.replace(rawContent),
@@ -28,7 +30,7 @@ export class ImageResolver extends Resolver<Uint8Array, ImageSolvedContent> {
     throw new UnsupportedResolverCapability(ImageResolver.type, 'text')
   }
 
-  async dispose(): Promise<void> {
+  override async dispose(): Promise<void> {
     this.actualContent.dispose()
   }
 }
