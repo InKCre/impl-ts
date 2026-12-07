@@ -1,5 +1,12 @@
 # @inkcre/ext-mail
 
+## 0.4.6
+
+### Patch Changes
+
+- Updated dependencies [ec7e9a5]
+  - @inkcre/core@0.4.7
+
 ## 0.4.5
 
 ### Patch Changes
