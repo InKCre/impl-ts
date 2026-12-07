@@ -1,0 +1,3 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./index-Dk6_K0py.js","./extension_mf_3_bilibili__loadShare__zod__loadShare__-D3GDsvLC.js","./extension_mf_3_bilibili__mf_v__runtimeInit__mf_v__-gCcV3M2m.js","./extension_mf_3_bilibili__loadShare__vue__loadShare__-ne5aWOhr.js","./index-DPHyjSzU.css"])))=>i.map(i=>d[i]);
+import{_ as r}from"./preload-helper-PPVm8Dsz.js";const s={".":async()=>{const t=await r(()=>import("./index-Dk6_K0py.js").then(o=>o.i),__vite__mapDeps([0,1,2,3,4]),import.meta.url),e={};return Object.assign(e,t),Object.defineProperty(e,"__esModule",{value:!0,enumerable:!1}),e}};export{s as default};
+//# sourceMappingURL=virtualExposes-xqQwWGcT.js.map
