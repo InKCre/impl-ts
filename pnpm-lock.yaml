@@ -264,6 +264,9 @@ importers:
       '@inkcre/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@inkcre/web-collection':
+        specifier: workspace:*
+        version: link:../../packages/web-collection
       '@vueuse/core':
         specifier: ^14.0.0
         version: 14.4.0(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))

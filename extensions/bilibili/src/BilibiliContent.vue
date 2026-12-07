@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { InkButton } from '@inkcre/ui-web'
 import { getInfoBaseRouter, type SolvedContentRendererProps } from '@inkcre/core'
+import BilibiliCover from './BilibiliCover.vue'
 import { recordTitle, safeWebUrl, videoUrl } from './schema.ts'
 import type { BilibiliResolver, RelatedGroup, SolvedBilibili } from './resolver.ts'
 
@@ -92,6 +93,11 @@ async function more(group: RelatedGroup) {
       rel="noopener noreferrer"
       >在 B 站打开</a
     >
+    <BilibiliCover
+      v-if="value.kind === 'video'"
+      :video-id="resolver.block.id"
+      :cover-url="value.record.cover_url"
+    />
     <section v-for="group in groups" :key="group.role" class="bilibili-related">
       <h3>{{ group.title }}</h3>
       <ul v-if="group.items.length">

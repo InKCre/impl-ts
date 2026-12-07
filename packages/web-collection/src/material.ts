@@ -1,12 +1,10 @@
 import {
   APIError,
   DBAPIClient,
-  PostgreSQLBinaryStorage,
-  Storage,
-  WritableStorage,
-  rawPostgrestFetch,
+  type WritableStorage,
   type DatabaseTokenProvider,
 } from '@inkcre/core'
+import { BinaryStorageClient } from './binary-storage'
 import {
   WEB_RECORD_RESOLVER,
   WEB_MATERIAL_RESOLVER,
@@ -49,41 +47,16 @@ function check(response: { error: { message: string; code?: string } | null; sta
 export class WebMaterialClient {
   readonly blocks: DBAPIClient<'blocks'>
   readonly relations: DBAPIClient<'relations'>
-  private readonly storages: DBAPIClient<'storages'>
+  private readonly binaryStorage: BinaryStorageClient
 
-  constructor(
-    private readonly url: string,
-    private readonly token: DatabaseTokenProvider
-  ) {
+  constructor(url: string, token: DatabaseTokenProvider) {
     this.blocks = new DBAPIClient('blocks', undefined, 'inkcre', url, token)
     this.relations = new DBAPIClient('relations', undefined, 'inkcre', url, token)
-    this.storages = new DBAPIClient('storages', undefined, 'inkcre', url, token)
+    this.binaryStorage = new BinaryStorageClient(url, token)
   }
 
   async storage(id = -4): Promise<WritableStorage<Uint8Array>> {
-    const { data, error, status } = await this.storages.from().select().eq('id', id).single()
-    check({ error, status })
-    const row = { ...data!, config: data!.config as Record<string, unknown> }
-    if (row.type === 'postgresql_binary') {
-      return new PostgreSQLBinaryStorage(
-        row,
-        (path, options) =>
-          rawPostgrestFetch(path, {
-            ...options,
-            baseUrl: this.url,
-            tokenProvider: this.token,
-            credentials: 'omit',
-            redirect: 'error',
-            signal: AbortSignal.timeout(20_000),
-          }),
-        new DBAPIClient('storage_blobs', undefined, 'inkcre', this.url, this.token)
-      )
-    }
-    const Handler = Storage.getHandler(row.type)
-    const handler = Handler && new Handler(row)
-    if (!(handler instanceof WritableStorage))
-      throw new Error(`此 Peer 没有可写存储能力：${row.type}。请选择支持的存储或保留链接。`)
-    return handler as WritableStorage<Uint8Array>
+    return this.binaryStorage.openStorage(id)
   }
 
   private async key(command: SubmitMaterial): Promise<string> {
