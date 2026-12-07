@@ -429,7 +429,12 @@
     },
     "solvedContent": {
       "title": "内容",
-      "missing": "条目 #{block} 已不存在。"
+      "missing": "条目 #{block} 已不存在。",
+      "related": {
+        "origin": "打开出处",
+        "annotation": "打开附注"
+      },
+      "relatedFailed": "无法加载相关内容。请刷新重试。"
     },
     "graph": {
       "empty": "没有找到内容",

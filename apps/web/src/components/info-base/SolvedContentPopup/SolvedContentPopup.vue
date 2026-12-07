@@ -2,7 +2,15 @@
 import { onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkLoading, InkPopup } from '@inkcre/ui-web'
-import { Block, getInfoBaseRouter, Resolver, UnknownResolverError } from '@inkcre/core'
+import {
+  Block,
+  type BlockRef,
+  CORE_RESOLVER_IDS,
+  getInfoBaseRouter,
+  Relation,
+  Resolver,
+  UnknownResolverError,
+} from '@inkcre/core'
 
 import { extensionHostRestoreState } from '@/core'
 import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
@@ -17,8 +25,24 @@ const status = ref<'loading' | 'success' | 'missing' | 'error'>('loading')
 const resolver = shallowRef<Resolver | null>(null)
 const solvedContent = shallowRef<unknown>(null)
 const error = shallowRef<Error | null>(null)
+const relatedContent = shallowRef<Relation[]>([])
+const relatedContentFailed = ref(false)
 let generation = 0
 let lookupBeforeRestore = false
+
+async function loadRelatedContent(block: BlockRef, current: number): Promise<void> {
+  try {
+    const relations = await Relation.getEndpointPage({
+      blockIds: [block],
+      endpoint: 'from_',
+      contents: ['origin', 'annotation'],
+      limit: 20,
+    })
+    if (current === generation) relatedContent.value = relations
+  } catch {
+    if (current === generation) relatedContentFailed.value = true
+  }
+}
 
 async function load(refresh = false): Promise<void> {
   const current = ++generation
@@ -26,6 +50,8 @@ async function load(refresh = false): Promise<void> {
   resolver.value = null
   solvedContent.value = null
   error.value = null
+  relatedContent.value = []
+  relatedContentFailed.value = false
   status.value = 'loading'
   lookupBeforeRestore = false
   await previous?.dispose()
@@ -49,6 +75,9 @@ async function load(refresh = false): Promise<void> {
     resolver.value = next
     solvedContent.value = solved
     status.value = 'success'
+    if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) {
+      void loadRelatedContent(block.id, current)
+    }
   } catch (cause) {
     await next?.dispose()
     if (current !== generation) return
@@ -127,12 +156,27 @@ function onOpenChange(value: boolean): void {
       <div v-else-if="status === 'error'" class="solved-content-popup__state">
         {{ error?.message }}
       </div>
-      <SolvedContentRenderer
-        v-else-if="resolver"
-        class="solved-content-popup__content"
-        :resolver="resolver"
-        :solved-content="solvedContent"
-      />
+      <template v-else-if="resolver">
+        <SolvedContentRenderer
+          class="solved-content-popup__content"
+          :resolver="resolver"
+          :solved-content="solvedContent"
+        />
+        <footer
+          v-if="relatedContent.length || relatedContentFailed"
+          class="solved-content-popup__related"
+        >
+          <span v-if="relatedContentFailed" role="status">
+            {{ t('infoBase.solvedContent.relatedFailed') }}
+          </span>
+          <InkButton
+            v-for="relation in relatedContent"
+            :key="relation.id"
+            :text="t(`infoBase.solvedContent.related.${relation.content}`)"
+            @click="router.push({ name: 'solved-content', block: relation.to_ })"
+          />
+        </footer>
+      </template>
     </section>
   </InkPopup>
 </template>
