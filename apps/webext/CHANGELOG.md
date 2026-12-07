@@ -1,5 +1,11 @@
 # @inkcre/client-webext
 
+## 0.2.5
+
+### Patch Changes
+
+- 01e2db2: WebExt 的 PDF 可写存储 ID 可以指向存储池。新文件由一个池成员保存，文件保存后仍可按原存储位置读回。
+
 ## 0.2.4
 
 ### Patch Changes
