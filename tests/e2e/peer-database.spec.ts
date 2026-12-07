@@ -1596,6 +1596,67 @@ test('saved content keeps Markdown structure and literal text in Web reading and
   }
 })
 
+test('ordinary Web content opens a saved origin and annotation', async ({ page, context }) => {
+  const headers = {
+    Authorization: `Bearer ${await token()}`,
+    'Content-Type': 'application/json',
+  }
+  const excerpt = 'Saved excerpt from a reading page'
+  const annotation = 'My note about the saved excerpt'
+  const sourceUrl = 'https://example.test/capture-origin?edition=1&lang=en'
+  await context.route(sourceUrl, (route) => route.fulfill({ body: 'Original source page' }))
+  const created = await fetch(`${postgrestUrl}blocks`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'return=representation' },
+    body: JSON.stringify([
+      { resolver: 'core.text.v1', storage: null, content: excerpt },
+      { resolver: 'core.text.v1', storage: null, content: annotation },
+      { resolver: 'core.markdown.v1', storage: null, content: `<${sourceUrl}>` },
+    ]),
+  })
+  expect(created.status).toBe(201)
+  const blocks: { id: number }[] = await created.json()
+  const [material, note, source] = blocks
+  try {
+    const related = await fetch(`${postgrestUrl}relations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify([
+        { from_: material.id, to_: note.id, content: 'annotation' },
+        { from_: material.id, to_: source.id, content: 'origin' },
+      ]),
+    })
+    expect(related.status).toBe(201)
+
+    const materialPath = `/info-base/list/blocks/${material.id}/content`
+    await page.goto(materialPath)
+    await expect(page.getByText(excerpt, { exact: true })).toBeVisible()
+    await expect(page.getByText(annotation, { exact: true })).toHaveCount(0)
+
+    const openAnnotation = page.getByRole('button', { name: 'Open annotation' })
+    await openAnnotation.click()
+    await expect(page).toHaveURL(`/info-base/list/blocks/${note.id}/content`)
+    await expect(page.getByText(annotation, { exact: true })).toBeVisible()
+    await expect(openAnnotation).toHaveCount(0)
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page).toHaveURL(materialPath)
+
+    await page.getByRole('button', { name: 'Open source' }).click()
+    const link = page
+      .frameLocator('iframe.ink-content-reader')
+      .getByRole('link', { name: sourceUrl })
+    const [external] = await Promise.all([page.waitForEvent('popup'), link.click()])
+    await expect(external).toHaveURL(sourceUrl)
+    await expect(external.getByText('Original source page')).toBeVisible()
+  } finally {
+    const cleanup = await fetch(
+      `${postgrestUrl}blocks?id=in.(${blocks.map((block) => block.id).join(',')})`,
+      { method: 'DELETE', headers }
+    )
+    expect(cleanup.status).toBe(204)
+  }
+})
+
 test('Block Inspector delegates rumination through the discovered Peer', async ({ page }) => {
   const authorization = `Bearer ${await token()}`
   const content = `E2E rumination focal block ${Date.now()}`

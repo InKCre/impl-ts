@@ -30,6 +30,15 @@
     padding: 20px;
   }
 
+  &__related {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-top: 1px solid var(--sys-color-border-base);
+    padding: 12px 20px;
+  }
+
   &__state {
     display: flex;
     min-height: 240px;

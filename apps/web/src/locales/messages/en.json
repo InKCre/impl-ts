@@ -429,7 +429,12 @@
     },
     "solvedContent": {
       "title": "Content",
-      "missing": "Entry #{block} no longer exists."
+      "missing": "Entry #{block} no longer exists.",
+      "related": {
+        "origin": "Open source",
+        "annotation": "Open annotation"
+      },
+      "relatedFailed": "Unable to load related content. Refresh to try again."
     },
     "graph": {
       "empty": "No entries to display",
