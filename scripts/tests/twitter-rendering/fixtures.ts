@@ -1,4 +1,4 @@
-import { Block, Resolver } from '@inkcre/core'
+import { Block, Relation, Resolver, Storage } from '@inkcre/core'
 import {
   ArchiveMediaResolver,
   ArchivePostResolver,
@@ -150,6 +150,7 @@ export const specimens = [
     media: [],
   },
   { id: 112, name: '独立媒体 Block', post: null, media: [] },
+  { id: 113, name: '已归档媒体', post: null, media: [] },
 ]
 
 export const models = new Map<number, ArchivePostContentModel>()
@@ -254,6 +255,22 @@ Resolver.register(ArchivePostResolver.type, SpecimenPostResolver)
 Resolver.register(TweetResolver.type, SpecimenLegacyResolver)
 Resolver.register(ArchiveMediaResolver.type, ArchiveMediaResolver)
 Block.find = async (id) => blocks.get(id) ?? null
+Block.getMany = async (ids) => [...ids].map((id) => blocks.get(id)).filter((block) => !!block)
+Relation.getByBlock = async (id) =>
+  id === 113 ? [Relation.parse({ id: 1, from_: 113, to_: 114, content: 'content' })] : []
+Storage.get = async <RawContentT = unknown>(id: number) => {
+  if (id !== 8) throw new Error(`Unexpected specimen storage ${id}`)
+  const Handler = Storage.getHandler('webdav')!
+  return new Handler({
+    id,
+    type: 'webdav',
+    config: {
+      endpoint: new URL('/archived-objects', location.origin).href,
+      username: 'fixture',
+      password: 'fixture',
+    },
+  }) as Storage<RawContentT>
+}
 
 blocks.set(
   112,
@@ -264,10 +281,36 @@ blocks.set(
     content: JSON.stringify(image(1, true)),
   })
 )
+blocks.set(
+  113,
+  Block.parse({
+    id: 113,
+    storage: null,
+    resolver: ArchiveMediaResolver.type,
+    content: JSON.stringify({
+      ...image(1, true),
+      url: 'https://example.invalid/retired.png',
+      unavailable: 'Source removed the attachment',
+    }),
+  })
+)
+blocks.set(
+  114,
+  Block.parse({
+    id: 114,
+    storage: 8,
+    resolver: 'core.image.v1',
+    content: 'd063b516-d96c-46b9-90dc-8b1fe648e09d',
+  })
+)
 
 export function resolverFor(id: number): Resolver {
   const block = blocks.get(id)!
   return new (Resolver.getClass(block.resolver))(block)
 }
 export const solvedFor = (id: number) =>
-  id === 108 ? legacy : id === 112 ? image(1, true) : models.get(id)!
+  id === 108
+    ? legacy
+    : [112, 113].includes(id)
+      ? JSON.parse(blocks.get(id)!.content)
+      : models.get(id)!
