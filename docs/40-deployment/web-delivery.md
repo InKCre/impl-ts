@@ -156,9 +156,10 @@ Toolkit 完成校验后，trusted controller 的 `prepare-pages-preview.mjs` 只
 验收固定候选时，应将浏览器 Peer 的 Registry origin 指向该 deployment URL，并核对实际加载资源；
 只打开快照 Web，不会覆盖浏览器已保存的 Registry。摘要明确区分静态部署成功与尚未执行的业务验收。
 
-When an eligible internal PR closes, [`.github/workflows/pages-cleanup.yml`](../../.github/workflows/pages-cleanup.yml)
-replaces only that exact preview alias with a closed-page tombstone. Manual cleanup accepts an
-explicit positive PR number and applies the same closed internal-PR identity checks.
+[关闭信号](../../.github/workflows/pages-preview-closed.yml)接收同仓 PR 的普通 `pull_request: closed`。
+[`Pages preview cleanup`](../../.github/workflows/pages-cleanup.yml)在 `main` 核对信号对应的 PR
+仍然关闭，再把该 PR 的稳定别名替换为关闭页。发布与清理在同号队列内执行。需要补回收时，
+可在 `main` 手动运行同一工作流，输入已关闭的 PR 编号。
 
 ## 浏览器可选观测出口
 
