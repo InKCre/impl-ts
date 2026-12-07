@@ -10,6 +10,7 @@ import {
 } from '../../packages/web-collection/src/index'
 import {
   Block,
+  DBAPIClient,
   TextResolver,
   HtmlResolver,
   MetaConfigSchema,
@@ -245,6 +246,75 @@ test('material collection uses existing graph CRUD and byte storage without a we
     parts: [{ role: 'pdf', base64: pdf.toString('base64') }],
   })
   expect(Buffer.from((await client.read(pdfSaved.root_id)).parts[0]!.base64, 'base64')).toEqual(pdf)
+})
+
+test('PDF storage pool records the selected member and reads it after removal from the pool', async ({
+  db,
+}) => {
+  const token = await new SignJWT({ role: 'authenticated' })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setIssuer('inkcre-peer')
+    .setAudience('inkcre-api')
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(new TextEncoder().encode(db.secret))
+  const provideToken = async () => token
+  const client = new WebMaterialClient(db.endpoint, provideToken)
+  const storages = new DBAPIClient('storages', undefined, 'inkcre', db.endpoint, provideToken)
+  const types = new DBAPIClient('storage_types', undefined, 'inkcre', db.endpoint, provideToken)
+  const registered = await types
+    .from()
+    .upsert(
+      { id: 'writable_pool', description: 'PDF test pool', writable: true },
+      { onConflict: 'id', ignoreDuplicates: true }
+    )
+  expect(registered.error).toBeNull()
+  const otherMember = await storages.insert({ type: 'postgresql_binary' }).select().single()
+  expect(otherMember.error).toBeNull()
+  const pool = await storages
+    .insert({ type: 'writable_pool', config: { storage_ids: [-4] } })
+    .select()
+    .single()
+  expect(pool.error).toBeNull()
+  const poolId = pool.data!.id
+  const url = 'https://source.test/pool-document.pdf'
+  const submitPdf = (pdf: Buffer) =>
+    client.submit({
+      request_id: crypto.randomUUID(),
+      mode: 'fixed',
+      storage_id: poolId,
+      source: { scope: 'pool-test:' + crypto.randomUUID(), key: url, metadata: {} },
+      material: {
+        url,
+        title: 'Pool PDF',
+        captured_at: new Date().toISOString(),
+        method: 'pdf',
+        coverage: [],
+      },
+      parts: [{ role: 'body', format: 'pdf', base64: pdf.toString('base64') }],
+    })
+
+  const firstBytes = Buffer.from('%PDF-1.4\nfirst object\n%%EOF')
+  const first = await submitPdf(firstBytes)
+  const firstBlock = await client.blocks.from().select().eq('id', first.part_ids.body!).single()
+  expect(firstBlock.data?.storage).toBe(-4)
+  expect(JSON.parse(firstBlock.data!.content)).toHaveProperty('blob_id')
+
+  const memberId = otherMember.data!.id
+  const updated = await storages.update({ config: { storage_ids: [memberId] } }).eq('id', poolId)
+  expect(updated.error).toBeNull()
+
+  const secondBytes = Buffer.from('%PDF-1.4\nsecond object\n%%EOF')
+  const second = await submitPdf(secondBytes)
+  const secondBlock = await client.blocks.from().select().eq('id', second.part_ids.body!).single()
+  expect(secondBlock.data?.storage).toBe(memberId)
+  for (const [receipt, bytes] of [
+    [first, firstBytes],
+    [second, secondBytes],
+  ] as const) {
+    const read = await client.read(receipt.root_id)
+    expect(Buffer.from(read.parts[0]!.base64, 'base64')).toEqual(bytes)
+  }
 })
 
 test('joining shares Web authentication and credential updates preserve this Peer', async ({
