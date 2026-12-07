@@ -1,5 +1,11 @@
 # @inkcre/client-web
 
+## 0.3.2
+
+### Patch Changes
+
+- 3fb252c: 内置内容条目可以从阅读页打开已保存的出处和附注。
+
 ## 0.3.1
 
 ### Patch Changes
