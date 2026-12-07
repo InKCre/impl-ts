@@ -1,5 +1,5 @@
 name: Pages preview closed
-run-name: Pages preview closed for PR #${{ github.event.pull_request.number }}
+run-name: 'Pages preview closed for PR #${{ github.event.pull_request.number }}'
 
 on:
   pull_request:
