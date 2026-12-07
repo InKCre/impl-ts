@@ -1,5 +1,5 @@
 import { markRaw } from 'vue'
-import { Block, Resolver, Storage, type ProjectionOptions } from '@inkcre/core'
+import { Block, Resolver, Storage, WritableStorage, type ProjectionOptions } from '@inkcre/core'
 import { contentTitle, parseCollection, parseResource, type DAVContent } from './content'
 import {
   composeGraph,
@@ -60,17 +60,19 @@ async function solveGraph(
       value = resourceUid(
         block.resolver.endsWith('.v1') ? root.text : graphContentSchema.parse(root).remainder
       )
-    } else {
-      if (block.storage === null && block.resolver !== 'core.text.v1') {
+    } else if (block.storage === null) {
+      if (block.resolver !== 'core.text.v1') {
         throw new Error('DAV inline property requires a text Block.')
       }
-      if (
-        block.storage !== null &&
-        (await Storage.get(block.storage)).type !== 'postgresql_binary'
-      ) {
-        throw new Error('DAV embedded property requires database-owned bytes.')
+      value = block.content
+    } else {
+      const storage = await Storage.get(block.storage)
+      if (!(storage instanceof WritableStorage)) {
+        throw new Error('DAV embedded property requires writable storage.')
       }
-      value = await block.getHydratedContent(options)
+      const bytes = await storage.getRawContent(block)
+      if (!(bytes instanceof Uint8Array)) throw new Error('DAV embedded property requires bytes.')
+      value = bytes
     }
     properties.push({ id: block.id, link, value })
   }
