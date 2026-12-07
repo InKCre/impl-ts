@@ -11,7 +11,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
-    "@inkcre/core": "workspace:*"
+    "@inkcre/core": "workspace:*",
+    "@inkcre/web-collection": "workspace:*"
   },
   "devDependencies": {
     "@inkcre/ext-dev-utils": "workspace:*",

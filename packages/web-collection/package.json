@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./client": "./src/material.ts",
-    "./extract": "./src/extract.ts"
+    "./extract": "./src/extract.ts",
+    "./binary-storage": "./src/binary-storage.ts"
   },
   "scripts": {
     "type-check": "tsc --noEmit"
