@@ -185,7 +185,10 @@ export class WebMaterialClient {
       if (legacyFixed && format !== role)
         throw new Error('旧固定材料只能按原格式补全，请保留待办并检查载荷。')
       const bytes = decodeBytes(part.base64)
-      const storage = format === 'pdf' ? await this.storage(command.storage_id) : null
+      const storage =
+        format === 'pdf'
+          ? (await this.binaryStorage.openWriteTarget(command.storage_id ?? -4)).storage
+          : null
       const content = storage
         ? await storage.createRawContent(bytes)
         : new TextDecoder('utf-8', { fatal: true }).decode(bytes)

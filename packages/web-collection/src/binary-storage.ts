@@ -1,4 +1,5 @@
 import {
+  APIError,
   DBAPIClient,
   PostgreSQLBinaryStorage,
   Storage,
@@ -31,8 +32,10 @@ export class BinaryStorageClient {
   }
 
   private async record(id: number) {
-    const result = await this.storages.from().select().eq('id', id).single().throwOnError()
-    return { ...result.data, config: z.record(z.string(), z.unknown()).parse(result.data.config) }
+    const { data, error, status } = await this.storages.from().select().eq('id', id).single()
+    if (error)
+      throw new APIError([error.code, error.message].filter(Boolean).join(': '), status, error)
+    return { ...data, config: z.record(z.string(), z.unknown()).parse(data.config) }
   }
 
   private open(row: ConstructorParameters<typeof Storage>[0]): WritableStorage<Uint8Array> {
