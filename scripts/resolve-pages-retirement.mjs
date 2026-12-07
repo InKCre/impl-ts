@@ -18,7 +18,7 @@ export async function resolveRetirement(github, context) {
     ...context.repo,
     run_id: context.payload.workflow_run.id,
   })
-  const expectedWorkflow = run.path === signalPath && run.name === 'Pages preview closed'
+  const expectedWorkflow = run.path === signalPath
   const successfulClose = run.event === 'pull_request' && run.conclusion === 'success'
   const internalRun = run.head_repository?.full_name === repository
   if (!expectedWorkflow || !successfulClose || !internalRun) {
