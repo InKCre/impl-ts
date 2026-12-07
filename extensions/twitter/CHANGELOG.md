@@ -1,5 +1,13 @@
 # @inkcre/ext-twitter
 
+## 0.6.3
+
+### Patch Changes
+
+- ce91e47: X 媒体展开后可从已保存的存储副本读回，源站地址失效时仍可查看已归档媒体。
+- Updated dependencies [ec7e9a5]
+  - @inkcre/core@0.4.7
+
 ## 0.6.2
 
 ### Patch Changes

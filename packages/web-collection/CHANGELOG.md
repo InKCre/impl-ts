@@ -1,5 +1,12 @@
 # @inkcre/web-collection
 
+## 0.1.5
+
+### Patch Changes
+
+- Updated dependencies [ec7e9a5]
+  - @inkcre/core@0.4.7
+
 ## 0.1.4
 
 ### Patch Changes
