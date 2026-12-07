@@ -1837,6 +1837,7 @@ test('an empty browser saves its connection across refresh and reads Peers', asy
 test('Info Base queues keyword index maintenance and shows the durable Job on mobile', async ({
   page,
 }) => {
+  test.setTimeout(60_000)
   const type = 'core.feature_retrieval.lexical.maintain.v1'
   let jobId: number | undefined
   const authorization = `Bearer ${await token()}`
@@ -1867,7 +1868,9 @@ test('Info Base queues keyword index maintenance and shows the durable Job on mo
     ).toBe(true)
     await jobLink.click()
     await expect(page).toHaveURL(new RegExp(`/jobs/${jobId}$`))
-    await expect(page.getByText('finished', { exact: true })).toBeVisible({ timeout: 30_000 })
+    // Core scans PostgREST submissions every 30s. Allow another 5s for the Job
+    // page's pending-state poll, with time for indexing and requests in CI.
+    await expect(page.getByText('finished', { exact: true })).toBeVisible({ timeout: 45_000 })
     await expect(page.getByLabel('State', { exact: true })).toContainText('"indexed"')
   } finally {
     if (jobId !== undefined) {

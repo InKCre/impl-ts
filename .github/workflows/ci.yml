@@ -43,7 +43,11 @@ jobs:
           cache: false
 
       - name: Validate GitHub Actions definitions
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
+        # GitHub supports queue:max. Remove this exception when actionlint supports it.
+        run: >-
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          -ignore='^unexpected key "queue" for "concurrency" section\.'
+          .github/workflows/*.yml
 
   cross-repository-browser:
     name: Browser acceptance against Core source
