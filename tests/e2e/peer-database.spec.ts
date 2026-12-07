@@ -1630,19 +1630,20 @@ test('ordinary Web content opens a saved origin and annotation', async ({ page, 
 
     const materialPath = `/info-base/list/blocks/${material.id}/content`
     await page.goto(materialPath)
-    await expect(page.getByText(excerpt, { exact: true })).toBeVisible()
-    await expect(page.getByText(annotation, { exact: true })).toHaveCount(0)
+    const content = page.getByRole('dialog', { name: 'Content', exact: true })
+    await expect(content.getByText(excerpt, { exact: true })).toBeVisible()
+    await expect(content.getByText(annotation, { exact: true })).toHaveCount(0)
 
-    const openAnnotation = page.getByRole('button', { name: 'Open annotation' })
+    const openAnnotation = content.getByRole('button', { name: 'Open annotation' })
     await openAnnotation.click()
     await expect(page).toHaveURL(`/info-base/list/blocks/${note.id}/content`)
-    await expect(page.getByText(annotation, { exact: true })).toBeVisible()
+    await expect(content.getByText(annotation, { exact: true })).toBeVisible()
     await expect(openAnnotation).toHaveCount(0)
-    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await content.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(page).toHaveURL(materialPath)
 
-    await page.getByRole('button', { name: 'Open source' }).click()
-    const link = page
+    await content.getByRole('button', { name: 'Open source' }).click()
+    const link = content
       .frameLocator('iframe.ink-content-reader')
       .getByRole('link', { name: sourceUrl })
     const [external] = await Promise.all([page.waitForEvent('popup'), link.click()])
