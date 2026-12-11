@@ -22,7 +22,7 @@ HTML／Markdown／text 是 inline 语义内容，PDF 通过所选 Storage 保存
 
 后台收到材料后先写本机 IndexedDB 待办，再分批发送。待办绑定连接，不读取发送时的全局当前连接。关系操作复用连接绑定的 DBAPIClient；PostgreSQLBinaryStorage 的已有字节传输支持注入同一连接和 token，不修改全局 SDK 配置。
 
-Peer 登记和续租在本机初始化之后、新增连接或修改地址/密钥后及一分钟 alarm 中独立进行，不阻塞初始化、配置保存或材料 CRUD；纯改名或修改 PDF 存储不触发登记或重新请求主机权限。后台按连接复用 core WebPeerRuntime，地址、密钥或 Peer 身份变化时替换；同一 runtime 的并行检查共用正在进行的 Promise。错误呈现在对应连接下，成功后清除。租约是 best-effort 活跃信号，浏览器挂起可使其过期。材料仍以数据库凭据进行 CRUD。WebExt 使用 [Core 默认续租参数](../../packages/core/src/config/schema.ts)，[后台 alarm](../../apps/webext/entrypoints/background.ts) 会尝试刷新已配置连接，关闭自动采集仍会续租。Web App 的零续租设置只作用于 Web App。
+新增连接、修改地址或密钥、手动检查连接时会登记 Peer。选项页可单独启用「自动续约 Peer 租约」，默认关闭。启用后，初始化和一分钟后台 alarm 会按 [Core 默认租约时长](../../packages/core/src/config/schema.ts) 刷新已配置连接。材料操作、浏览器操作授权和本机队列继续通过各自入口运行。后台按连接复用 WebPeerRuntime，地址、密钥或 Peer 身份变化时替换，错误呈现在对应连接下。租约是尽力而为的活跃信号，浏览器挂起可使其过期。Web App 有独立的租约设置。
 
 根存在不代表保存完成：本次所有部分及附注关系得到确认之后，才保存本机结果并释放载荷。恢复查询可见根与关系，继续缺失部分。不提供跨请求事务、全局 exactly-once、删除防复活或跨语句同快照；失联/并发可留下重复根、未关联语义块或 blob。失败保留待办及原因，不建设操作日志、补偿框架或孤儿清理器。
 
