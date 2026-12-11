@@ -40,7 +40,6 @@ await Promise.all(
     'extensions/github/dist/web/remoteEntry.js',
     'extensions/bilibili/dist/web/remoteEntry.js',
     'extensions/caldav/dist/web/remoteEntry.js',
-    'extensions/capture/dist/web/remoteEntry.js',
     'extensions/local-files/dist/web/remoteEntry.js',
     'extensions/mail/dist/web/remoteEntry.js',
     'extensions/memos/dist/web/remoteEntry.js',

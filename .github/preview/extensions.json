@@ -13,11 +13,6 @@
     },
     {
       "kind": "module_federation",
-      "producer": "../../extensions/capture/package.json",
-      "artifact": "../../extensions/capture/dist/web"
-    },
-    {
-      "kind": "module_federation",
       "producer": "../../extensions/twitter/package.json",
       "artifact": "../../extensions/twitter/dist/web"
     },

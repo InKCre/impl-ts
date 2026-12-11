@@ -16,8 +16,8 @@ void test('MF snapshots permit unused UI dependencies and validate emitted UI sh
     version: '0.2.1',
     devDependencies: { '@inkcre/ui-web': '2.3.0' },
     inkcre: {
-      name: 'inkcre/capture',
-      nickname: 'Capture',
+      name: 'inkcre/example',
+      nickname: 'Example',
       module_federation: { host_sdk: '@inkcre/core', host_sdk_version: '>=0.4.0 <0.5.0' },
     },
   }
@@ -47,7 +47,7 @@ void test('MF snapshots permit unused UI dependencies and validate emitted UI sh
           exposes: [],
         })
       )
-      if (valid) assert.equal((await inspect()).name, 'inkcre/capture')
+      if (valid) assert.equal((await inspect()).name, 'inkcre/example')
       else await assert.rejects(inspect(), assert.AssertionError)
     }
   } finally {
