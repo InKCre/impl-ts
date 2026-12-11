@@ -19,12 +19,6 @@ const workspaces = [
     builder: 'vite',
   },
   {
-    path: 'extensions/capture',
-    name: '@inkcre/ext-capture',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
     path: 'extensions/caldav',
     name: '@inkcre/ext-caldav',
     requiredScripts: ['build', 'dev', 'type-check'],
