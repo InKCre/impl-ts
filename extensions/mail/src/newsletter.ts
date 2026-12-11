@@ -19,7 +19,6 @@ export function cleanLink(value: string): string {
     if (!['http:', 'https:'].includes(url.protocol)) return value
     if ([...url.searchParams.keys()].some((key) => signatureParameters.has(key.toLowerCase())))
       return value
-    // Keep the original encoding of signed and functional query values.
     const [withoutFragment, ...fragment] = value.split('#')
     const queryIndex = withoutFragment!.indexOf('?')
     if (queryIndex < 0) return value
@@ -107,7 +106,6 @@ export function htmlText(source: string, includeLinkTargets = true): string {
 
 export function readingBodies(bodies: SolvedEmail['bodies']): SolvedEmail['bodies'] {
   if (bodies.length && bodies.every((body) => body.relation.alternative_groups === null)) {
-    // Legacy relations lost the MIME tree; preserve the established HTML-first view.
     const body = bodies.find((item) => HTML_BODIES.has(item.block.resolver)) ?? bodies[0]!
     return [body]
   }

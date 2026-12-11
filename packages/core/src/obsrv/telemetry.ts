@@ -25,7 +25,6 @@ import {
   type ObservationRecorder,
 } from './recording'
 
-// Shared config is public to admitted browsers; never accept credential-bearing URLs.
 const PublicUrl = z.url().refine((value) => {
   const url = new URL(value)
   return (
@@ -67,7 +66,6 @@ const operationLoggerKey = createContextKey('inkcre.operation.logger')
 const observationRecorderKey = createContextKey('inkcre.operation.recorder')
 let initialization = Promise.resolve()
 
-/** Serialized connection cutover; disabled peers do not even read shared telemetry configuration. */
 export function initializeTelemetry(meta: MetaConfig, version: string): Promise<void> {
   const connection = { ...meta }
   initialization = initialization.then(async () => {
@@ -110,7 +108,6 @@ export function initializeTelemetry(meta: MetaConfig, version: string): Promise<
   return initialization
 }
 
-/** Initialize an explicitly enabled connection using its public deployment projection. */
 export async function configureTelemetry(
   value: unknown,
   peerId: string,
@@ -120,7 +117,6 @@ export async function configureTelemetry(
   const config = ObservabilityConfigSchema.parse(value)
   telemetryDiagnosticsUrl.value = config.diagnostics_url ?? null
   const relayBase = relay ? PublicUrl.parse(relay.url).replace(/\/+$/, '') : null
-  // The relay may spend up to 32 seconds forwarding a batch; allow network headroom.
   const transportTimeoutMs = relay ? 35_000 : 10_000
   const exportTimeoutMs = transportTimeoutMs + 5_000
   const endpoints = relayBase
@@ -134,7 +130,6 @@ export async function configureTelemetry(
     console.warn('[Telemetry] No OTLP endpoint is configured; remote export is disabled.')
     return
   }
-  // Only an explicitly selected Peer relay receives the captured connection's short-lived JWT.
   const headers = relay
     ? async () => ({ Authorization: `Bearer ${await relay.tokenProvider()}` })
     : undefined
@@ -190,7 +185,6 @@ export async function configureTelemetry(
     const { OTLPMetricExporter } = await import('@opentelemetry/exporter-metrics-otlp-proto')
     const provider = new MeterProvider({
       resource,
-      // Match the Core histogram so cross-Peer aggregation keeps seconds and buckets aligned.
       views: [
         {
           instrumentName: 'inkcre.operation.duration',
@@ -255,7 +249,6 @@ export async function shutdownTelemetry(): Promise<void> {
 
 type OperationResult = { outcome: 'success' | 'error' | 'cancelled' | 'timeout' }
 
-/** Explicit SDK context survives native browser await without a global Promise patch. */
 export async function observeOperation<T>(
   name: 'job.submit' | 'job.execute' | 'peer.delegate' | 'peer.http' | 'postgrest.http',
   operation: (parent: Context, span: Span | undefined, result: OperationResult) => Promise<T>,

@@ -1,16 +1,9 @@
 import { ref, computed, type Ref } from 'vue'
 
-/**
- * Options for useAsyncState composable
- */
 export interface UseAsyncStateOptions {
-  /** Whether to execute immediately on initialization */
   immediate?: boolean
-  /** Callback when async operation succeeds */
   onSuccess?: (data: any) => void
-  /** Callback when async operation fails */
   onError?: (error: Error) => void
-  /** Whether to use last state instead of initial state during loading */
   useLast?: boolean
 }
 

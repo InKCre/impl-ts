@@ -43,7 +43,6 @@ function check(response: { error: { message: string; code?: string } | null; sta
     )
 }
 
-/** Peer-local collection over ordinary graph/storage operations; no database business RPC. */
 export class WebMaterialClient {
   readonly blocks: DBAPIClient<'blocks'>
   readonly relations: DBAPIClient<'relations'>
@@ -61,7 +60,6 @@ export class WebMaterialClient {
 
   private async key(command: SubmitMaterial): Promise<string> {
     if (command.mode === 'fixed') return command.request_id
-    // blocks.content is text. This derived key only narrows a normal LIKE query.
     const bytes = new TextEncoder().encode(
       JSON.stringify([command.source.scope, command.source.key])
     )
@@ -192,7 +190,6 @@ export class WebMaterialClient {
       const content = storage
         ? await storage.createRawContent(bytes)
         : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      // Relabel first: an interrupted update remains readable through the Block's actual format.
       if (previous && previous.content !== relation) {
         check(await this.relations.update({ content: relation }).eq('id', previous.id))
       }
@@ -225,8 +222,6 @@ export class WebMaterialClient {
       const record = await this.findRoot(recordCommand, await this.key(recordCommand))
       if (record) await this.link(record.id, row.id, MATERIAL)
     }
-    // shortcut: a lost create response can leave duplicate/unlinked rows. Recovery
-    // reuses visible roots and relations; it does not promise global exactly-once.
     return {
       request_id: command.request_id,
       root_id: row.id,

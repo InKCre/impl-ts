@@ -95,7 +95,6 @@ async function refresh() {
     if (!selected.value && current.candidates.length === 1)
       selected.value = current.candidates[0]!.peer.id
     loaded.value = true
-    // An unavailable original target cannot resolve an unknown write outcome.
     if (candidate.value) requiresRefresh.value = false
     await loadConnection(epoch)
   } catch {

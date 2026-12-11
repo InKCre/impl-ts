@@ -45,7 +45,6 @@ export interface SolvedGitHub<Content> {
   groups: RelatedGroup[]
 }
 
-/** External record URLs are displayed only as HTTP(S) links without embedded credentials. */
 export function safeWebUrl(value: string | null): string | null {
   if (!value) return null
   try {

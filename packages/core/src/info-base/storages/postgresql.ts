@@ -3,7 +3,6 @@ import { Storage, WritableStorage, type IStorageBlock } from './base'
 import { PostgreSQLBlobStorage } from './blob'
 export type { PostgreSQLBlobPointer } from './blob'
 
-/** Vue model compatibility; byte operations are implemented by the standalone SDK. */
 export class PostgreSQLBinaryStorage extends WritableStorage<Uint8Array> {
   private static blobApi = new DBAPIClient<'storage_blobs'>('storage_blobs')
   private readonly content: PostgreSQLBlobStorage

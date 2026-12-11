@@ -20,7 +20,6 @@ const appScssRoots = ['components', 'views', 'extensions'].map((directory) =>
   fileURLToPath(new URL(`./src/${directory}`, import.meta.url))
 )
 
-// https://vite.dev/config/
 export default defineConfig(async ({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const devInstance = process.env.INKCRE_DEV_INSTANCE

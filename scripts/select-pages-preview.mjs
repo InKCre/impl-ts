@@ -1,4 +1,3 @@
-// Called by the trusted controller immediately before handing the artifact to Pages.
 export function selectPagesPreview(pull, repository, headSha) {
   if (
     pull.base.repo?.full_name !== repository ||

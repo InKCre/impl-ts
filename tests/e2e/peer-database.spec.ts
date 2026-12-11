@@ -10,11 +10,8 @@ const appVersion = JSON.parse(
   readFileSync(new URL('../../apps/web/package.json', import.meta.url), 'utf8')
 ).version
 
-/** Navigate to Settings without replacing the document, so in-page runtimes and
- *  route gates created before the navigation stay alive (page.goto would reload). */
 async function openSettings(page: Page): Promise<void> {
   await page.locator('button[aria-controls="app-side-panel"]').click()
-  // The redesigned side panel renders navigation as links inside a popup.
   await page.getByLabel('Primary').getByRole('link', { name: 'Settings', exact: true }).click()
   await expect(page.getByLabel('PostgREST URL')).toBeVisible()
 }
@@ -125,7 +122,6 @@ test('startup shows pending and failed states without trapping a deep link', asy
         'eq.00000000-0000-4000-8000-000000000001'
     ) {
       await gate
-      // 401 is terminal; network failures and 503 retain the SDK's transport retries.
       await route.fulfill({
         status: 401,
         headers: { 'Access-Control-Allow-Origin': '*' },
@@ -369,7 +365,6 @@ test('reset invalidates pending registration before it can renew or start the wo
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
         )
     )
-    // Observe beyond completion of the old request, rather than merely before the gate opens.
     await expect(page.getByLabel('PostgREST URL')).toHaveValue('')
     expect(leaseRequests).toBe(0)
     expect(workerRequests).toBe(0)
@@ -598,7 +593,6 @@ test('zero participation persists, stays idle, and a custom interval resumes lea
   await page.getByLabel('Lease renewal and job check interval (seconds; 0 disables)').fill('0')
   await page.getByRole('button', { name: 'Save and use connection', exact: true }).click()
   await expect(page.getByRole('status').first()).toBeVisible()
-  // The import handler bails while the save still owns the form; wait for it to finish.
   await expect(
     page.getByRole('button', { name: 'Save and use connection', exact: true })
   ).toBeEnabled()
@@ -718,7 +712,6 @@ test('disabling participation drains a dispatched claim before saving configurat
       await gate
       await route.fulfill({ response })
     })
-    // Native extensions use this same shared SDK; the fixture adds no production test hook.
     await page.evaluate(
       async ({ id, type }) => {
         type Sdk = typeof import('../../packages/core/src/index')
@@ -900,7 +893,6 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     const first = page
       .getByRole('article', { name: 'Handoff check' })
       .getByRole('region', { name: 'E2E Peer 1' })
-    // Each row is its explicit target; one mutation cannot move the other Peer’s pin.
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
     expect((await readPins())[peerIds[1]]).toMatchObject({
@@ -1322,7 +1314,6 @@ test('Settings export restores the complete browser experience', async ({ page }
     await expect(
       page.getByRole('switch', { name: 'Enable telemetry', exact: true })
     ).not.toBeChecked()
-    // Import changes Peer identity without reloading this document: the Host must bind the new ID.
     await page.goto('/extensions')
     const row = page
       .getByRole('article', { name: 'Host identity switch', exact: true })
@@ -1414,7 +1405,6 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
       if (route.request().method() !== 'PATCH') return route.continue()
       writes += 1
       await pending
-      // Exercise the real database rejection without changing the user's draft or auth store.
       await route.continue({
         headers: { ...route.request().headers(), authorization: wrongAuthorization },
       })
@@ -1720,7 +1710,6 @@ test('Recall delegates one read to its destination and discards stale path searc
   await input.fill(query)
   await input.press('Enter')
   try {
-    // The destination owns the pending request; Recall must already be closed.
     await expect(page).toHaveURL(new RegExp(`q=${query}`))
     await expect(dialog).toBeHidden()
     await expect.poll(() => requests).toBe(1)
@@ -1764,7 +1753,6 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(input).toHaveValue('retry path')
   fail = false
   await dialog.getByRole('button', { name: 'Retry', exact: true }).click()
-  // Path mode keeps the dialog open; a successful retry renders the empty result state.
   await expect(dialog.getByRole('status')).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
@@ -1787,7 +1775,6 @@ test('semantic search opens existing content and preserves its mode', async ({ p
   expect(created.status).toBe(201)
   const blocks = await created.json()
   let fail = false
-  // Ranking is unchanged; this journey owns selecting, presenting and reading its results.
   await page.route(`${coreUrl}semantic-retrieval`, (route) =>
     route.fulfill(
       fail
@@ -1930,8 +1917,6 @@ test('Info Base queues keyword index maintenance and shows the durable Job on mo
     ).toBe(true)
     await jobLink.click()
     await expect(page).toHaveURL(new RegExp(`/jobs/${jobId}$`))
-    // Core scans PostgREST submissions every 30s. Allow another 5s for the Job
-    // page's pending-state poll, with time for indexing and requests in CI.
     await expect(page.getByText('finished', { exact: true })).toBeVisible({ timeout: 45_000 })
     await expect(page.getByLabel('State', { exact: true })).toContainText('"indexed"')
   } finally {

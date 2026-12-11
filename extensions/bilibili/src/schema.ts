@@ -35,7 +35,6 @@ export const VideoSchema = z.strictObject({
   published_at: instant.optional(),
   cover_url: z.url().optional(),
 })
-// Availability and bookmark time describe this account's list item, not the global video.
 export const MembershipSchema = z.strictObject({
   availability: z.enum(['available', 'unavailable', 'unknown']),
   page_number: z.number().int().positive().optional(),

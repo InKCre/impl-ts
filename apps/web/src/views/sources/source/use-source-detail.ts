@@ -1,11 +1,6 @@
 import { computed, ref, watch, type ComputedRef } from 'vue'
 import { Cron, Job, JobStatus, Source } from '@inkcre/core'
 
-/**
- * Data layer for the source detail view: the source itself plus its jobs and
- * crons. Each region loads independently behind its own request counter, so a
- * late response can never replace another source's context.
- */
 export function useSourceDetail(sourceId: ComputedRef<number>) {
   const source = ref<Source | null>(null)
   const draft = ref<Source | null>(null)

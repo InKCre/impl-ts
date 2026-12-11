@@ -164,7 +164,6 @@ class RelayTransport implements ConnectionTransport {
   }
 }
 
-/** Local binding is an execution scope, independent of current browser connectivity or login. */
 export class BrowserAccess {
   static bindings(): BrowserProviderBinding[] {
     try {
@@ -197,7 +196,6 @@ export class BrowserAccess {
     )
   }
 
-  /** Discover only extensions whose settings explicitly authorized this exact Web origin. */
   static async discover(signal?: AbortSignal): Promise<BrowserProviderBinding[]> {
     signal?.throwIfAborted()
     const found = new Map<string, BrowserProviderBinding>()
@@ -245,7 +243,6 @@ export class BrowserAccess {
   ): Promise<T> {
     options.signal?.throwIfAborted()
     const binding = bindingFor(options.provider)
-    // Opening is not cancellable midway: learn the session identity before releasing it.
     const session = crypto.randomUUID()
     try {
       await request(binding, 'open', { session, target: options.target })
@@ -267,7 +264,6 @@ export class BrowserAccess {
     let browser: Browser | undefined
     try {
       options.signal?.throwIfAborted()
-      // The pinned CDP entry avoids the browser entry's Node channel/BiDi import graph.
       const { _connectToCdpBrowser } =
         await import('puppeteer-core/internal/cdp/BrowserConnector.js')
       browser = await _connectToCdpBrowser(
@@ -284,7 +280,6 @@ export class BrowserAccess {
       return result
     } finally {
       options.signal?.removeEventListener('abort', abort)
-      // Await the callback before cleanup; an abort does not roll back already dispatched effects.
       try {
         await release()
       } finally {

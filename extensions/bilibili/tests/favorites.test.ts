@@ -11,7 +11,6 @@ import { SourceConfigSchema, nativeId } from '../src/schema.ts'
 import { startProgress, type Progress } from '../src/progress.ts'
 import { collectFavorites, type FavoriteSessionPort } from '../src/collect.ts'
 
-// Invented identities and text; only response field shapes come from observed browser responses.
 const account = { mid: '1001', name: '测试账号' }
 const info = {
   id: 900123,

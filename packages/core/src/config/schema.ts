@@ -1,29 +1,20 @@
 import { z } from 'zod'
 
-/**
- * LLM Provider types
- */
 export type ProviderType = 'openai' | 'anthropic' | 'google' | 'openai-compatible'
 
-/**
- * LLM Provider configuration schema
- */
 export const LLMProviderConfigSchema = z.object({
-  id: z.string().meta({ title: 'Provider ID' }), // Unique identifier for the provider
-  name: z.string().meta({ title: 'Name' }), // Display name (e.g., "My OpenAI")
+  id: z.string().meta({ title: 'Provider ID' }),
+  name: z.string().meta({ title: 'Name' }),
   type: z
     .enum(['openai', 'anthropic', 'google', 'openai-compatible'])
     .meta({ title: 'Provider type' }),
   apiKey: z.string().meta({ format: 'password', title: 'API key' }),
-  baseURL: z.string().optional().meta({ title: 'Base URL' }), // Optional base URL for OpenAI-compatible providers
-  models: z.array(z.string()).meta({ title: 'Models' }), // List of available models
+  baseURL: z.string().optional().meta({ title: 'Base URL' }),
+  models: z.array(z.string()).meta({ title: 'Models' }),
 })
 
 export type LLMProviderConfig = z.infer<typeof LLMProviderConfigSchema>
 
-/**
- * AI configuration schema (from webext)
- */
 export const AIConfigSchema = z.object({
   llmProviders: z.array(LLMProviderConfigSchema).default([]).meta({ title: 'AI providers' }),
   defaultModel: z.string().default('openai-default:gpt-4o-mini').meta({ title: 'Default model' }),
@@ -33,10 +24,6 @@ export const AIConfigSchema = z.object({
     .meta({ title: 'Explanation instruction' }),
 })
 
-/**
- * Meta configuration schema (bootstrap/runtime)
- * Contains URLs and secrets needed to fetch and initialize app config
- */
 const UnconfiguredUrlSchema = z.union([z.literal(''), z.url()])
 const GeneratedPeerIdSchema = z.preprocess(
   (value) => (value === '' ? undefined : value),
@@ -67,7 +54,6 @@ const CurrentMetaConfigSchema = z.object({
     .default(''),
 })
 
-/** Preserve one browser origin's old technical identity during the Peer cutover. */
 export const MetaConfigSchema = z.preprocess((value) => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
   const input = value as Record<string, unknown>
@@ -78,14 +64,8 @@ export const MetaConfigSchema = z.preprocess((value) => {
 
 export type MetaConfig = z.infer<typeof MetaConfigSchema>
 
-/**
- * App configuration schema (runtime)
- * Contains extension registry URL, AI settings, and runtime app configuration
- */
 export const PeerConfigSchema = z
   .object({
-    // Deployment-owned Peer configuration supplies this URL. Static artifacts
-    // deliberately keep the unconfigured state instead of embedding an origin.
     extension_registry_url: UnconfiguredUrlSchema.default('').meta({
       title: 'Extension registry URL',
     }),
@@ -99,7 +79,4 @@ export const PeerConfigSchema = z
   })
   .passthrough()
 
-/**
- * Config type
- */
 export type PeerConfig = z.infer<typeof PeerConfigSchema>

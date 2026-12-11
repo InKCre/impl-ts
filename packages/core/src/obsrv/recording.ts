@@ -16,7 +16,6 @@ export function resetObservationRecorder(): void {
   current = undefined
 }
 
-/** Capture App ownership before await; callers must retain this recorder for their operation. */
 export function captureObservationRecorder(): ObservationRecorder | undefined {
   const meta = configStore.metaConfig
   if (!meta.INKCRE_PGREST_URL) return undefined
@@ -40,7 +39,6 @@ export function captureObservationRecorder(): ObservationRecorder | undefined {
   return recorder
 }
 
-/** Diagnostic I/O is bounded and must not turn a completed business command into a failure. */
 export function recordObservation(
   recorder: ObservationRecorder | undefined,
   record: ObservationRecord

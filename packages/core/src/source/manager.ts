@@ -67,7 +67,6 @@ JobManager.registerHandler(SOURCE_COLLECT_JOB_TYPE, {
     if (!resolved) return false
     const [source, implementation] = resolved
     const config = implementation.collectConfig.safeParse(parameters.config)
-    // Invalid commands must be claimed and fail in handle, rather than remain pending forever.
     if (!config.success) return true
     return implementation.canCollect ? implementation.canCollect(source, config.data) : true
   },

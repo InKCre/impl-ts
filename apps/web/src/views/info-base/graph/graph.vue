@@ -24,12 +24,6 @@ import { useGraphScene } from './useGraphScene'
 const { t } = useI18n()
 const container = ref<HTMLElement | null>(null)
 
-// ---------------------------------------------------------------------------
-// Scene state (data loading, previews, presentation) lives in the composable;
-// this view owns everything that requires the Vue Flow instance: measurement,
-// layout application, edge routing, and the camera.
-// ---------------------------------------------------------------------------
-
 const scene = useGraphScene({
   layoutAndRoute: () => {
     layoutMeasuredNodes()
@@ -41,7 +35,6 @@ const scene = useGraphScene({
     if (laidOut) {
       nodes.value = laidOut
     } else {
-      // No existing nodes to anchor to: run the selected full layout.
       layoutMeasuredNodes()
     }
     updateNodeInternals(nodes.value.map((node) => node.id))
@@ -167,14 +160,9 @@ function routeEdges(): void {
   })
 }
 
-// ---------------------------------------------------------------------------
-// Camera
-// ---------------------------------------------------------------------------
-
 const realizing = ref(false)
 let realizationRequested = false
 
-/** Focus the camera on a node without changing zoom. */
 function focusCameraOnNode(blockId: number): void {
   const node = getNodes.value.find((n) => n.id === String(blockId))
   if (!node) return
@@ -200,17 +188,14 @@ async function realizeScene(): Promise<void> {
     return
   }
   realizing.value = true
-  const current = scene.epoch.value // snapshot for the timeout guard below
+  const current = scene.epoch.value
   try {
-    // Trigger node measurement
     updateNodeInternals(nodes.value.map((node) => node.id))
-    // Use setTimeout instead of await to avoid blocking
     setTimeout(() => {
       if (current !== scene.epoch.value) {
         realizing.value = false
         return
       }
-      // Skip layout when in incremental merge mode (nodes already positioned)
       if (!skipLayout.value) {
         layoutMeasuredNodes()
       }
@@ -251,17 +236,12 @@ function refocus(): void {
   void realizeScene()
 }
 
-// ---------------------------------------------------------------------------
-// Vue Flow event handlers
-// ---------------------------------------------------------------------------
-
 function onNodeDragStart(event: NodeDragEvent): void {
   pendingCamera.value = false
   draggedNodes.add(event.node.id)
 }
 
 function onNodeDrag(_event: NodeDragEvent): void {
-  // Update edge routing in real-time during drag for responsive feel
   routeEdges()
 }
 
@@ -271,14 +251,9 @@ function onNodeDragStop(event: NodeDragEvent): void {
   routeEdges()
 }
 
-// ---------------------------------------------------------------------------
-// Glue: react to scene, route, and measurement changes
-// ---------------------------------------------------------------------------
-
 watch(
   [sceneKey, scale],
   () => {
-    // In incremental mode, scene changes are handled by mergeGraph; skip full reload.
     if (expansionMode.value === 'incremental' && status.value === 'ready') return
     void loadScene()
   },
@@ -286,7 +261,6 @@ watch(
 )
 watch(direction, applyPresentation)
 watch(layoutAlgorithm, () => {
-  // Re-layout when algorithm changes
   layoutMeasuredNodes()
   void nextTick(() => routeEdges())
 })
@@ -302,10 +276,6 @@ watch(
     if (nodesInitialized.value) void realizeScene()
   }
 )
-
-// ---------------------------------------------------------------------------
-// Navigation and side panels
-// ---------------------------------------------------------------------------
 
 function inspectBlock(block: number): void {
   selectedBlock.value = block
@@ -326,7 +296,6 @@ function isRoute(route: InfoBaseRoute | null, name: InfoBaseRoute['name']): bool
   return route?.name === name
 }
 
-// Check if side panel is open (block or relation detail)
 const isSidePanelOpen = computed(() => {
   return currentRoute.value?.name === 'block' || currentRoute.value?.name === 'relation'
 })
@@ -481,7 +450,6 @@ function closeSidePanel(): void {
       </div>
     </VueFlow>
 
-    <!-- Transparent scrim for side panels -->
     <div v-if="isSidePanelOpen" class="graph-view__scrim" @click="closeSidePanel" />
 
     <BlockInspectorPopup

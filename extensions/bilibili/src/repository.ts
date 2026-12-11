@@ -32,7 +32,6 @@ function nativeKey(resolver: string, content: Record<string, unknown>): string |
   return identity.success ? `${kind}:${identity.data}` : null
 }
 
-/** Bilibili reconciles its own native objects over the ordinary shared graph. */
 export class BilibiliRepository {
   private loaded = false
   private readonly records = new Map<string, StoredBlock>()
@@ -84,7 +83,6 @@ export class BilibiliRepository {
     const value = { ...original, ...patch }
     if (previous && JSON.stringify(original) === JSON.stringify(value)) return previous
     const content = JSON.stringify(value)
-    // A lost create response ends this attempt. A later execution reads ordinary Blocks again.
     const query = previous
       ? Block.dbApi.update({ content }).eq('id', previous.id)
       : Block.dbApi.insert({ resolver, storage: null, content })

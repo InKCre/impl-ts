@@ -1,7 +1,6 @@
 import { Readability } from '@mozilla/readability'
 import { discourseHTML } from './discourse'
 
-/** Only consumes already acquired data; no peer, network or storage initialization. */
 export function extractPage(html: string, url: string, structuredData: readonly string[] = []) {
   const document = new DOMParser().parseFromString(html, 'text/html')
   const title = document.title
@@ -13,7 +12,6 @@ export function extractPage(html: string, url: string, structuredData: readonly 
     'script,style,noscript,template,form,input:not([type="checkbox"]),textarea,select,button,[contenteditable]:not([contenteditable="false" i])'
   ))
     element.remove()
-  // Acquisition owns the base address, never an untrusted <base> declaration.
   for (const element of document.querySelectorAll('[href],[src],[poster]')) {
     for (const attr of ['href', 'src', 'poster']) {
       const value = element.getAttribute(attr)
@@ -60,7 +58,6 @@ export function extractPage(html: string, url: string, structuredData: readonly 
   }
   if (!body && fragment.textContent?.trim()) body = fragment.innerHTML
   if (!body && host === 'bsky.app') {
-    // Loaded DOM may cover a different range than the embedded profile. Keep it whole.
     const main = document.querySelector('main, [role="main"]')
     if (main?.querySelector('a[href*="/post/"]')) body = main.outerHTML
     else body = blueskyHTML(document, [...structuredData, ...embedded])
@@ -76,7 +73,6 @@ export function extractPage(html: string, url: string, structuredData: readonly 
   if (!body) body = new Readability(document.cloneNode(true) as Document).parse()?.content
   if (!body?.trim()) body = document.body.innerHTML
   const check = new DOMParser().parseFromString(body, 'text/html')
-  // Article cleanup may drop media; retain already acquired files and caption references.
   const targets = new Set(
     [...check.querySelectorAll('[href],[src],[poster]')].flatMap((element) =>
       ['href', 'src', 'poster'].map((name) => element.getAttribute(name)).filter(Boolean)
@@ -101,9 +97,7 @@ export function extractPage(html: string, url: string, structuredData: readonly 
   if (canonical) {
     try {
       canonicalURL = new URL(canonical, url).href
-    } catch {
-      /* Invalid source metadata has no target. */
-    }
+    } catch {}
   }
   return { html: check.body.innerHTML, title, canonical: canonicalURL }
 }
@@ -138,7 +132,6 @@ function blueskyHTML(document: Document, data: readonly string[]): string | null
       header.append(' · ', time)
     }
     const text = document.createElement('p')
-    // JSON-LD text is text, never HTML or executable bootstrap state.
     text.style.whiteSpace = 'pre-wrap'
     for (const [index, line] of item.text.split('\n').entries()) {
       if (index) text.append(document.createElement('br'))

@@ -28,7 +28,6 @@ const Extension: ExtensionModule = {
   async activate() {},
   async deactivate() {},
   async dispose() {
-    // Host compensation also calls dispose after a partially failed initialize.
     for (const resolver of resolvers) Resolver.unregister(resolver.type, resolver)
   },
 }

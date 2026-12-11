@@ -213,7 +213,6 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
   })
   expect(oldMessages.every((result) => result == null)).toBe(true)
   await page.evaluate(() => (globalThis as any).chrome.action.openPopup())
-  // A normal tab misses the browser's intrinsic popup sizing (the old width was 99px).
   const nativeLayout = () =>
     page.evaluate(() => {
       const popup = (globalThis as any).chrome.extension.getViews({ type: 'popup' })[0] as
@@ -266,7 +265,6 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
   expect(
     await page.locator('.collection-page').evaluate((node) => node.clientWidth)
   ).toBeGreaterThan(700)
-  // Supplemental content screenshot, not a screenshot of the native browser chrome.
   await page.setViewportSize({ width: layout.width, height: 600 })
   await page.goto(`chrome-extension://${extensionId}/popup.html`)
   await expect(page.getByRole('heading', { name: '保存浏览中的材料' })).toBeVisible()
@@ -452,7 +450,6 @@ test('settings preserve the WebExt card style across desktop, narrow and dark la
     expect(layout.cardBorder).toBe('1px')
     expect(layout.radius).toBe('0px')
     expect(layout.primary).toBe('rgb(20, 184, 166)')
-    // ON/OFF font metrics differ across platforms; allow two pixels around 64px.
     expect(layout.toggleWidth).toBeLessThanOrEqual(66)
     expect(layout.toggleHeight).toBeLessThanOrEqual(24)
     await page.screenshot({
@@ -514,7 +511,6 @@ test('settings preserve the WebExt card style across desktop, narrow and dark la
   const exclusions = page.getByLabel('排除规则', { exact: true })
   await expect(exclusions).toHaveValue('https://private.example')
   await exclusions.fill('https://private.example\nhttps://additional.example')
-  // Cross a status refresh without replacing the owner's unsaved draft.
   await page.waitForTimeout(3200)
   await expect(exclusions).toHaveValue('https://private.example\nhttps://additional.example')
   await page.getByRole('button', { name: '保存排除规则', exact: true }).click()
@@ -563,7 +559,6 @@ test('legacy configuration and pending notes survive the private-storage migrati
         const db = request.result
         const tx = db.transaction('legacy', 'readwrite')
         tx.objectStore('legacy').clear()
-        // Represent an upgrade interrupted after copying one protected key.
         tx.objectStore('legacy').put(value.inkcre_app_config, 'inkcre_app_config')
         tx.oncomplete = () => {
           db.close()
@@ -713,7 +708,6 @@ test('named connections migrate atomically and survive reload and cross-page swi
   const other = await restarted.newPage()
   await other.goto(`chrome-extension://${extensionId}/options.html`)
   await expect(other.getByLabel('本 Peer ID')).toHaveText(second.peerId)
-  // Exercise local connection persistence without requiring a native host-permission prompt.
   const added = await page.evaluate(
     async (secret) =>
       (globalThis as any).chrome.runtime.sendMessage({

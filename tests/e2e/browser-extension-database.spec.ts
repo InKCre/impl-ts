@@ -48,7 +48,6 @@ test('material collection uses existing graph CRUD and byte storage without a we
     parts: [textPart('text', '主动保存原文')],
     note: '独立附注',
   }
-  // A root may already be visible when its content has not been accepted yet.
   const partial = await client.blocks
     .insert({
       resolver: WEB_MATERIAL_RESOLVER,
@@ -147,14 +146,12 @@ test('material collection uses existing graph CRUD and byte storage without a we
         .like('content', 'extensions.web-collection.part.%')
     ).data
   ).toHaveLength(1)
-  // An interruption after relation relabeling leaves a readable legacy text body.
   const partialRead = await client.read(replay.root_id)
   expect('format' in partialRead.parts[0]! && partialRead.parts[0]!.format).toBe('text')
   expect(
     (await client.submit({ ...current, parts: [contentPart('body', 'html', '<p>重试正文</p>')] }))
       .part_ids.body
   ).toBe(bodyID)
-  // A previously stored fixed graph keeps its legacy relation shape and accepted values.
   await client.relations
     .update({ content: 'extensions.web-collection.part.text' })
     .eq('from_', saved.root_id)
@@ -970,7 +967,7 @@ test('stalled registration and failed batches do not block local edits or other 
   const server = createServer((request, response) => {
     if (request.url?.startsWith('/peers')) {
       registrationRequests++
-      return // Keep presence registration pending while the owner edits and submits.
+      return
     }
     failedRequests++
     response
@@ -1057,7 +1054,6 @@ test('stalled registration and failed batches do not block local edits or other 
       )
       .toBe('confirmed')
     expect(failedRequests).toBe(3)
-    // Updating this info-base's endpoint retains its identity and unsent queue.
     await message({
       type: 'collection-connect',
       connectionId: held.id,
@@ -1220,7 +1216,6 @@ test('extension retains an incomplete graph and continues after browser restart'
       )
       .toBe('sending')
     const restored = await restartContext()
-    // Ensures the extension service worker is up before reconnecting the page.
     let worker = restored.serviceWorkers()[0]
     worker ??= await restored.waitForEvent('serviceworker')
     expect(worker).toBeTruthy()

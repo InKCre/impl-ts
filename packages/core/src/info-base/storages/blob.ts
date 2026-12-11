@@ -27,7 +27,6 @@ function postgresBytea(content: Uint8Array): string {
   return hexadecimal
 }
 
-/** PostgreSQL/PostgREST peer-local byte storage with a stable UUID pointer. */
 export class PostgreSQLBlobStorage {
   constructor(
     private readonly request: (path: string, options: RequestInit) => Promise<Response>,

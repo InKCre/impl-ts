@@ -16,7 +16,6 @@ function positiveNumber(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
 }
 
-/** Fetch opaque bytes over HTTP(S) without assigning content semantics. */
 export class HttpStorage extends Storage<Uint8Array> {
   protected override async _getRawContent(block: IStorageBlock): Promise<Uint8Array> {
     const url = block.content.trim()

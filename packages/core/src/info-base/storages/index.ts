@@ -1,6 +1,5 @@
 import './remote'
 
-// Base storage classes and types
 export {
   Storage,
   WritableStorage,
@@ -12,7 +11,6 @@ export {
   type IStorageBlock,
 } from './base'
 
-// HTTP storage implementations
 export { HttpStorage, StorageContentTooLargeError, type HttpStorageConfig } from './http'
 
 export { PostgreSQLBinaryStorage, type PostgreSQLBlobPointer } from './postgresql'

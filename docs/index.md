@@ -1,14 +1,6 @@
-# Documentation
+# TypeScript 实现文档
 
-- [Repository architecture](../ARCHITECTURE.md)
-- [Filesystem map](../FILESYSTEM.md)
-- [Unit TDD](30-unit-tdd/README.md) covers browser runtime, info-base access, Extension hosting, browser automation, and built-in collectors.
-- [Deployment and Runtime](40-deployment/README.md) covers development runtimes and Web, WebExt, and Module Federation delivery.
-- [Contribution guide](../CONTRIBUTING.md) covers setup, local and CI checks, and release intent.
-
-Shared product requirements and cross-unit Product TDD are owned by the read-only
-[`_shared/`](_shared/) Hub reference. Active work state belongs under `tasks/`, not in this durable
-index.
+[共享产品定义](_shared/10-prd/index.md) · [跨单元契约](_shared/20-product-tdd/cross-unit-contracts.md) · [浏览器内部边界](30-unit-tdd/README.md) · [开发与交付](40-deployment/README.md)
 
 <!-- svc:begin navigation sha256=55c5c21e0087021bc7f81047e2ffe91f889b81829473655d86d78fbe2029d4f2 -->
 ## SVC CLI

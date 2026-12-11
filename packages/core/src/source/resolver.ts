@@ -9,7 +9,6 @@ export const SourceAnchorSchema = z.strictObject({
   nickname: z.string().nullable().default(null),
 })
 
-/** The Source anchor describes collection provenance; its outgoing relations lead to business data. */
 export class SourceResolver extends Resolver<string | Uint8Array, string> {
   static override readonly type = 'core.source.v1'
 

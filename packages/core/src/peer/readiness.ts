@@ -7,7 +7,6 @@ const DatabaseComponentSchema = z.object({
   problems: z.array(z.string()).optional(),
 })
 
-/** Public diagnostics only; lease and capability advertisements remain routing authority. */
 export const PeerReadinessSchema = z.object({
   status: z.enum(['ready', 'not_ready']),
   runtime: z.object({
@@ -42,7 +41,6 @@ export type PeerReadinessObservation =
         | 'invalid_response'
     }
 
-/** Observe an explicit public HTTP base without authentication or runtime mutation. */
 export async function probePeerReadiness(peer: Peer): Promise<PeerReadinessObservation> {
   const base = peer.config.http_public_base_url
   if (base === null || base === undefined || base === '') {

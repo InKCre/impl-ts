@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Resolve the protected-main source
         id: identity
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         env:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         with:
@@ -60,7 +60,7 @@ jobs:
       url: https://app.inkcre.dev
     steps:
       - name: Checkout the exact current-main source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.identity.outputs.source_sha }}
           path: release
@@ -68,12 +68,12 @@ jobs:
           persist-credentials: false
 
       - name: Install the pinned pnpm release
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
           version: 11.11.0
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: release/package.json
           cache: pnpm
@@ -91,7 +91,7 @@ jobs:
 
       - name: Deploy to Cloudflare Pages
         id: pages
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

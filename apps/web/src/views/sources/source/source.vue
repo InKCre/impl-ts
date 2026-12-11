@@ -120,7 +120,6 @@ const busy = computed(
     Boolean(cronAction.value)
 )
 
-// Tabs state
 const activeTab = ref<TabId>('overview')
 const tabs = computed(() => [
   { value: 'overview' as TabId, label: t('source.tab.overview') },
@@ -129,7 +128,6 @@ const tabs = computed(() => [
   { value: 'jobs' as TabId, label: t('source.tab.jobs') },
 ])
 
-// Generate unique IDs for ARIA associations
 const baseId = `source-tabs-${Math.random().toString(36).substr(2, 9)}`
 function getTabId(value: string): string {
   return `${baseId}-tab-${value}`
@@ -219,7 +217,6 @@ async function onDeleteSource() {
         </div>
       </header>
 
-      <!-- Tabs Navigation -->
       <InkTabs
         ref="tabsRef"
         v-model="activeTab"
@@ -229,9 +226,7 @@ async function onDeleteSource() {
         @update:model-value="setTab"
       />
 
-      <!-- Tab Content -->
       <div class="source-view__tab-content">
-        <!-- Overview Tab -->
         <section
           v-if="activeTab === 'overview'"
           class="source-view__tab-panel"
@@ -316,7 +311,6 @@ async function onDeleteSource() {
           </div>
         </section>
 
-        <!-- Config Tab -->
         <section
           v-if="activeTab === 'config'"
           class="source-view__tab-panel"
@@ -350,7 +344,6 @@ async function onDeleteSource() {
           </div>
         </section>
 
-        <!-- Schedules Tab -->
         <section
           v-if="activeTab === 'schedules'"
           class="source-view__tab-panel"
@@ -418,7 +411,6 @@ async function onDeleteSource() {
           </div>
         </section>
 
-        <!-- Jobs Tab -->
         <section
           v-if="activeTab === 'jobs'"
           class="source-view__tab-panel"
@@ -461,7 +453,6 @@ async function onDeleteSource() {
       </div>
     </template>
 
-    <!-- Dialogs and Popups -->
     <InkDialog
       v-model="deleteOpen"
       :title="t('source.deleteConfirmTitle')"

@@ -90,7 +90,6 @@ function date(component: ICAL.Component, name: string): CalendarDate | null {
   if (!property) return null
   const value = property.getFirstValue()
   if (!(value instanceof ICAL.Time)) throw new Error('Expected an iCalendar date.')
-  // Keep wall time and TZID together; unknown/custom zones must not silently become local time.
   return {
     value: value.toString().replace('T', ' ').replace(/Z$/, ''),
     zone: value.isDate

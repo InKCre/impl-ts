@@ -24,7 +24,6 @@ export const ConnectionSettingsSchema = z
   })
 export type ConnectionSettings = z.infer<typeof ConnectionSettingsSchema>
 
-/** Import the previous single-connection format without changing its Peer identity. */
 export function readConnectionSettings(input: unknown, current: MetaConfig): ConnectionSettings {
   if (typeof input === 'object' && input !== null && 'connections' in input) {
     return ConnectionSettingsSchema.parse(input)

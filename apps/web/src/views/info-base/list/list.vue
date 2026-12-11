@@ -81,7 +81,6 @@ async function retrieve(query: string): Promise<void> {
       if (current !== generation) return
       semanticMatches.value = result.matches.map((match) => ({ match }))
       status.value = 'success'
-      // Preview failures must not hide a ranked entity or prevent opening it.
       await Promise.all(
         result.matches.map(async (match, index) => {
           if (match.type !== 'block') return
@@ -124,7 +123,6 @@ onBeforeUnmount(() => {
   generation++
 })
 
-// A direct URL can retrieve before its extension Resolvers finish registering.
 watch(extensionHostRestoreState, (state) => {
   if (['restored', 'failed'].includes(state) && routeQuery.value) void retrieve(routeQuery.value)
 })
@@ -170,7 +168,6 @@ function refresh(): void {
 
 <template>
   <main class="info-base-list-view">
-    <!-- 首页（无 block/relation 参数）是搜索入口，不显示视图切换 tabs -->
     <div
       v-if="route.params.block || route.params.relation"
       class="info-base-list-view__view-switch"

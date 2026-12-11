@@ -131,7 +131,6 @@ const relations = [
   })),
 ].map((value, index) => Relation.parse({ id: index + 1, ...value }))
 
-// Only persistence is replaced; resolvers, projections, routing and renderers are real.
 Block.find = async (id) => blocks.get(id) ?? null
 Block.getMany = async (ids) => [...ids].flatMap((id) => (blocks.has(id) ? [blocks.get(id)!] : []))
 Block.dbApi.from = (() => ({
@@ -152,7 +151,6 @@ Relation.dbApi.from = (() => {
       rows = rows.filter((row) => row[column] === value)
       return query
     },
-    // PostgREST query builders are deliberately awaitable after any filter.
     // oxlint-disable-next-line unicorn/no-thenable
     then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
   }

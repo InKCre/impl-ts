@@ -113,7 +113,6 @@ async function emailRecallTarget(
     ]
       .filter(Boolean)
       .join(' · '),
-    // Snippets identify destinations without exposing subscriber tokens; evidence stays intact.
     excerpt: match.excerpt.replace(/https?:\/\/[^\s<>)]+/g, (value) => {
       try {
         return new URL(value).hostname

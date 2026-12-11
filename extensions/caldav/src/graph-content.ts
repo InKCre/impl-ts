@@ -97,7 +97,6 @@ export function composeGraph(remainder: string, properties: GraphProperty[]): st
       value = field.value
     }
     property.setValue(value)
-    // vCard groups qualify wire names; the renderer reads the unqualified semantic property.
     if (link.group) property.jCal[0] = `${link.group.toLowerCase()}.${link.name.toLowerCase()}`
   }
   return root.toString()

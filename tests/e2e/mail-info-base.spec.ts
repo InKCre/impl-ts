@@ -89,9 +89,7 @@ test.beforeEach(async ({ page }) => {
             INKCRE_PEER_ID: '00000000-0000-4000-8000-000000000001',
           })
         )
-      } catch {
-        // Sandboxed email frames intentionally have no localStorage access.
-      }
+      } catch {}
     },
     { postgrestUrl, jwtSecret }
   )
@@ -128,7 +126,6 @@ test('Mail is used through the generic InfoBase navigation host', async ({ page 
     })
   ).toBeVisible()
 
-  // Keep native restore behind the initial content lookup to exercise a cold deep link.
   let releaseNativeModule!: () => void
   const nativeModuleReady = new Promise<void>((resolve) => {
     releaseNativeModule = resolve

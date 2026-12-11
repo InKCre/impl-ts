@@ -1,10 +1,3 @@
-/**
- * Core HTML Resolver
- *
- * Handles HTML content from various sources.
- * Apps bind a presentation-neutral solved-content renderer.
- */
-
 import { Parser } from 'htmlparser2'
 import { Resolver } from './base'
 import type { ProjectionOptions } from './contracts'
@@ -12,10 +5,6 @@ import { decodeHtml } from './decode'
 
 export type HtmlRawContent = string | Uint8Array
 
-/**
- * Abstract HTML resolver with logic implementation.
- * Apps bind the renderer without changing this Resolver contract.
- */
 export class HtmlResolver extends Resolver<HtmlRawContent, string> {
   static override readonly type = 'core.html.v1'
 

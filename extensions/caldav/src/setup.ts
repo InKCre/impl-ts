@@ -129,7 +129,6 @@ async function selectPythonRelease(peer: Peer): Promise<ExtensionRuntimeStatus> 
   })
 }
 
-/** Each explicit action advances only this Peer; a restart requires a read before further writes. */
 export async function prepareConnection(peer: Peer): Promise<ExtensionRuntimeStatus> {
   const observed = await readExtensionPeerStatus(peer.id, extensionName)
   if (!observed.supported_distributions.includes('python'))

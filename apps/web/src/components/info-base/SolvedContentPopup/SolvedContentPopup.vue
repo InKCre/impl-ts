@@ -91,8 +91,6 @@ watch(
   () => void load(),
   { immediate: true }
 )
-// A deep link can arrive before enabled native modules register their resolvers.
-// Retry only that lookup failure when restore finishes; preserve other read failures.
 watch([extensionHostRestoreState, error], ([state, cause]) => {
   if (
     ['restored', 'failed'].includes(state) &&

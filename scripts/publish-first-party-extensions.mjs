@@ -65,7 +65,6 @@ export async function captureCandidates({
       repository,
       sourceRevision: provenance.source_revision,
     })
-    // Keep only the distributable and its release plan for exact retries.
     await rm(path.join(output, 'site'), { recursive: true, force: true })
     candidates.push({ ...candidate, directory })
   }
