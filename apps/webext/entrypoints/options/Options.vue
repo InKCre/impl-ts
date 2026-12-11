@@ -206,6 +206,18 @@ onMounted(() => {
     <BrowserAutomationSettings :provider="currentConnection?.peerId" />
     <section class="section" aria-labelledby="connection-heading">
       <h2 id="connection-heading">信息库</h2>
+      <div v-if="status" class="row">
+        <span>自动续约 Peer 租约</span>
+        <InkSwitch
+          size="xs"
+          :model-value="status.config.renewPeerLease"
+          aria-label="自动续约 Peer 租约"
+          :is-switching="busy"
+          @update:model-value="
+            (value) => action(() => updateSettings({ ...status!.config, renewPeerLease: value }))
+          "
+        />
+      </div>
       <InkDropdown
         v-if="connectionOptions.length"
         v-model="activeConnection"

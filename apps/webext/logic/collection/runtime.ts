@@ -63,7 +63,8 @@ export function wakeWork(): Promise<void> {
   return work
 }
 export async function refreshPeers(): Promise<void> {
-  await Promise.all((await connections()).map(refreshPeer))
+  if (!(await settings()).renewPeerLease) return
+  await Promise.all((await connections()).map((target) => refreshPeer(target, true)))
 }
 function httpURL(value: unknown): string {
   const url = z.url().parse(value)

@@ -30,7 +30,7 @@ export function peerErrors(): Record<string, string> {
   )
 }
 /** Registration is presence information, not permission to use the database. */
-export function refreshPeer(target: Connection): Promise<void> {
+export function refreshPeer(target: Connection, renewLease = false): Promise<void> {
   let peer = peers.get(target.id)
   if (
     !peer ||
@@ -57,7 +57,7 @@ export function refreshPeer(target: Connection): Promise<void> {
       if (!(await browser.permissions.contains({ origins: [siteMatchPattern(target.url)] })))
         throw new Error('尚未取得数据库地址的访问权限，请检查连接并授权。')
       await current.runtime.register()
-      await current.runtime.renew()
+      if (renewLease) await current.runtime.renew()
       current.error = undefined
     } catch (error) {
       current.error =
