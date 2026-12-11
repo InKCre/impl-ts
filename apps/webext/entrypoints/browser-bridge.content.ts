@@ -13,7 +13,6 @@ export default defineContentScript({
   matches: [],
   registration: 'runtime',
   main(ctx) {
-    // Granting a second information-base binding may inject the bridge again in the same page.
     const marker = '__inkcreBrowserBridgeV1'
     const scope = globalThis as typeof globalThis & { [marker]?: boolean }
     if (scope[marker]) return

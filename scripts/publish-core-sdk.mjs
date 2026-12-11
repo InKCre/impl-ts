@@ -29,7 +29,6 @@ async function api(route) {
 }
 
 async function releaseByTag(tag) {
-  // Draft releases have no tag lookup until publication; list includes authenticated drafts.
   for (let page = 1; ; page += 1) {
     const releases = await api(`releases?per_page=100&page=${page}`)
     assert.ok(Array.isArray(releases), 'GitHub release inventory is unavailable')
@@ -185,7 +184,6 @@ export async function main(command) {
   const payloadTag = `core-v${receipt.version}`
   let release = await releaseByTag(payloadTag)
   if (!release) {
-    // The create response owns the new identity; immediate list reads can still omit it.
     release = JSON.parse(
       gh([
         'api',

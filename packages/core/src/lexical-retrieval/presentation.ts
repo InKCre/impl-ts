@@ -2,12 +2,10 @@ import { ResolverCache, UnknownResolverError, type RecallTarget } from '../info-
 import type { LexicalRetrievalMatch } from './main'
 
 export interface RecallGroup extends RecallTarget {
-  /** True when a Resolver supplied a reading destination rather than a raw Block. */
   readable: boolean
   matches: LexicalRetrievalMatch[]
 }
 
-/** Group this result window for reading without changing retrieval evidence or rank. */
 export async function presentLexicalMatches(
   matches: LexicalRetrievalMatch[]
 ): Promise<RecallGroup[]> {

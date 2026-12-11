@@ -25,7 +25,6 @@ const omitted = new Set([
   'OBJECT',
   'EMBED',
 ])
-/** Copy loaded structure without active code, editable drafts, or extension UI. */
 export function capturePage(selectionOnly: boolean): PageCapture {
   const coverage: string[] = [
     '仅包含当前已加载的 DOM；不包含已卸载的虚拟列表、canvas 或封闭组件内部内容。',

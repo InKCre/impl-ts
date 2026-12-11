@@ -63,7 +63,6 @@ function count(value: unknown): number | undefined {
 
 function instant(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
-  // Normalize the two exporter date forms before parsing across browsers.
   const providerDate = /^\w{3} (\w{3}) (\d{2}) (\d{2}:\d{2}:\d{2}) \+0000 (\d{4})$/.exec(value)
   const exportDate = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) \+00:00$/.exec(value)
   const months = [
@@ -114,7 +113,6 @@ function tweet(value: unknown): Fields {
   const legacyId = fields(node.legacy).id_str
   if (!nativeId || (legacyId !== undefined && legacyId !== nativeId)) return {}
   if (node.__typename === 'Tweet') return node
-  // Some v1.4.3 exports retain the Tweet fields but omit the discriminator.
   if (node.__typename === undefined && legacyId === nativeId) return node
   return {}
 }
@@ -155,7 +153,6 @@ function richText(
     return style ? [style] : []
   })
   const visible = RangeSchema.safeParse(rawVisible).data
-  // X provides decoded-text offsets alongside escaped text.
   const decoded = value.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, entity: string) => {
     const decodedEntities: Record<string, string> = {
       amp: '&',
@@ -378,10 +375,6 @@ function readPost(
   }).data
 }
 
-/**
- * Parse the bare v1.4.3 array exported from Bookmarks with Include all metadata.
- * The caller supplies the source view because the export has no feed or owner identifier.
- */
 export function parseBookmarkExport(input: string): BookmarkExport {
   let rows: unknown
   try {

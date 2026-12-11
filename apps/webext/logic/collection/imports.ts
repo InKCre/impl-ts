@@ -192,7 +192,6 @@ export async function importStep(): Promise<boolean> {
       const pending = (await outbox()).find((entry) => entry.id === run.requestId)
       if (!pending) throw new Error('本机提交记录缺失，请保留任务并检查存储。')
       if (pending.state === 'blocked') {
-        // Keep the accepted payload and checkpoint; retry must not fetch the source again.
         run.state = 'paused'
         run.error = pending.error ?? '提交需要处理，材料仍保存在本机。'
         await persistProgress(run)

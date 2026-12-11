@@ -85,7 +85,6 @@ async function sourceTab(sender: Sender) {
   if (sender.id !== browser.runtime.id || !sender.tab?.id || sender.frameId !== 0)
     throw new Error('不接受此页面消息。')
   const tab = await browser.tabs.get(sender.tab.id)
-  // Firefox retains the content context's initial sender URL across History API navigation.
   if (!tab.url || !sender.url || new URL(tab.url).origin !== new URL(sender.url).origin)
     throw new Error('网页已导航，请重新取得内容。')
   httpURL(tab.url)
@@ -177,7 +176,6 @@ export async function initializeCollection() {
             storageId: -4,
           })
         )
-        // Keep the whole migration atomic and never replace an already configured collection Peer.
         await transaction(['connections', 'settings'], 'readwrite', async (tx) => {
           if (await idbResult(tx.objectStore('connections').count())) return
           const config = SettingsSchema.parse(

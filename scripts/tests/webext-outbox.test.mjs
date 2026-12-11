@@ -19,7 +19,6 @@ class DatabaseFailure extends Error {
   }
 }
 
-// Run the real dispatcher with isolated persistence and submission boundaries.
 function fixture(failure) {
   const command = {
     request_id: 'captured-request',

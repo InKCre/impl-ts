@@ -378,8 +378,6 @@ void test('GitHub discovery and exact lookup resolve both Web release entry form
   }
 })
 
-// Exercise the real request/auth modules without starting application configuration or telemetry.
-// This fixture also runs before a distribution build when isolating an auth regression locally.
 async function authenticationFixture() {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'inkcre-auth-'))
   try {
@@ -523,7 +521,6 @@ void test('Vue default authentication renews JWTs and binds requests to the sele
     assert.equal(calls.at(-1).url.startsWith('https://b.example/database/'), true)
     assert.equal(matchesSecret(calls.at(-1).token, 'secret-b'), true)
 
-    // Signing is asynchronous; neither an old result nor its failure may alter the new cache.
     select('https://a.example/database', 'late-secret-a')
     const releaseA = deferNextSignature()
     const lateA = authStore.newToken()
@@ -534,7 +531,6 @@ void test('Vue default authentication renews JWTs and binds requests to the sele
     assert.equal(authStore.token.value, signedB)
     assert.equal(matchesSecret(signedB, 'current-secret-b'), true)
 
-    // A switch while the actual fetch authorizer is awaiting a signature must never reach I/O.
     select('https://a.example/database', 'request-secret-a')
     const signingRequest = rawPostgrestFetch('/rpc/read')
     select('https://b.example/database', 'request-secret-b')
@@ -544,7 +540,6 @@ void test('Vue default authentication renews JWTs and binds requests to the sele
     await rawPostgrestFetch('/rpc/read')
     assert.equal(matchesSecret(calls.at(-1).token, 'request-secret-b'), true)
 
-    // Origin and path boundaries prevent same-host/different-port and prefix confusion.
     for (const baseUrl of [
       'https://b.example/databases',
       'https://b.example:444/database',
@@ -580,7 +575,6 @@ void test('Vue default authentication renews JWTs and binds requests to the sele
       { args: [], receiver: undefined },
     ])
 
-    // Requests already handed to the transport retain their original matching URL/token pair.
     let markStarted
     const started = new Promise((resolve) => {
       markStarted = resolve

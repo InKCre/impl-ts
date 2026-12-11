@@ -33,7 +33,6 @@ import {
   setExtensionPeerEnabled,
 } from '@/extension-peer-control'
 
-/** The card props the runtime reads. Structural, so the component can pass `props` directly. */
 export interface ExtensionCardData {
   extension: InstalledExtension
   participations: ExtensionParticipation[]
@@ -42,16 +41,6 @@ export interface ExtensionCardData {
   currentPeerId: string
 }
 
-/**
- * Per-peer participation runtime for an extension card: live status observation,
- * enable/uninstall commands, published-distribution catalog facts, and the
- * extension's setup contribution.
- *
- * Request-guarded throughout: `refreshRuntime` samples must not replace the
- * status observed after a command completes (`perform` bumps `runtimeRequest`
- * so the pre-command sample is discarded), and everything connection-scoped
- * checks `ownsConnection` so stale async work dies with a switched connection.
- */
 export function useExtensionPeerRuntime(options: {
   data: ExtensionCardData
   onParticipationChanged: () => void
@@ -100,7 +89,6 @@ export function useExtensionPeerRuntime(options: {
   }
 
   async function refreshCard(): Promise<void> {
-    // Catalog facts are populated only by an explicit version choice, never by initial card mounting.
     publishedFormats.value = {}
     await refreshRuntime()
   }
@@ -114,7 +102,6 @@ export function useExtensionPeerRuntime(options: {
       request === runtimeRequest && ownsConnection(meta) && getExtensionHost() === host
     try {
       if (extensionHostConnectionReady.value && extensionHostRestoreState.value !== 'failed') {
-        // Restore attempts every enabled module; a failure still leaves per-module status to inspect.
         await startExtensionHost().catch(() => {})
       }
       if (!ownsRefresh()) return
@@ -153,7 +140,6 @@ export function useExtensionPeerRuntime(options: {
   async function perform(peer: Peer, operation: () => Promise<unknown>): Promise<Error | null> {
     if (busyPeer.value) return null
     busyPeer.value = peer.id
-    // A pre-command sample must not replace the status observed after its completion.
     runtimeRequest += 1
     delete errors.value[peer.id]
     let operationError: Error | null = null
@@ -167,7 +153,6 @@ export function useExtensionPeerRuntime(options: {
     } catch (error) {
       operationError = error instanceof Error ? error : new Error(String(error))
     } finally {
-      // A failed command may still have persisted its desired intent.
       if (ownsOperation()) options.onParticipationChanged()
       try {
         if (ownsOperation()) await refreshRuntime()
@@ -180,7 +165,6 @@ export function useExtensionPeerRuntime(options: {
   }
 
   async function togglePeer(peer: Peer, enabled: boolean): Promise<void> {
-    // Disabling on the current browser tears the setup popup down with the module.
     if (!enabled && peer.id === data.currentPeerId) await closeSetup()
     await perform(peer, () =>
       setExtensionPeerEnabled({
@@ -211,8 +195,6 @@ export function useExtensionPeerRuntime(options: {
     if (!error) toast.success(t('extension.uninstallSuccess'))
   }
 
-  // --- Setup contribution popup (contribution state is refreshed by refreshRuntime) ---
-
   const setupOpen = ref(false)
   const setupComponent = shallowRef<Component | null>(null)
 
@@ -226,8 +208,6 @@ export function useExtensionPeerRuntime(options: {
     setupComponent.value = null
     await nextTick()
   }
-
-  // --- Display helpers ---
 
   function distributionLabel(distribution: NativeDistribution | null): string {
     return distribution === 'python'
@@ -273,8 +253,6 @@ export function useExtensionPeerRuntime(options: {
       supported.length > 0 && supported.every((format) => publishedFormats.value[format] === false)
     )
   }
-
-  // --- Lifecycle ---
 
   watch(() => data.livePeerIds, refreshRuntime)
   watch(extensionHostRestoreState, (state) => {

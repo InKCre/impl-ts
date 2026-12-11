@@ -157,7 +157,6 @@ export async function inspectNativeModuleFederation({
     extensionPackage.devDependencies?.['@inkcre/ui-web']
   const uiShare = manifest.shared?.filter((shared) => shared.name === '@inkcre/ui-web') ?? []
   assert.ok(uiShare.length <= 1, 'manifest must not duplicate @inkcre/ui-web shares')
-  // 未消费 UI JavaScript 的生产入口不会在构建产物中生成 UI share。
   if (uiShare.length) {
     assert.ok(uiVersion, 'shared @inkcre/ui-web must declare the producer UI version')
     assert.equal(uiShare[0].requiredVersion, uiVersion)
@@ -252,7 +251,6 @@ export async function verifyPublicModuleFederation({
   expectedManifest.metaData.publicPath = publicPrefix
   assert.deepEqual(publicManifest, expectedManifest, 'Registry changed fields besides publicPath')
 
-  // Manifest references omit transitive chunks, maps and other uploaded files.
   const snapshotFiles = await listSnapshotFiles(artifactDirectory)
   for (const relativePath of snapshotFiles.filter((file) => file !== 'mf-manifest.json')) {
     const response = await fetchImplementation(new URL(relativePath, publicPrefix), {
@@ -298,7 +296,6 @@ function assertPublicArtifactResponse(response, label) {
     '*',
     `${label} must allow browser reads`
   )
-  // Immutable bytes still require revalidation so Registry blocking remains effective.
   assert.equal(
     response.headers.get('cache-control'),
     'public, no-cache',

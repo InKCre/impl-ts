@@ -29,9 +29,7 @@ if (!instance) {
       })
     )
     instance = identity.workspace.instance
-  } catch {
-    // The usage error below explains the explicit fallback.
-  }
+  } catch {}
 }
 
 if (!['ensure', 'ready', 'reset', 'status', 'stop'].includes(command) || !instance) {

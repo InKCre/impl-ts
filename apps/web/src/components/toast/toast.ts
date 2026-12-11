@@ -1,18 +1,11 @@
 import { reactive, readonly } from 'vue'
 
-// Lightweight toast queue. App-level; mount <ToastHost /> once in App.vue.
-//
-// Design: neutral surface + border + low elevation (DESIGN "默认直角, 默认无阴影
-// 但浮层允许低强度阴影"). Only error toasts use feedback.error color.
-// A11y: success/info use role="status" (polite), error uses role="alert" (assertive).
-
 export type ToastKind = 'info' | 'success' | 'error'
 
 export interface ToastItem {
   id: number
   kind: ToastKind
   message: string
-  // Auto-dismiss after this many ms; 0 means manual close only.
   durationMs: number
 }
 
@@ -39,13 +32,13 @@ function dismiss(id: number): void {
 
 function push(kind: ToastKind, message: string, durationMs?: number): number {
   const id = nextId++
-  const effectiveDuration =
+  const autoDismissAfterMs =
     durationMs ?? (kind === 'error' ? ERROR_DURATION_MS : DEFAULT_DURATION_MS)
-  state.items.push({ id, kind, message, durationMs: effectiveDuration })
-  if (effectiveDuration > 0) {
+  state.items.push({ id, kind, message, durationMs: autoDismissAfterMs })
+  if (autoDismissAfterMs > 0) {
     timers.set(
       id,
-      setTimeout(() => dismiss(id), effectiveDuration)
+      setTimeout(() => dismiss(id), autoDismissAfterMs)
     )
   }
   return id

@@ -1,9 +1,7 @@
-// Models
 export * from './block'
 export * from './relation'
 export * from './router'
 
-// Resolvers
 export * as resolvers from './resolvers'
 export {
   Resolver,
@@ -19,7 +17,6 @@ export {
   HtmlResolver,
   ZipResolver,
   registerCoreResolvers,
-  // Resolver base types and utilities
   type ResolverContentState,
   type RecallTarget,
   type SolvedContentRendererProps,
@@ -43,10 +40,8 @@ export {
   type ZipSolvedContent,
 } from './resolvers'
 
-// Storages
 export * as storages from './storages'
 export {
-  // Storage base class and types
   Storage,
   WritableStorage,
   StorageType,
@@ -55,7 +50,6 @@ export {
   type StorageRef,
   StorageRefZ,
   type IStorageBlock,
-  // HTTP storage implementations
   HttpStorage,
   StorageContentTooLargeError,
   PostgreSQLBinaryStorage,

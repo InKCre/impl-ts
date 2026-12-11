@@ -44,9 +44,7 @@ for (const relativePath of ['_worker.js']) {
   try {
     await access(`${distRoot}/${relativePath}`)
     errors.push(`unexpected runtime output: apps/web/dist/${relativePath}`)
-  } catch {
-    // The Web App release is a static Pages artifact.
-  }
+  } catch {}
 }
 
 try {

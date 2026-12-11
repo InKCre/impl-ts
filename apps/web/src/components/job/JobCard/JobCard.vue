@@ -9,7 +9,6 @@ const props = defineProps(jobCardProps)
 const emit = defineEmits(jobCardEmits)
 const { t } = useI18n()
 
-// --- computed ---
 const statusColor = computed(() => {
   switch (props.job.status) {
     case JobStatus.TIMED_OUT:
@@ -20,7 +19,6 @@ const statusColor = computed(() => {
   }
 })
 
-// --- methods ---
 const formatDate = (date: Date | null) => {
   if (!date) return t('job.notAvailable')
   return dayjs(date).format('YYYY-MM-DD HH:mm:ss')

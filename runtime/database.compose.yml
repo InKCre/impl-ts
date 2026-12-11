@@ -12,7 +12,6 @@ services:
     ports:
       - '127.0.0.1:${POSTGRES_PORT:-0}:5432'
     healthcheck:
-      # 初始化临时进程只开放 Unix socket；restore 需要正式进程的 TCP 监听。
       test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d inkcre']
       interval: 2s
       timeout: 3s

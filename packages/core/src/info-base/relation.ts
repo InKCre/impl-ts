@@ -9,10 +9,6 @@ export const makeRelationProp = (v?: any) => makeObjectProp<Relation>(v)
 export const makeRelationRefProp = (v?: any) => makeNumberProp<RelationRef>(v)
 export const RelationRefZ = z.number()
 
-/**
- * Relation represents a directed edge between two blocks in the info-base.
- * Relations can have typed content (e.g., "attachment:photo", "reference:cite").
- */
 export class Relation extends Z.class({
   id: RelationRefZ,
   updated_at: z.coerce

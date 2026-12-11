@@ -34,7 +34,6 @@ export type S3StorageConfig = z.input<typeof s3ConfigSchema>
 const pointerPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 function parseEndpoint(input: string): URL {
-  // URL accepts and normalizes several malformed forms, so validate the original spelling.
   const authority = /^https?:\/\/([^/]+)/i.exec(input)?.[1]
   if (
     !authority ||
@@ -189,7 +188,6 @@ export class S3BlobStorage extends RemoteBlobStorage {
   }
 
   protected async authorize(url: URL, request: StorageRequest): Promise<Request> {
-    // The signer decodes a bare plus as a space. Encode literal plus signs before signing.
     url.pathname = url.pathname.replace(/\+/g, '%2B')
     if (request.body !== undefined) {
       const digest = await crypto.subtle.digest('SHA-256', request.body)

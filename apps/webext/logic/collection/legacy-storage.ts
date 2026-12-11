@@ -33,7 +33,6 @@ export async function migrateLegacyStorage() {
   assertExtensionOrigin()
   for (const key of protectedKeys) {
     await readLegacyValue(key)
-    // A previous run may have stopped after the IDB copy, before removing the old key.
     await browser.storage.local.remove(key)
   }
 }

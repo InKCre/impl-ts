@@ -32,7 +32,6 @@ void test('Changesets reads all pending intent in a shallow detached release che
       assert.match(error.output.join(''), /Failed to find where HEAD diverged from "main"/)
       return true
     })
-    // The baseline is local to this immutable build checkout, not a moving remote branch.
     git('branch', 'main', git('rev-parse', 'HEAD').toString().trim())
     status()
     const plan = JSON.parse(await readFile(statusPath, 'utf8'))

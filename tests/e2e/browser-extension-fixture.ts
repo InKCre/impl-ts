@@ -37,8 +37,6 @@ export const test = base.extend<{
     )
     if (collectionPermissions) {
       const manifest = { ...originalManifest }
-      // Native permission UX is checked separately. This profile contains only
-      // synthetic localhost pages, bookmarks and history; browser APIs stay real.
       manifest.host_permissions = ['http://127.0.0.1/*']
       manifest.permissions = [...new Set([...manifest.permissions, 'bookmarks', 'history'])]
       await writeFile(join(loadedExtension, 'manifest.json'), JSON.stringify(manifest))

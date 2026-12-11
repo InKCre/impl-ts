@@ -8,7 +8,6 @@ async function readJson(page: BrowserPage, path: string, parameters: Record<stri
   const url = new URL(path, apiOrigin)
   url.search = new URLSearchParams(parameters).toString()
   return page.evaluate(async (address) => {
-    // This runs in the selected logged-in tab; credentials never leave the browser profile.
     const response = await fetch(address, { credentials: 'include' })
     if (!response.ok) throw new Error(`B 站请求失败（HTTP ${response.status}）。`)
     const value: unknown = await response.json()

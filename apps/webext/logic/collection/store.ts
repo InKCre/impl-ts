@@ -76,9 +76,7 @@ export async function transaction<T>(
   } catch (error) {
     try {
       tx.abort()
-    } catch {
-      /* The transaction may already have aborted. */
-    }
+    } catch {}
     await completed.catch(() => undefined)
     throw error
   }

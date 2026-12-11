@@ -17,7 +17,6 @@ const poolConfig = z.strictObject({
     .refine((ids) => new Set(ids).size === ids.length),
 })
 
-/** Binary drivers use the selected connection for both catalogue and byte operations. */
 export class BinaryStorageClient {
   private readonly storages: DBAPIClient<'storages'>
   private readonly types: DBAPIClient<'storage_types'>

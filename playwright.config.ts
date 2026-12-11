@@ -2,7 +2,6 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig, devices } from '@playwright/test'
 
 export default defineConfig({
-  // Node tests use package exports, not consumers' browser-source type aliases.
   tsconfig: fileURLToPath(new URL('./tsconfig.json', import.meta.url)),
   testDir: './tests/e2e',
   fullyParallel: false,

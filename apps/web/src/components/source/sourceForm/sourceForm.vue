@@ -22,7 +22,6 @@ const {
   error: typesError,
   execute: loadTypes,
 } = useAsyncState(() => SourceType.getAll(), [], {
-  // The form renders the error and retains its draft for retry.
   onError: () => undefined,
 })
 const typeOptions = computed(() =>

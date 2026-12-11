@@ -1,4 +1,3 @@
-/** Independent SDK entry. Importing it does not select a connection or start a Peer. */
 export { DatabaseClient, APIError, rawPostgrestFetch } from './base/client'
 export type {
   DatabaseConnection,

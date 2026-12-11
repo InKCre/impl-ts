@@ -92,7 +92,6 @@ async function writePreloadHelper(root, outputFile) {
   const styles = Object.fromEntries(
     await Promise.all(files.map(async (file) => [file, await inlineStylesheet(root, file)]))
   )
-  // Webpack folds JS preloads into the script. Keep Vite's CSS-before-import order.
   await writeFile(
     outputFile,
     `const styles = ${JSON.stringify(styles)};
@@ -140,7 +139,6 @@ async function compile(webpack, options) {
         return reject(unsupported(stats.toString({ all: false, errors: true })))
       const { warnings = [] } = stats.toJson({ all: false, warnings: true })
       const unresolved = warnings.find(({ message, moduleName }) => {
-        // The MF runtime defines its generic remote loader even for a closed extension.
         const federationRuntime = /__mf_v__runtimeInit__mf_v__-[\w-]+\.js$/.test(moduleName ?? '')
         return message.startsWith('Critical dependency:') && !federationRuntime
       })
@@ -166,8 +164,6 @@ export async function packClassic({ artifactDirectory, outputFile, globalName, w
     const { file, producerName } = await remoteEntry(root)
 
     if (typeof producerName === 'string' && producerName) {
-      // The generated entry initializes another MF runtime. Give it the same release ID
-      // as the global container so two versions cannot reuse one internal instance.
       const entry = await readFile(file, 'utf8')
       const isolated = entry
         .replaceAll(JSON.stringify(producerName), JSON.stringify(globalName))
@@ -177,7 +173,6 @@ export async function packClassic({ artifactDirectory, outputFile, globalName, w
 
     await writePreloadHelper(root, helper)
     const entryPath = './' + path.relative(staging, file).split(path.sep).join('/')
-    // Explicit exports also make Webpack fail for an input that is not an MF container.
     await writeFile(entryModule, `export { get, init } from ${JSON.stringify(entryPath)};\n`)
     const assetRoot = pathToFileURL(root + path.sep).href
     await compile(webpack, {
@@ -206,7 +201,6 @@ export async function packClassic({ artifactDirectory, outputFile, globalName, w
             const name = 'InKCreArtifactUrls'
             compiler.hooks.thisCompilation.tap(name, (compilation) => {
               compilation.hooks.processAssets.tap(
-                // Minifiers can use string contents when assigning short variable names.
                 { name, stage: webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_SIZE - 1 },
                 () => {
                   if (!compilation.getAsset(BUNDLE)) return

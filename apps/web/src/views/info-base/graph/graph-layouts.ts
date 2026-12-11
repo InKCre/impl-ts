@@ -12,22 +12,11 @@ import {
 
 import type { BlockNode, RelationEdge } from './graph-model'
 
-/**
- * Graph layout algorithms.
- *
- * Every layout returns a position map for the nodes it manages; the caller
- * applies them to its reactive state. Dragged nodes always keep their current
- * coordinates — a user drag owns its position until a full scene reload.
- */
-
-/** Block card dimensions used for collision and size estimation. */
 export const GRAPH_NODE_WIDTH = 182
 export const GRAPH_NODE_HEIGHT = 122
-/** Fallback size when Vue Flow has not measured a node yet. */
 export const FALLBACK_NODE_WIDTH = 180
 export const FALLBACK_NODE_HEIGHT = 80
 
-/** Minimal structural view of a Vue Flow node, to avoid coupling to its API. */
 export interface MeasuredNode {
   id: string
   position: { x: number; y: number }
@@ -55,7 +44,6 @@ function measuredById(ctx: LayoutContext): Map<string, MeasuredNode> {
   return new Map(ctx.measured.map((node) => [node.id, node]))
 }
 
-/** Positions of dragged nodes are pinned to their current coordinates. */
 function pinDragged(
   ctx: LayoutContext,
   byId: Map<string, MeasuredNode>
@@ -80,7 +68,6 @@ function applyPositions(
   }))
 }
 
-/** Run a d3-force simulation synchronously and return the settled positions. */
 function simulate(
   simNodes: SimNode[],
   simLinks: SimLink[],
@@ -108,7 +95,6 @@ function buildSimLinks(simNodes: SimNode[], edges: RelationEdge[]): SimLink[] {
     .map((edge) => ({ source: edge.source, target: edge.target }))
 }
 
-/** Hierarchical top-down layout via dagre. Skips dragged nodes. */
 export function layoutHierarchical(ctx: LayoutContext): BlockNode[] {
   const byId = measuredById(ctx)
   const unpositioned = ctx.nodes.filter((node) => !ctx.dragged.has(node.id))
@@ -146,7 +132,6 @@ export function layoutHierarchical(ctx: LayoutContext): BlockNode[] {
   return applyPositions(ctx.nodes, positions)
 }
 
-/** Force-directed layout via d3-force. */
 export function layoutForce(ctx: LayoutContext): BlockNode[] {
   const byId = measuredById(ctx)
   const simNodes: SimNode[] = ctx.nodes.map((node) => ({
@@ -182,11 +167,9 @@ export function layoutForce(ctx: LayoutContext): BlockNode[] {
   return applyPositions(ctx.nodes, positions)
 }
 
-/** Radial layout: rings by BFS depth from the focal block, via d3-force. */
 export function layoutRadial(ctx: LayoutContext, focalId: string | null): BlockNode[] {
   const byId = measuredById(ctx)
 
-  // Adjacency from edges, BFS from the focal node to assign ring depths.
   const adjacency = new Map<string, string[]>()
   for (const edge of ctx.edges) {
     if (!adjacency.has(edge.source)) adjacency.set(edge.source, [])
@@ -263,12 +246,6 @@ export function layoutRadial(ctx: LayoutContext, focalId: string | null): BlockN
   return applyPositions(ctx.nodes, positions)
 }
 
-/**
- * Position only the newly merged nodes near their connected existing nodes;
- * existing nodes keep their coordinates.
- * Returns null when there are no existing nodes to anchor to — the caller
- * should then run its full layout algorithm of choice.
- */
 export function layoutNewNodes(ctx: LayoutContext, newNodeIds: Set<string>): BlockNode[] | null {
   const newNodes = ctx.nodes.filter((node) => newNodeIds.has(node.id))
   const existingPositions = new Map<string, { x: number; y: number }>()
@@ -316,7 +293,6 @@ export function layoutNewNodes(ctx: LayoutContext, newNodeIds: Set<string>): Blo
     if (position) {
       positions.set(newNode.id, position)
     } else {
-      // Disconnected from existing nodes: fan out right of the graph's centroid.
       const fallbackIndex = newNodes.indexOf(newNode)
       positions.set(newNode.id, {
         x: sumX / existingPositions.size + GRAPH_NODE_WIDTH + spacing,

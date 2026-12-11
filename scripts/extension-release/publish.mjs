@@ -49,7 +49,6 @@ export async function publishArtifact({
       'saved ZIP rebuilds a different artifact commit'
     )
     const artifactRef = 'refs/tags/inkcre-mf/' + candidate.name + '/v' + candidate.version
-    // A retry can push the exact ref again. Git rejects a different object at an existing tag.
     execFileSync('git', ['push', remote, commit + ':' + artifactRef], { cwd: workspace })
     await verifyHostedArtifact(
       transport.manifest_url,

@@ -29,7 +29,6 @@ export function peerErrors(): Record<string, string> {
     [...peers].filter(([, peer]) => peer.error).map(([id, peer]) => [id, peer.error!])
   )
 }
-/** Registration is presence information, not permission to use the database. */
 export function refreshPeer(target: Connection): Promise<void> {
   let peer = peers.get(target.id)
   if (

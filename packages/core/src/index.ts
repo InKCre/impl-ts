@@ -1,22 +1,9 @@
-/**
- * @inkcre/core
- *
- * Core protocols and utilities for InKCre applications.
- * This package provides environment-agnostic interfaces for:
- * - Extension lifecycle (ExtensionModule)
- * - Content resolution (Resolver)
- * - Storage abstraction (Storage)
- */
-
-// Core singleton
 export { store } from './store'
 export * from './browser-automation'
 
-// Base layer
 export { APIError, DBAPIClient, rawPostgrestFetch } from './base'
 export type { RawPostgrestRequestOptions, DatabaseTokenProvider } from './base/db-api'
 
-// Native Web Extension Host and Module Federation lifecycle
 export {
   ExtensionNameSchema,
   ExtensionVersionSchema,
@@ -49,7 +36,6 @@ export {
   type GitHubExtensionRelease,
 } from './extension'
 
-// Peer discovery and delegation
 export {
   Peer,
   PeerManager,
@@ -76,7 +62,6 @@ export {
   makePeerRefProp,
 } from './peer'
 
-// Peer-delivered business capabilities
 export {
   SemanticRetrievalManager,
   SemanticRetrievalDelegationError,
@@ -123,7 +108,6 @@ export {
   RUMINATION_CAPABILITY,
 } from './organization'
 
-// Source
 export {
   Source,
   SourceForm,
@@ -140,7 +124,6 @@ export {
   makeSourceRefProp,
 } from './source'
 
-// Durable background execution and recurring definitions
 export {
   Job,
   JobType,
@@ -153,7 +136,6 @@ export {
 } from './job'
 export { Cron, CronForm } from './cron'
 
-// Observability
 export * from './obsrv/contracts'
 export { ObservabilityClient } from './obsrv/client'
 export { createObservabilityClient } from './obsrv/app'
@@ -166,9 +148,7 @@ export {
   telemetryDiagnosticsUrl,
 } from './obsrv'
 
-// Info-Base (Blocks, Relations, Storage, Resolvers)
 export {
-  // Models
   Block,
   BlockForm,
   Relation,
@@ -179,7 +159,6 @@ export {
   makeBlockRefProp,
   makeRelationProp,
   makeRelationRefProp,
-  // Resolver protocols
   type ResolverContentState,
   type RecallTarget,
   type SolvedContentRendererProps,
@@ -188,7 +167,6 @@ export {
   type InfoBaseRouter,
   setInfoBaseRouter,
   getInfoBaseRouter,
-  // Resolver implementations
   Resolver,
   ResolverCache,
   CORE_RESOLVER_IDS,
@@ -220,7 +198,6 @@ export {
   type PdfSolvedContent,
   type VideoSolvedContent,
   type ZipSolvedContent,
-  // Storage protocols
   Storage,
   WritableStorage,
   StorageType,
@@ -229,7 +206,6 @@ export {
   type StorageRef,
   StorageRefZ,
   type IStorageBlock,
-  // HTTP storage implementations
   HttpStorage,
   StorageContentTooLargeError,
   PostgreSQLBinaryStorage,
@@ -241,7 +217,6 @@ export {
   type PostgreSQLBlobPointer,
 } from './info-base'
 
-// Configuration
 export {
   configStore,
   PeerConfigSchema,
@@ -263,7 +238,6 @@ export {
   type WebextStorageLike,
 } from './config'
 
-// Database protocol
 export {
   databaseRuntimeContract,
   peerJwtContract,
@@ -275,10 +249,8 @@ export {
   type RelationRow,
 } from './database'
 
-// Authentication
 export { authStore, signDatabaseToken } from './auth'
 
-// Utils
 export {
   unknownProp,
   numericProp,
@@ -295,5 +267,4 @@ export {
   zinstance,
 } from './utils'
 
-// AI (placeholder)
 export * from './libs/ai'

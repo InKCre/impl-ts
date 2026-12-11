@@ -3,11 +3,6 @@ import { useI18n } from 'vue-i18n'
 import { Job, JobManager } from '@inkcre/core'
 import type { JsonEditorValidation } from '@inkcre/ui-web'
 
-/**
- * State and actions for the "new job" popup on the source detail view. The
- * jobs list is owned by `useSourceDetail` and passed in; the view supplies
- * `onCreated` for post-create navigation.
- */
 export function useJobCreator(options: {
   sourceId: ComputedRef<number>
   jobs: Ref<Job[]>

@@ -118,9 +118,7 @@ export async function syncAutomationScripts(): Promise<void> {
 function post(port: Port, value: unknown): void {
   try {
     port.postMessage(value)
-  } catch {
-    // A disappearing Web page is handled by the Port's disconnect cleanup.
-  }
+  } catch {}
 }
 
 function release(session: Session): Promise<void> {
@@ -391,7 +389,6 @@ export function initializeBrowserAutomation(): void {
       return
     }
     ports.set(port, origin)
-    // Opening and closing are serialized per page; CDP traffic must keep flowing concurrently.
     let lifecycle = Promise.resolve()
     port.onMessage.addListener((raw: unknown) => {
       const parsed = BrowserBridgeRequestSchema.safeParse(raw)

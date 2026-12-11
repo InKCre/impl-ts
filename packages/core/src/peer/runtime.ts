@@ -14,7 +14,6 @@ export interface WebPeerIdentity {
   defaultName: string
 }
 
-/** Browser ownership for one durable Peer identity and its database-time lease. */
 export class WebPeerRuntime {
   private timer: ReturnType<typeof setInterval> | null = null
   private registered = false
@@ -29,7 +28,6 @@ export class WebPeerRuntime {
     readonly renewIntervalSeconds = WEB_PEER_LEASE_RENEW_INTERVAL_MS / 1000
   ) {}
 
-  /** Read canonical configuration before the browser's lease runtime is ready. */
   async prepare(): Promise<Peer> {
     this.assertActive()
     if (this.preparedPeer) return this.preparedPeer

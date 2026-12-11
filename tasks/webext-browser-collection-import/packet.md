@@ -1,6 +1,6 @@
 # WebExt 浏览器采集与已有资料导入
 
-这是 WebExt 重写的任务记录，含当时候选、授权和验收。当前 [WebExt 使用说明](../../apps/webext/README.md)与[版本和安装说明](../../docs/40-deployment/webext-delivery.md)随主线维护。下文的无数据库 CI 和跳过计数只适用于当时的候选。主线 WebExt 浏览器门禁为 [独占数据库验收](../../apps/webext/CONTRIBUTING.md#verification)。
+这是 WebExt 重写的任务记录，含当时候选、授权和验收。当前 [WebExt 使用说明](../../apps/webext/README.md)与[版本和安装说明](../../docs/40-deployment/webext-delivery.md)随主线维护。下文的无数据库 CI 和跳过计数只适用于当时的候选。主线 WebExt 浏览器门禁为 [独占数据库验收](https://github.com/InKCre/impl-ts/blob/a751a4f4df05d9a80aaa0db9089d31223212895e/apps/webext/CONTRIBUTING.md#verification)。
 
 ## 2026-10-27 Discourse 增量合并
 

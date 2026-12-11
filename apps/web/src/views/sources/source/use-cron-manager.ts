@@ -2,11 +2,6 @@ import { ref, type ComputedRef, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Cron, CronForm } from '@inkcre/core'
 
-/**
- * Cron schedule management for the source detail view: the create popup, run
- * action, and delete confirmation. The crons list is owned by
- * `useSourceDetail` and passed in for mutation.
- */
 export function useCronManager(options: {
   sourceId: ComputedRef<number>
   crons: Ref<Cron[]>

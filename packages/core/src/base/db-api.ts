@@ -36,7 +36,6 @@ export type RawPostgrestRequestOptions = Omit<
   tokenProvider?: DatabaseTokenProvider
 }
 
-/** Compatibility with the published Vue entry; new SDK callers supply a connection. */
 export function rawPostgrestFetch(path: string, options: RawPostgrestRequestOptions = {}) {
   return fetchRaw(path, {
     ...options,
@@ -47,7 +46,6 @@ export function rawPostgrestFetch(path: string, options: RawPostgrestRequestOpti
   })
 }
 
-/** Application-selected default retained for published Vue consumers. */
 export class DBAPIClient<
   Relation extends RelationName,
   DT = RelationRow<Relation>,
@@ -59,7 +57,6 @@ export class DBAPIClient<
     baseUrl = '',
     tokenProvider?: DatabaseTokenProvider
   ) {
-    // Unconfigured UI may construct models before the connection form is completed.
     super(relation, defSchema, {
       baseUrl: baseUrl || configStore.metaConfig.INKCRE_PGREST_URL || 'http://unconfigured.invalid',
       tokenProvider: tokenProvider ?? (() => authStore.getToken()),

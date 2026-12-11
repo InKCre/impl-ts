@@ -18,7 +18,6 @@ await withE2eDatabase('webext', (state, jwtSecret) => {
     'pnpm',
     ['exec', 'playwright', 'test', '--project', 'browser-extension', ...process.argv.slice(2)],
     {
-      // Playwright owns its suite deadline so reporters and teardown can finish.
       timeout: 0,
       env: {
         ...process.env,

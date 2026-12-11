@@ -16,7 +16,6 @@ export function configuredRegistry(
         : null
   }
   if (typeof value !== 'string' || !value.trim()) throw new RegistryConfigurationError()
-  // A remote Python Peer's process-level default is not observable from the browser.
   return value
 }
 

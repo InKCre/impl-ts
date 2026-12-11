@@ -66,7 +66,6 @@ export async function buildArtifactCommit({ workspace, tree, sourceRevision, nam
       { cwd: tree, encoding: 'utf8', env }
     ).trim()
   try {
-    // A fresh index and normalized file modes make the commit reproducible from the saved ZIP.
     payloadGit('add', '--force', '--all', '--chmod=-x', '--', '.')
     const treeId = payloadGit('write-tree')
     return payloadGit(

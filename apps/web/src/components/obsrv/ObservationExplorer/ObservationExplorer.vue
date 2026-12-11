@@ -135,7 +135,6 @@ async function refresh(): Promise<void> {
     client.query({ ...applied, since, until }),
     client.status(),
   ])
-  // A completed request always belongs to the connection and filters that started it.
   if (current !== generation) return
   loading.value = false
   hasLoaded.value = true
