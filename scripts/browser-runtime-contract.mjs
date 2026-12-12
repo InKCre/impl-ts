@@ -1,3 +1,6 @@
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { filesUnder, repoRoot } from './contract-files.mjs'
 import ts from 'typescript'
 
 const deploymentFields = new Set([
@@ -208,4 +211,29 @@ export function inspectBrowserArtifact(content) {
   if (/(?:["'`]|\\["'])\/api\/config(?:["'`]|\\["'])/.test(content))
     errors.push('retired /api/config runtime-config channel')
   return errors
+}
+
+export function checkBrowserSources(errors) {
+  try {
+    execFileSync(process.execPath, ['scripts/check-local-runtime-contract.mjs'], {
+      cwd: repoRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (error) {
+    errors.push(`browser source contract failed: ${error.stderr?.toString() || error.message}`)
+  }
+}
+
+export async function checkBrowserBuild(directory, label, errors) {
+  try {
+    for (const path of await filesUnder(directory)) {
+      if (!/\.(?:css|html|js|json|map)$/.test(path)) continue
+      const content = await readFile(`${repoRoot}/${path}`, 'utf8')
+      for (const reason of inspectBrowserArtifact(content)) {
+        errors.push(`${label} contains ${reason}: ${path}`)
+      }
+    }
+  } catch (error) {
+    errors.push(`${label} inspection failed: ${error.message}`)
+  }
 }

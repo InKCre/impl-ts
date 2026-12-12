@@ -1,8 +1,7 @@
-import { access, readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
+import { repoRoot, readJson, exists, hasCoreEntry } from './contract-files.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const jsonOutput = process.argv.includes('--json')
 
 const workspaces = [
@@ -59,38 +58,21 @@ const errors = []
 const members = []
 
 const workspaceRoots = ['packages', 'apps', 'extensions']
-const workspaceCandidates = (
-  await Promise.all(
-    workspaceRoots.map(async (root) => {
-      const entries = await readdir(`${repoRoot}/${root}`, { withFileTypes: true })
-      return entries.filter((entry) => entry.isDirectory()).map((entry) => `${root}/${entry.name}`)
-    })
-  )
-).flat()
-const discoveredWorkspaces = (
-  await Promise.all(
-    workspaceCandidates.map(async (path) => {
-      try {
-        await access(`${repoRoot}/${path}/package.json`)
-        return path
-      } catch {
-        return null
-      }
-    })
-  )
-)
-  .filter((path) => path !== null)
-  .sort()
+const discoveredWorkspaces = []
+for (const root of workspaceRoots) {
+  for (const entry of await readdir(`${repoRoot}/${root}`, { withFileTypes: true })) {
+    const path = `${root}/${entry.name}`
+    if (entry.isDirectory() && (await exists(`${path}/package.json`)))
+      discoveredWorkspaces.push(path)
+  }
+}
+discoveredWorkspaces.sort()
 const declaredWorkspaces = workspaces.map((workspace) => workspace.path).sort()
 
 if (JSON.stringify(discoveredWorkspaces) !== JSON.stringify(declaredWorkspaces)) {
   errors.push(
     `workspace validator inventory does not match discovered packages: declared=${declaredWorkspaces.join(',')} discovered=${discoveredWorkspaces.join(',')}`
   )
-}
-
-async function readJson(relativePath) {
-  return JSON.parse(await readFile(`${repoRoot}/${relativePath}`, 'utf8'))
 }
 
 const rootPackage = await readJson('package.json')
@@ -192,14 +174,10 @@ for (const workspace of workspaces) {
     errors.push(`${workspace.name} must use the workspace @vue/tsconfig catalog`)
   }
 
-  if (
-    packageJson.scripts?.['type-check']?.includes('vue-tsc') &&
-    packageJson.devDependencies?.['vue-tsc'] !== 'catalog:'
-  ) {
-    errors.push(`${workspace.name} must use the workspace vue-tsc catalog`)
-  }
-
   if (packageJson.scripts?.['type-check']?.includes('vue-tsc')) {
+    if (packageJson.devDependencies?.['vue-tsc'] !== 'catalog:') {
+      errors.push(`${workspace.name} must use the workspace vue-tsc catalog`)
+    }
     const vueRequire = createRequire(workspaceRequire.resolve('vue-tsc/package.json'))
     if (vueRequire.resolve('typescript/package.json') !== compilerPath) {
       errors.push(`${workspace.name} vue-tsc resolves a different TypeScript compiler`)
@@ -207,7 +185,7 @@ for (const workspace of workspaces) {
   }
 
   const builderScript = workspace.builderScript ?? 'build'
-  if (workspace.builder && !packageJson.scripts[builderScript].includes(workspace.builder)) {
+  if (workspace.builder && !packageJson.scripts?.[builderScript]?.includes(workspace.builder)) {
     errors.push(`${workspace.name} ${builderScript} script must use ${workspace.builder}`)
   }
 
@@ -243,16 +221,7 @@ const dtsRequire = createRequire(tsdownRequire.resolve('rolldown-plugin-dts/pack
 if (dtsRequire.resolve('typescript/package.json') !== compilerPath) {
   errors.push('Core declaration generation resolves a different TypeScript compiler')
 }
-const expectedCoreEntry = './dist/index.js'
-const expectedCoreTypes = './dist/index.d.ts'
-if (
-  corePackage.main !== expectedCoreEntry ||
-  corePackage.module !== expectedCoreEntry ||
-  corePackage.types !== expectedCoreTypes ||
-  corePackage.exports?.['.']?.import !== expectedCoreEntry ||
-  corePackage.exports?.['.']?.types !== expectedCoreTypes ||
-  corePackage.exports?.['.']?.require
-) {
+if (!hasCoreEntry(corePackage)) {
   errors.push('@inkcre/core must expose one ESM dist entry and its generated declarations')
 }
 

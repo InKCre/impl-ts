@@ -1,40 +1,9 @@
-import { access, readFile, readdir } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { readFile, readdir } from 'node:fs/promises'
+import { repoRoot, filesUnder, readJson, exists } from './contract-files.mjs'
 import { inspectBrowserRuntimeSource } from './browser-runtime-contract.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const jsonOutput = process.argv.includes('--json')
 const errors = []
-
-async function exists(relativePath) {
-  try {
-    await access(`${repoRoot}/${relativePath}`)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function readJson(relativePath) {
-  return JSON.parse(await readFile(`${repoRoot}/${relativePath}`, 'utf8'))
-}
-
-async function sourceFiles(relativeDirectory) {
-  const directory = `${repoRoot}/${relativeDirectory}`
-  const entries = await readdir(directory, { withFileTypes: true })
-  const files = []
-
-  for (const entry of entries) {
-    const relativePath = `${relativeDirectory}/${entry.name}`
-    if (entry.isDirectory()) {
-      files.push(...(await sourceFiles(relativePath)))
-    } else if (/\.(?:js|mjs|ts|tsx|vue)$/.test(entry.name)) {
-      files.push(relativePath)
-    }
-  }
-
-  return files
-}
 
 const rootPackage = await readJson('package.json')
 const webPackage = await readJson('apps/web/package.json')
@@ -109,25 +78,21 @@ for (const path of [
   }
 }
 
-const runtimeSources = [
-  ...(await sourceFiles('packages/core/src')),
-  ...(await sourceFiles('packages/ext-dev-utils/src')),
-  ...(await sourceFiles('apps/web/src')),
-  ...(await sourceFiles('apps/webext/components')),
-  ...(await sourceFiles('apps/webext/entrypoints')),
-  ...(await sourceFiles('apps/webext/logic')),
-  ...(
-    await Promise.all(
-      (
-        await readdir(`${repoRoot}/extensions`, { withFileTypes: true })
-      )
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-        .map((entry) => sourceFiles(`extensions/${entry.name}/src`))
-    )
-  ).flat(),
-].filter((path) => !/\.(?:spec|test)\.[cm]?[jt]sx?$/.test(path))
-
-for (const path of runtimeSources) {
+const extensions = await readdir(`${repoRoot}/extensions`, { withFileTypes: true })
+const sourceRoots = [
+  'packages/core/src',
+  'packages/ext-dev-utils/src',
+  'apps/web/src',
+  'apps/webext/components',
+  'apps/webext/entrypoints',
+  'apps/webext/logic',
+  ...extensions
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+    .map((entry) => `extensions/${entry.name}/src`),
+]
+for (const path of (await Promise.all(sourceRoots.map(filesUnder))).flat()) {
+  if (!/\.(?:js|mjs|ts|tsx|vue)$/.test(path) || /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(path))
+    continue
   const source = await readFile(`${repoRoot}/${path}`, 'utf8')
   errors.push(...inspectBrowserRuntimeSource(source, path))
 }
@@ -151,18 +116,15 @@ if (!localTargets) {
         INKCRE_DATABASE_PROVIDER: 'local',
       },
     },
-    web: {
-      probe: ['node', 'scripts/probe-dev.mjs', 'web', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'web'],
-    },
-    'web-ui': {
-      probe: ['node', 'scripts/probe-dev.mjs', 'web-ui', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'web-ui'],
-    },
-    webext: {
-      probe: ['node', 'scripts/probe-dev.mjs', 'webext', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'webext'],
-    },
+    ...Object.fromEntries(
+      ['web', 'web-ui', 'webext'].map((name) => [
+        name,
+        {
+          probe: ['node', 'scripts/probe-dev.mjs', name, '${dev.instance}'],
+          command: ['node', 'scripts/dev.mjs', name],
+        },
+      ])
+    ),
   }
 
   for (const [name, expected] of Object.entries(expectedTargets)) {
@@ -237,7 +199,7 @@ for (const required of [
 if (remoteCompose.includes('eval ') || !remoteCompose.includes('"$docker_bin" compose')) {
   errors.push('remote Compose runner must preserve argv without eval or shell command construction')
 }
-const committedDatabaseEnvironment = svcConfig.dev.targets.database.provision.env
+const committedDatabaseEnvironment = localTargets?.database?.provision?.env
 if (
   committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_TARGET ||
   committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_DOCKER_BIN ||

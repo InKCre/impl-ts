@@ -1,67 +1,15 @@
-import { execFileSync } from 'node:child_process'
-import { access, readFile, readdir } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
-import { inspectBrowserArtifact } from './browser-runtime-contract.mjs'
+import { checkBrowserSources, checkBrowserBuild } from './browser-runtime-contract.mjs'
+import { exists } from './contract-files.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
-const distRoot = `${repoRoot}/apps/web/dist`
 const errors = []
-
-try {
-  execFileSync(process.execPath, ['scripts/check-local-runtime-contract.mjs'], {
-    cwd: repoRoot,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-} catch (error) {
-  errors.push(`browser source contract failed: ${error.stderr?.toString() || error.message}`)
+checkBrowserSources(errors)
+if (!(await exists('apps/web/dist/index.html'))) {
+  errors.push('missing web release output: apps/web/dist/index.html')
 }
-
-async function builtFiles(directory) {
-  const entries = await readdir(directory, { withFileTypes: true })
-  const files = []
-
-  for (const entry of entries) {
-    const path = `${directory}/${entry.name}`
-    if (entry.isDirectory()) {
-      files.push(...(await builtFiles(path)))
-    } else {
-      files.push(path)
-    }
-  }
-
-  return files
+if (await exists('apps/web/dist/_worker.js')) {
+  errors.push('unexpected runtime output: apps/web/dist/_worker.js')
 }
-
-for (const relativePath of ['index.html']) {
-  try {
-    await access(`${distRoot}/${relativePath}`)
-  } catch {
-    errors.push(`missing web release output: apps/web/dist/${relativePath}`)
-  }
-}
-
-for (const relativePath of ['_worker.js']) {
-  try {
-    await access(`${distRoot}/${relativePath}`)
-    errors.push(`unexpected runtime output: apps/web/dist/${relativePath}`)
-  } catch {}
-}
-
-try {
-  const files = await builtFiles(distRoot)
-  for (const file of files) {
-    if (!/\.(?:css|html|js|json|map)$/.test(file)) {
-      continue
-    }
-
-    const content = await readFile(file, 'utf8')
-    for (const reason of inspectBrowserArtifact(content)) {
-      errors.push(`web release contains ${reason}: ${file.slice(repoRoot.length + 1)}`)
-    }
-  }
-} catch (error) {
-  errors.push(`web release inspection failed: ${error.message}`)
-}
+await checkBrowserBuild('apps/web/dist', 'web release', errors)
 
 if (errors.length > 0) {
   for (const error of errors) {
