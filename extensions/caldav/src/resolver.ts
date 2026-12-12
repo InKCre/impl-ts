@@ -22,7 +22,9 @@ abstract class ResourceResolver extends Resolver<string, DAVContent> {
     return content.kind === 'invalid' ? null : content.text
   }
   protected async _getSolvedContent(options: ProjectionOptions): Promise<DAVContent> {
-    const canonical = graphContentSchema.parse(JSON.parse(await this.getRawContent(options)))
+    const { href, remainder } = graphContentSchema.parse(
+      JSON.parse(await this.getRawContent(options))
+    )
     const relations = (
       await this.getRelations({ includeIn: false, refresh: options.refresh })
     ).filter((relation) => relation.content.startsWith(propertyPrefix))
@@ -58,8 +60,8 @@ abstract class ResourceResolver extends Resolver<string, DAVContent> {
       }
       properties.push({ id: block.id, link, value })
     }
-    const text = composeGraph(canonical.remainder, properties)
-    const content = parseResource(JSON.stringify({ href: canonical.href, text }), this.kind)
+    const text = composeGraph(remainder, properties)
+    const content = parseResource({ href, text }, this.kind)
     if (content.kind === 'invalid') throw new Error('The DAV graph cannot be rendered.')
     content.links = properties.map(({ id, link, value }) => ({
       id,
@@ -94,10 +96,9 @@ export class CollectionResolver extends Resolver<string, DAVContent> {
       relations.filter((relation) => relation.content === 'member').map((relation) => relation.to_)
     )
     content.members = blocks.map((block) => {
-      const raw = graphContentSchema.parse(JSON.parse(block.content))
+      const { href, remainder: text } = graphContentSchema.parse(JSON.parse(block.content))
       const kind = block.resolver === ContactResolver.type ? 'contact' : 'calendar'
-      const title = parseResource(JSON.stringify({ href: raw.href, text: raw.remainder }), kind)
-      return { id: block.id, title: contentTitle(title) }
+      return { id: block.id, title: contentTitle(parseResource({ href, text }, kind)) }
     })
     return content
   }

@@ -24,10 +24,7 @@ const location = computed(() => peerFileLocation(props.solvedContent.metadata.lo
     </p>
     <p v-else-if="solvedContent.metadata.revision?.scope === 'text_layer'">PDF 文字层</p>
     <InkContentReader
-      v-if="
-        solvedContent.content !== null &&
-        (solvedContent.format === 'html' || solvedContent.format === 'markdown')
-      "
+      v-if="solvedContent.format === 'html' || solvedContent.format === 'markdown'"
       :content="solvedContent.content"
       :format="solvedContent.format"
     />

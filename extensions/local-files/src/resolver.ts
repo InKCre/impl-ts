@@ -4,6 +4,12 @@ import { fileMetadata, type SolvedFile } from './schema'
 import FileContent from './FileContent.vue'
 import FilePreview from './FilePreview.vue'
 
+const formats = new Map<string, NonNullable<SolvedFile['format']>>([
+  ['core.text.v1', 'text'],
+  ['core.html.v1', 'html'],
+  ['core.markdown.v1', 'markdown'],
+])
+
 export class LocalFileResolver extends Resolver<string, SolvedFile> {
   static readonly type = 'extensions.local_files.file.v2'
   static readonly previewRenderer = markRaw(FilePreview)
@@ -22,22 +28,12 @@ export class LocalFileResolver extends Resolver<string, SolvedFile> {
     const body = bodies[0]
     if (!body) return { metadata, text: null, bodyID: null, content: null, format: null }
     const block = await Block.find(body.to_)
-    if (
-      !block ||
-      !['core.text.v1', 'core.html.v1', 'core.markdown.v1'].includes(block.resolver) ||
-      block.storage !== null
-    )
-      throw new Error('文件正文不存在或类型不符。')
+    const format = block && formats.get(block.resolver)
+    if (block?.storage !== null || !format) throw new Error('文件正文不存在或类型不符。')
     const text =
-      block.resolver === 'core.text.v1'
+      format === 'text'
         ? block.content
         : await new (Resolver.getClass(block.resolver))(block).getText(options)
-    const format =
-      block.resolver === 'core.html.v1'
-        ? 'html'
-        : block.resolver === 'core.markdown.v1'
-          ? 'markdown'
-          : 'text'
     return { metadata, text, bodyID: block.id, content: block.content, format }
   }
 

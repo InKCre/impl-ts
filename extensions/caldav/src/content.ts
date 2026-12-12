@@ -1,7 +1,6 @@
 import ICAL from 'ical.js'
 import { z } from 'zod'
 
-const resourceSchema = z.object({ href: z.string(), text: z.string() })
 const collectionSchema = z.object({ path: z.string(), props: z.record(z.string(), z.string()) })
 
 export interface CalendarDate {
@@ -161,11 +160,11 @@ function photo(component: ICAL.Component): { photo: string | null; photoLink: st
   return { photo: null, photoLink: safeHttpUrl(value) }
 }
 
-export function parseResource(raw: string, expected: 'calendar' | 'contact'): DAVContent {
-  let text = raw
+export function parseResource(
+  { href, text }: { href: string; text: string },
+  expected: 'calendar' | 'contact'
+): DAVContent {
   try {
-    const resource = resourceSchema.parse(JSON.parse(raw))
-    text = resource.text
     const component = new ICAL.Component(ICAL.parse(text))
     if (expected === 'calendar') {
       if (component.name !== 'vcalendar') throw new Error('Expected VCALENDAR.')
@@ -174,7 +173,7 @@ export function parseResource(raw: string, expected: 'calendar' | 'contact'): DA
         .filter((child) => child.name === 'vevent' || child.name === 'vtodo')
         .map(calendarItem)
       if (!items.length) throw new Error('No calendar components.')
-      return { kind: 'calendar', href: resource.href, text, items }
+      return { kind: 'calendar', href, text, items }
     }
     if (component.name !== 'vcard') throw new Error('Expected VCARD.')
     for (const property of component.getAllProperties()) {
@@ -194,7 +193,7 @@ export function parseResource(raw: string, expected: 'calendar' | 'contact'): DA
       .filter((field) => field.values.length)
     return {
       kind: 'contact',
-      href: resource.href,
+      href,
       text,
       title: propertyText(component, 'fn') || propertyText(component, 'n'),
       fields,

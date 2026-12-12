@@ -22,11 +22,8 @@ void test('Python-authored contact graph composes the same phones, photo and unk
   const sample = samples.find((item) => item.kind === 'contact')
   assert.ok(sample)
   const text = composeGraph(sample.remainder, properties(sample))
-  const actual = parseResource(JSON.stringify({ href: 'contact.vcf', text }), 'contact')
-  const expected = parseResource(
-    JSON.stringify({ href: 'contact.vcf', text: sample.text }),
-    'contact'
-  )
+  const actual = parseResource({ href: 'contact.vcf', text }, 'contact')
+  const expected = parseResource({ href: 'contact.vcf', text: sample.text }, 'contact')
   assert.equal(actual.kind, 'contact')
   assert.equal(expected.kind, 'contact')
   assert.equal(actual.title, expected.title)
@@ -42,11 +39,8 @@ void test('component identity retains TZID exceptions and audio-alarm attachment
   const sample = samples.find((item) => item.kind === 'calendar')
   assert.ok(sample)
   const text = composeGraph(sample.remainder, properties(sample))
-  const actual = parseResource(JSON.stringify({ href: 'event.ics', text }), 'calendar')
-  const expected = parseResource(
-    JSON.stringify({ href: 'event.ics', text: sample.text }),
-    'calendar'
-  )
+  const actual = parseResource({ href: 'event.ics', text }, 'calendar')
+  const expected = parseResource({ href: 'event.ics', text: sample.text }, 'calendar')
   assert.equal(actual.kind, 'calendar')
   assert.equal(expected.kind, 'calendar')
   assert.deepEqual(actual.items, expected.items)
