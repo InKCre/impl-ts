@@ -1,25 +1,14 @@
-import { createHash } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { uiSourceForVite } from './ui-source.ts'
 import { get } from 'node:https'
 import { resolveDevOrigin } from './dev-origin.mjs'
 
 const target = process.argv[2]
 const instance = process.argv[3]
 
-let expectedUiSource = null
-try {
-  if (target === 'web-ui' && process.env.INKCRE_UI_SOURCE_ROOT) {
-    expectedUiSource = createHash('sha256')
-      .update(realpathSync(process.env.INKCRE_UI_SOURCE_ROOT))
-      .digest('hex')
-      .slice(0, 16)
-  }
-} catch {
-  process.exit(1)
-}
-
+let expectedUiSource
 let endpoint
 try {
+  if (target === 'web-ui') expectedUiSource = uiSourceForVite('serve')?.identity
   endpoint = new URL(`/__inkcre/dev/${instance}`, resolveDevOrigin(target, instance))
 } catch {
   process.exit(1)

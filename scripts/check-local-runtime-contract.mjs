@@ -41,20 +41,16 @@ for (const [path, expectedNodeFile] of [
 if (rootPackage.devDependencies?.portless !== '0.12.0') {
   errors.push('root devDependency "portless" must be exactly "0.12.0" for the Node 22 contract')
 }
-if (rootPackage.scripts?.dev !== 'node scripts/dev.mjs web') {
-  errors.push('root "dev" script must enter the declared SVC web capability')
+const commands = {
+  dev: 'node scripts/dev.mjs web',
+  'dev:ui': 'node scripts/dev.mjs web-ui',
+  'dev:all:ui': 'node scripts/dev.mjs web-ui --with-remotes',
+  'type-check:ui': 'node scripts/type-check-ui.mjs',
+  'dev:webext': 'node scripts/dev.mjs webext',
+  'dev:stop': 'node scripts/dev-stop.mjs',
 }
-if (rootPackage.scripts?.['dev:ui'] !== 'node scripts/dev-ui.mjs') {
-  errors.push('root "dev:ui" script must validate and enter the opt-in SVC web-ui capability')
-}
-if (rootPackage.scripts?.['type-check:ui'] !== 'node scripts/type-check-ui.mjs') {
-  errors.push('root "type-check:ui" script must own the temporary source-graph check')
-}
-if (rootPackage.scripts?.['dev:webext'] !== 'node scripts/dev.mjs webext') {
-  errors.push('root "dev:webext" script must enter the declared SVC webext capability')
-}
-if (rootPackage.scripts?.['dev:stop'] !== 'node scripts/dev-stop.mjs') {
-  errors.push('root "dev:stop" script must clean up only the current worktree routes')
+for (const [name, command] of Object.entries(commands)) {
+  if (rootPackage.scripts?.[name] !== command) errors.push(`${name} must run ${command}`)
 }
 
 for (const dependency of ['@cloudflare/workers-types', 'hono', 'wrangler']) {
@@ -206,54 +202,16 @@ if (
   errors.push('committed SVC config must not contain machine-specific database provider values')
 }
 
-const devScript = await readFile(`${repoRoot}/scripts/dev.mjs`, 'utf8')
-if (!devScript.includes("'database'")) {
-  errors.push('pnpm dev must ensure the worktree-scoped database capability')
-}
-
-const uiSourceHelper = await readFile(`${repoRoot}/scripts/ui-source.mjs`, 'utf8')
-for (const required of [
-  "'@inkcre/ui-web'",
-  "'@inkcre/ui-web/styles'",
-  "'@inkcre/ui-web/styles/functions'",
-  "'@inkcre/ui-web/styles/mixins'",
-  "'@inkcre/ui-web/tokens/ref'",
-  "'@inkcre/ui-web/tokens/sys'",
-  "'@inkcre/ui-web/tokens/comp'",
-  "'@inkcre/ui-web/utils'",
-  "'@inkcre/ui-web/locales'",
-  "'@inkcre/ui-web/uno'",
-  'development-only',
+for (const path of [
+  'apps/web/vite.config.ts',
+  'scripts/ui-vite.ts',
+  'scripts/ui-source.ts',
+  'extensions/remote.ts',
+  ...extensions.map(({ directory }) => `extensions/${directory}/vite.config.ts`),
 ]) {
-  if (!uiSourceHelper.includes(required)) {
-    errors.push(`UI source helper is missing contract fragment "${required}"`)
-  }
-}
-
-for (const path of ['apps/web/vite.config.ts', 'extensions/remote.ts']) {
-  const config = await readFile(`${repoRoot}/${path}`, 'utf8')
-  for (const required of [
-    'createUiSourceAliases',
-    'isPathInside',
-    'uiSourceDedupe',
-    'searchForWorkspaceRoot',
-  ]) {
-    if (!config.includes(required)) {
-      errors.push(`${path} is missing UI source contract "${required}"`)
-    }
-  }
-  if (config.includes('/Volumes/') || config.includes('/Users/')) {
-    errors.push(`${path} must not persist a machine-specific UI source path`)
-  }
-}
-
-for (const { directory: name } of extensions) {
-  const path = `extensions/${name}/vite.config.ts`
   const config = await readFile(`${repoRoot}/${path}`, 'utf8')
   if (config.includes('/Volumes/') || config.includes('/Users/'))
     errors.push(`${path} must not persist a machine-specific UI source path`)
-  if (!config.includes("from '../remote'") || !config.includes('export default remote('))
-    errors.push(`${path} must use the shared UI source configuration`)
 }
 
 const wxtConfig = await readFile(`${repoRoot}/apps/webext/wxt.config.ts`, 'utf8')

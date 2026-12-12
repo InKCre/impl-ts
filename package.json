@@ -6,8 +6,8 @@
   "scripts": {
     "doctor": "node scripts/doctor.mjs",
     "dev": "node scripts/dev.mjs web",
-    "dev:ui": "node scripts/dev-ui.mjs",
-    "dev:all:ui": "node scripts/dev-ui.mjs --with-remotes",
+    "dev:ui": "node scripts/dev.mjs web-ui",
+    "dev:all:ui": "node scripts/dev.mjs web-ui --with-remotes",
     "dev:webext": "node scripts/dev.mjs webext",
     "dev:status": "svc dev status --repo . --json",
     "dev:stop": "node scripts/dev-stop.mjs",

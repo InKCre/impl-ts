@@ -1,7 +1,8 @@
+import { once } from 'node:events'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-import { resolveUiSourceFromEnvironment } from './ui-source.mjs'
+import { uiSourceForVite, uiSourceFromArgs } from './ui-source.ts'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const target = process.argv[2]
@@ -12,30 +13,22 @@ if (!supportedTargets.has(target)) {
   process.exit(2)
 }
 
-function run(command, args, options = {}) {
-  const child = spawn(command, args, {
-    cwd: options.cwd ?? repoRoot,
-    env: options.env ?? process.env,
-    stdio: 'inherit',
-  })
-
-  for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => child.kill(signal))
-  }
-
-  child.once('error', (error) => {
+async function run(command, args, options = {}) {
+  const child = spawn(command, args, { cwd: repoRoot, stdio: 'inherit', ...options })
+  const interrupt = () => child.kill('SIGINT')
+  const terminate = () => child.kill('SIGTERM')
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', terminate)
+  try {
+    const [code] = await once(child, 'close')
+    return code ?? 1
+  } catch (error) {
     console.error(`[dev] Failed to start ${command}: ${error.message}`)
-  })
-
-  return new Promise((resolve) => {
-    child.once('close', (code, signal) => {
-      if (signal) {
-        resolve(1)
-        return
-      }
-      resolve(code ?? 1)
-    })
-  })
+    return 1
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', terminate)
+  }
 }
 
 async function runDeclaredTarget() {
@@ -50,7 +43,7 @@ async function runDeclaredTarget() {
   const isWebTarget = target === 'web' || target === 'web-ui'
   if (target === 'web-ui') {
     try {
-      await resolveUiSourceFromEnvironment()
+      uiSourceForVite('serve')
     } catch (error) {
       console.error(`[ui-source] ${error.message}`)
       return 2
@@ -82,7 +75,19 @@ async function main() {
     const { launchWebWithCoreSource } = await import('./dev-from-core.mjs')
     return launchWebWithCoreSource(commandArgs.slice(1))
   }
-  if (commandArgs.length > 0) {
+  const withRemotes = commandArgs.includes('--with-remotes')
+  if (target === 'web-ui') {
+    try {
+      const ui = uiSourceFromArgs(commandArgs.filter((arg) => arg !== '--with-remotes'))
+      process.env.INKCRE_UI_SOURCE_ROOT = ui.root
+      console.warn(
+        `[ui-source] NON-RELEASE source overlay: @inkcre/ui-web@${ui.version} from ${ui.root}`
+      )
+    } catch (error) {
+      console.error(`[ui-source] ${error.message}`)
+      return 2
+    }
+  } else if (commandArgs.length > 0) {
     const usage = 'Usage: pnpm dev [--core-source <impl-py worktree> [--headless]]'
     if (target === 'web' && commandArgs.length === 1 && commandArgs[0] === '--help') {
       console.log(usage)
@@ -92,9 +97,11 @@ async function main() {
     return 2
   }
 
-  const databaseExit = await run('svc', ['dev', 'ensure', 'database', '--repo', repoRoot, '--json'])
-  if (databaseExit !== 0) return databaseExit
-  return run('svc', ['dev', 'ensure', target, '--repo', repoRoot, '--json'])
+  for (const name of ['database', target]) {
+    const code = await run('svc', ['dev', 'ensure', name, '--repo', repoRoot, '--json'])
+    if (code) return code
+  }
+  return withRemotes ? run('pnpm', ['-r', '--filter', './extensions/*', 'dev']) : 0
 }
 
 process.exitCode = await main()
