@@ -85,21 +85,18 @@ function onVisualValidation(result: FormValidation) {
   })
 }
 function selectMode(value: string) {
-  if (value === 'json') {
-    modeError.value = false
-    emit('validation', { text: props.modelValue, status: 'pending', valid: false, messages: [] })
-    mode.value = 'json'
-    return
-  }
-  const object = parseObject(props.modelValue)
-  if (!visualSchema.value || !object) {
-    modeError.value = true
-    return
+  if (value === mode.value) return
+  if (value === 'visual') {
+    const object = parseObject(props.modelValue)
+    if (!visualSchema.value || !object) {
+      modeError.value = true
+      return
+    }
+    formData.value = object
   }
   modeError.value = false
   emit('validation', { text: props.modelValue, status: 'pending', valid: false, messages: [] })
-  formData.value = object
-  mode.value = 'visual'
+  mode.value = value === 'visual' ? 'visual' : 'json'
 }
 </script>
 

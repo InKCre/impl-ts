@@ -64,6 +64,7 @@ const {
 const draft = ref<Source | null>(null)
 const sourceFeedback = ref<'saved' | 'failed' | null>(null)
 watch(source, (value) => {
+  if (!value) sourceFeedback.value = null
   draft.value = value && Source.parse(value)
 })
 const deleteOpen = ref(false)
@@ -349,7 +350,11 @@ async function onDeleteSource() {
             </div>
           </div>
 
-          <div v-if="activeTab === 'config'" class="source-view__config-section">
+          <div
+            v-if="activeTab === 'config' || editor?.isDirty"
+            v-show="activeTab === 'config'"
+            class="source-view__config-section"
+          >
             <h2>{{ t('source.editConfig') }}</h2>
             <SourceForm ref="editor" :model-value="draft" :disabled="busy" @submit="onSaveSource">
               <p v-if="sourceFeedback === 'failed'" role="alert" class="text-feedback-error">
