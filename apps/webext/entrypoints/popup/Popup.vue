@@ -5,10 +5,18 @@ import { InkButton, InkTextarea } from '@inkcre/ui-web'
 import logo from '@inkcre/ui-web/logo/svg/original-transparent/inkcre-original-transparent-32.svg?url'
 import reverseLogo from '@inkcre/ui-web/logo/svg/reverse-transparent/inkcre-reverse-transparent-32.svg?url'
 import { collectionMessage } from '~/logic/collection/messages'
-import { siteMatchPattern } from '~/logic/collection/permissions'
+import { requestSites } from '~/logic/collection/permissions'
 import { deliveryLabels, useCollectionStatus } from '~/logic/collection/ui'
 
-const { status, error, feedback, busy, action, updateSettings } = useCollectionStatus()
+const {
+  status,
+  currentConnection: currentTarget,
+  error,
+  feedback,
+  busy,
+  action,
+  updateSettings,
+} = useCollectionStatus()
 const currentURL = ref('')
 const tabId = ref<number>()
 const note = ref('')
@@ -19,19 +27,13 @@ const origin = computed(() => {
     return ''
   }
 })
-const currentTarget = computed(() =>
-  status.value?.connections.find((target) => target.id === status.value?.config.activeConnectionId)
-)
 onMounted(async () => {
   const tab = (await browser.tabs.query({ active: true, lastFocusedWindow: true }))[0]
   currentURL.value = tab?.url ?? ''
   tabId.value = tab?.id
 })
 async function save(kind: 'page' | 'selection' | 'pdf' | 'link') {
-  if (
-    kind === 'pdf' &&
-    !(await browser.permissions.request({ origins: [siteMatchPattern(origin.value)] }))
-  )
+  if (kind === 'pdf' && !(await requestSites([origin.value])))
     throw new Error('未取得 PDF 原站访问权限。')
   await collectionMessage({
     type: 'collection-save',
@@ -42,8 +44,7 @@ async function save(kind: 'page' | 'selection' | 'pdf' | 'link') {
   })
 }
 async function enableAutomatic() {
-  if (!(await browser.permissions.request({ origins: [siteMatchPattern(origin.value)] })))
-    throw new Error('未取得站点权限。')
+  if (!(await requestSites([origin.value]))) throw new Error('未取得站点权限。')
   await collectionMessage({ type: 'collection-enable-origin', origin: origin.value })
 }
 function openResult(connectionId: string, blockId: number) {
@@ -116,7 +117,7 @@ function openResult(connectionId: string, blockId: number) {
         v-if="status.config.origins.length"
         :text="status.config.paused ? '恢复自动采集' : '暂停所有自动采集'"
         :disabled="busy"
-        @click="action(() => updateSettings({ ...status!.config, paused: !status!.config.paused }))"
+        @click="updateSettings({ paused: !status.config.paused })"
       />
       <InkButton
         v-if="origin"
@@ -124,12 +125,8 @@ function openResult(connectionId: string, blockId: number) {
         size="sm"
         :disabled="busy"
         @click="
-          action(
-            () =>
-              updateSettings({
-                ...status!.config,
-                excluded: [...new Set([...status!.config.excluded, origin])],
-              }),
+          updateSettings(
+            { excluded: [...new Set([...status.config.excluded, origin])] },
             '此站点后续自动采集已停止。'
           )
         "

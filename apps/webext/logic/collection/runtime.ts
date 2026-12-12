@@ -7,7 +7,7 @@ import { refreshPeer, peerErrors, databaseURL, materialClient } from './database
 import { fetchMaterial } from './fetch'
 import { bookmarkFolders, changeImport, importRuns, importStep, previewImport } from './imports'
 import { migrateLegacyStorage, readLegacyValue } from './legacy-storage'
-import { siteMatchPattern } from './permissions'
+import { hasSitePermission, syncSiteScript, siteMatchPattern } from './permissions'
 import { coordinate, deliverBatch, queueSubmission } from './outbox'
 import {
   ConnectionSchema,
@@ -59,7 +59,7 @@ async function activeTab(id?: unknown, expectedURL?: unknown) {
   httpURL(tab.url)
   if (expectedURL !== undefined && tab.url !== expectedURL)
     throw new Error('网页已导航，请重新打开扩展取得内容。')
-  return tab as typeof tab & { id: number; url: string }
+  return { ...tab, id: tab.id, url: tab.url }
 }
 async function sourceTab(sender: Sender) {
   if (sender.id !== browser.runtime.id || !sender.tab?.id || sender.frameId !== 0)
@@ -68,13 +68,13 @@ async function sourceTab(sender: Sender) {
   if (!tab.url || !sender.url || new URL(tab.url).origin !== new URL(sender.url).origin)
     throw new Error('网页已导航，请重新取得内容。')
   httpURL(tab.url)
-  return tab as typeof tab & { id: number; url: string }
+  return { ...tab, id: sender.tab.id, url: tab.url }
 }
 async function automaticAllowed(tab: { url: string; incognito?: boolean }) {
   return (
     !tab.incognito &&
     allowsAutomatic(await settings(), tab.url) &&
-    (await browser.permissions.contains({ origins: [siteMatchPattern(tab.url)] }))
+    (await hasSitePermission(tab.url))
   )
 }
 async function getCapture(tabId: number, selection: boolean): Promise<PageCapture> {
@@ -114,28 +114,8 @@ async function enqueueObservation(capture: PageCapture) {
     observationKey,
   })
 }
-export async function syncAutomaticScripts() {
-  const existing = (await browser.scripting.getRegisteredContentScripts()).filter(
-    (script) => script.id === 'inkcre-auto-collection'
-  )
-  if (existing.length)
-    await browser.scripting.unregisterContentScripts({ ids: existing.map((script) => script.id) })
-  const config = await settings()
-  const matches = new Set<string>()
-  for (const origin of config.origins)
-    if (await browser.permissions.contains({ origins: [siteMatchPattern(origin)] }))
-      matches.add(siteMatchPattern(origin))
-  if (matches.size)
-    await browser.scripting.registerContentScripts([
-      {
-        id: 'inkcre-auto-collection',
-        matches: [...matches],
-        js: ['content-scripts/collection.js'],
-        runAt: 'document_idle',
-        persistAcrossSessions: true,
-        allFrames: false,
-      },
-    ])
+export function syncAutomaticScripts() {
+  return syncSiteScript('collection', async () => (await settings()).origins)
 }
 export async function initializeCollection() {
   await migrateLegacyStorage()
@@ -287,8 +267,7 @@ const pageHandlers = {
   },
   async 'collection-enable-origin'(message: Payload) {
     const origin = new URL(httpURL(message.origin)).origin
-    if (!(await browser.permissions.contains({ origins: [siteMatchPattern(origin)] })))
-      throw new Error('尚未取得站点权限。')
+    if (!(await hasSitePermission(origin))) throw new Error('尚未取得站点权限。')
     await coordinate(async () => {
       const config = await settings()
       if (!config.origins.includes(origin)) config.origins.push(origin)
@@ -321,19 +300,7 @@ const pageHandlers = {
     void wakeWork()
   },
   'collection-preview-import'(message: Payload) {
-    return previewImport(
-      z
-        .object({
-          kind: z.enum(['bookmarks', 'history']),
-          folder: z.string(),
-          since: z.number().nonnegative(),
-          until: z.number(),
-          site: z.string(),
-          minVisits: z.number().nonnegative(),
-          fetchContent: z.boolean(),
-        })
-        .parse(message.options)
-    )
+    return previewImport(message.options)
   },
   async 'collection-control-import'(message: Payload) {
     await changeImport(
@@ -379,7 +346,7 @@ async function save(message: Payload) {
   const key = crypto.randomUUID()
   let command: SubmitMaterial
   if (message.type === 'collection-save-draft') {
-    const draft = z
+    const { url, title, captured_at, method, text } = z
       .object({
         text: z.string().min(1),
         url: z.string(),
@@ -388,9 +355,7 @@ async function save(message: Payload) {
         method: z.enum(['selected-text', 'legacy-note-recovery']).optional(),
       })
       .parse(message.draft)
-    httpURL(draft.url)
-
-    const { url, title, captured_at, method, text } = draft
+    httpURL(url)
     command = {
       request_id,
       note,

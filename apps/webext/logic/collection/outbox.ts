@@ -1,7 +1,6 @@
 import { validateSubmission, type SubmitMaterial } from '@inkcre/web-collection'
-import { browser } from 'wxt/browser'
 import { DatabaseFailure, materialClient } from './database'
-import { siteMatchPattern } from './permissions'
+import { hasSitePermission } from './permissions'
 import {
   allowsAutomatic,
   connection,
@@ -64,7 +63,7 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
       if (!item || (item.state !== 'pending' && item.state !== 'sending')) return
       if (item.automatic) {
         if (!allowsAutomatic(await settings(), item.url)) return
-        if (!(await browser.permissions.contains({ origins: [siteMatchPattern(item.url)] }))) return
+        if (!(await hasSitePermission(item.url))) return
       }
       if (item.importId && !(await importRunning(item.importId))) return
       if (!item.command) throw new Error('待发送材料缺失，请保留本机数据并检查迁移结果。')

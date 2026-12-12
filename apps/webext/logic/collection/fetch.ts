@@ -7,7 +7,7 @@ import {
 } from '@inkcre/web-collection'
 import { extractPage } from '@inkcre/web-collection/extract'
 import { browser } from 'wxt/browser'
-import { siteMatchPattern } from './permissions'
+import { hasSitePermission } from './permissions'
 
 let openingParser: Promise<void> | undefined
 async function parseHTML(
@@ -40,7 +40,7 @@ export async function fetchMaterial(
   const parsedURL = new URL(url)
   if (!['http:', 'https:'].includes(parsedURL.protocol))
     throw new Error('仅支持在线 HTTP(S) 内容。')
-  if (!(await browser.permissions.contains({ origins: [siteMatchPattern(url)] })))
+  if (!(await hasSitePermission(url)))
     throw new Error('尚未授权访问该站点，请先授权或打开原页保存。')
   const response = await fetch(url, {
     credentials: pdfOnly ? 'include' : 'omit',

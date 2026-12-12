@@ -81,15 +81,16 @@ export async function transaction<T>(
     throw error
   }
 }
+async function readSettings(tx: IDBTransaction) {
+  return SettingsSchema.parse((await idbResult(tx.objectStore('settings').get('current'))) ?? {})
+}
 export async function settings(): Promise<CollectionSettings> {
   const current = await transaction(['settings'], 'readonly', (tx) =>
     idbResult(tx.objectStore('settings').get('current'))
   )
   if (current) return SettingsSchema.parse(current)
   return transaction(['settings'], 'readwrite', async (tx) => {
-    const parsed = SettingsSchema.parse(
-      (await idbResult(tx.objectStore('settings').get('current'))) ?? {}
-    )
+    const parsed = await readSettings(tx)
     await idbResult(tx.objectStore('settings').put(parsed, 'current'))
     return parsed
   })
@@ -119,20 +120,18 @@ export async function saveConnection(value: Connection): Promise<void> {
     if (previous && previous.peerId !== parsed.peerId)
       throw new Error('修改连接不能更换本 Peer 身份。')
     await idbResult(tx.objectStore('connections').put(parsed, parsed.id))
-    const config = SettingsSchema.parse(
-      (await idbResult(tx.objectStore('settings').get('current'))) ?? {}
-    )
+    const config = await readSettings(tx)
     await idbResult(
       tx.objectStore('settings').put({ ...config, activeConnectionId: parsed.id }, 'current')
     )
   })
 }
-export async function outbox(): Promise<OutboxItem[]> {
+async function readOutbox(tx: IDBTransaction) {
+  return z.array(OutboxItemSchema).parse(await idbResult(tx.objectStore('outbox').getAll()))
+}
+export function outbox(): Promise<OutboxItem[]> {
   return transaction(['outbox'], 'readonly', async (tx) =>
-    z
-      .array(OutboxItemSchema)
-      .parse(await idbResult(tx.objectStore('outbox').getAll()))
-      .sort((a, b) => a.createdAt - b.createdAt)
+    (await readOutbox(tx)).sort((a, b) => a.createdAt - b.createdAt)
   )
 }
 export async function outboxItem(id: string): Promise<OutboxItem | undefined> {
@@ -164,16 +163,12 @@ export function allowsAutomatic(config: CollectionSettings, url: string): boolea
 export async function enqueue(item: OutboxItem, importCheckpoint?: { id: string }): Promise<void> {
   const parsed = OutboxItemSchema.parse(item)
   await transaction(['outbox', 'settings', 'connections', 'imports'], 'readwrite', async (tx) => {
-    const config = SettingsSchema.parse(
-      (await idbResult(tx.objectStore('settings').get('current'))) ?? {}
-    )
+    const config = await readSettings(tx)
     if (parsed.automatic && !allowsAutomatic(config, parsed.url))
       throw new Error('此页面的自动采集已暂停或排除。')
     if (!(await idbResult(tx.objectStore('connections').get(parsed.connectionId))))
       throw new Error('请先加入信息库。')
-    const existing = z
-      .array(OutboxItemSchema)
-      .parse(await idbResult(tx.objectStore('outbox').getAll()))
+    const existing = await readOutbox(tx)
     const replaced =
       parsed.automatic && parsed.observationKey
         ? existing.filter(

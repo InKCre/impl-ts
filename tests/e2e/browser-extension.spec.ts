@@ -369,7 +369,9 @@ test('local data survives an identity transfer and a relocated fixed-identity up
   }
   const previous = await open(await restartContext({ legacyIdentity: true }))
   await restore(previous.page, { ...data, connections: [] })
-  await expect(previous.page.getByRole('alert')).toContainText('缺少')
+  await expect(
+    previous.page.getByRole('alert').filter({ hasText: '文件缺少当前信息库连接。' })
+  ).toBeVisible()
   await restore(previous.page, data)
   await expect(previous.page.getByRole('status')).toContainText('数据已迁入')
   const saved = await exported(previous.page)
@@ -382,7 +384,9 @@ test('local data survives an identity transfer and a relocated fixed-identity up
     ...saved,
     connections: saved.connections.map((entry) => ({ ...entry, name: '不能覆盖' })),
   })
-  await expect(current.page.getByRole('alert')).toContainText('仅能迁入空')
+  await expect(
+    current.page.getByRole('alert').filter({ hasText: '仅能迁入空的扩展实例；现有数据未修改。' })
+  ).toBeVisible()
   expect(await exported(current.page)).toEqual(saved)
   const installedVersion: string = await current.page.evaluate(
     () => chrome.runtime.getManifest().version

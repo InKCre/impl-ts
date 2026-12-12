@@ -3,7 +3,7 @@ import { browser, type Browser } from 'wxt/browser'
 import { materialClient } from './database'
 import { fetchMaterial } from './fetch'
 import { coordinate, queueSubmission } from './outbox'
-import { connection, idbResult, outbox, settings, transaction, updateOutbox } from './store'
+import { connection, idbResult, outboxItem, settings, transaction, updateOutbox } from './store'
 
 const ItemSchema = z.object({
   key: z.string(),
@@ -40,6 +40,13 @@ export async function importRuns(): Promise<ImportRun[]> {
     z.array(ImportSchema).parse(await idbResult(tx.objectStore('imports').getAll()))
   )
 }
+async function readRun(id: string) {
+  const raw = await transaction(['imports'], 'readonly', (tx) =>
+    idbResult(tx.objectStore('imports').get(id))
+  )
+  if (!raw) throw new Error('导入任务不存在。')
+  return ImportSchema.parse(raw)
+}
 async function saveRun(run: ImportRun) {
   await transaction(['imports'], 'readwrite', async (tx) => {
     await idbResult(tx.objectStore('imports').put(ImportSchema.parse(run), run.id))
@@ -59,15 +66,17 @@ export async function bookmarkFolders() {
   visit(await browser.bookmarks.getTree(), '')
   return folders
 }
-export async function previewImport(options: {
-  kind: 'bookmarks' | 'history'
-  folder: string
-  since: number
-  until: number
-  site: string
-  minVisits: number
-  fetchContent: boolean
-}): Promise<ImportRun> {
+const PreviewOptions = z.object({
+  kind: ImportSchema.shape.kind,
+  folder: z.string(),
+  since: z.number().nonnegative(),
+  until: z.number(),
+  site: z.string(),
+  minVisits: z.number().nonnegative(),
+  fetchContent: z.boolean(),
+})
+export async function previewImport(input: unknown): Promise<ImportRun> {
+  const options = PreviewOptions.parse(input)
   const config = await settings()
   if (!config.activeConnectionId) throw new Error('请先加入信息库。')
   const items: ImportItem[] = []
@@ -143,11 +152,10 @@ export async function previewImport(options: {
 }
 export async function changeImport(id: string, action: 'start' | 'pause' | 'resume' | 'retry') {
   await coordinate(async () => {
-    const run = (await importRuns()).find((entry) => entry.id === id)
-    if (!run) throw new Error('导入任务不存在。')
+    const run = await readRun(id)
     if (action === 'pause') run.state = 'paused'
     else {
-      const pending = (await outbox()).find((item) => item.id === run.requestId)
+      const pending = run.requestId ? await outboxItem(run.requestId) : undefined
       if (pending?.state === 'blocked')
         await updateOutbox({ ...pending, state: 'pending', error: undefined })
       if (action === 'retry') {
@@ -170,26 +178,9 @@ export async function importStep(): Promise<boolean> {
     return true
   }
   try {
-    if (run.stage === 'record') {
-      return await coordinate(async () => {
-        const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-        if (latest.state !== 'running') return false
-        run.requestId = crypto.randomUUID()
-        run.stage = 'record-wait'
-        await queueSubmission(
-          run.connectionId,
-          {
-            request_id: run.requestId,
-            mode: 'record',
-            source: { scope: run.scope, key: item.key, metadata: item.metadata },
-          },
-          { importCheckpoint: run }
-        )
-        return true
-      })
-    }
-    if (run.stage === 'record-wait' || run.stage === 'content-wait') {
-      const pending = (await outbox()).find((entry) => entry.id === run.requestId)
+    if (run.stage === 'record') return await submitItem(run, item)
+    if (run.stage !== 'fetch') {
+      const pending = run.requestId ? await outboxItem(run.requestId) : undefined
       if (!pending) throw new Error('本机提交记录缺失，请保留任务并检查存储。')
       if (pending.state === 'blocked') {
         run.state = 'paused'
@@ -199,7 +190,8 @@ export async function importStep(): Promise<boolean> {
       }
       if (pending.state !== 'confirmed') return false
       if (run.stage === 'record-wait') {
-        run.sourceId = pending.receipt!.source_id
+        if (!pending.receipt) throw new Error('本机提交回执缺失，请保留任务并检查存储。')
+        run.sourceId = pending.receipt.source_id
         if (!item.recordAccepted) run.counts.records++
         item.recordAccepted = true
         if (run.fetchContent) run.stage = 'fetch'
@@ -212,31 +204,16 @@ export async function importStep(): Promise<boolean> {
       return true
     }
     const target = await connection(run.connectionId)
-    if (await materialClient(target).hasMaterial(run.sourceId!)) {
+    if (run.sourceId === undefined) throw new Error('本机来源记录缺失，请保留任务并检查存储。')
+    if (await materialClient(target).hasMaterial(run.sourceId)) {
       run.counts.existing++
       completeItem(run)
       await persistProgress(run)
       return true
     }
-    const fetched = await fetchMaterial(item.url)
-    return await coordinate(async () => {
-      const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-      if (latest.state !== 'running') return false
-      run.requestId = crypto.randomUUID()
-      run.stage = 'content-wait'
-      await queueSubmission(
-        run.connectionId,
-        {
-          request_id: run.requestId,
-          mode: 'fixed',
-          source: { scope: run.scope, key: item.key, metadata: item.metadata },
-          storage_id: target.storageId,
-          material: fetched.material,
-          parts: fetched.parts,
-        },
-        { importCheckpoint: run }
-      )
-      return true
+    return await submitItem(run, item, {
+      storage_id: target.storageId,
+      ...(await fetchMaterial(item.url)),
     })
   } catch (error) {
     run.failures.push({ item, error: error instanceof Error ? error.message : String(error) })
@@ -245,6 +222,29 @@ export async function importStep(): Promise<boolean> {
     return true
   }
 }
+function submitItem(
+  run: ImportRun,
+  item: ImportItem,
+  content?: Awaited<ReturnType<typeof fetchMaterial>> & { storage_id: number }
+) {
+  return coordinate(async () => {
+    if ((await readRun(run.id)).state !== 'running') return false
+    run.requestId = crypto.randomUUID()
+    run.stage = content ? 'content-wait' : 'record-wait'
+    const source = { scope: run.scope, key: item.key, metadata: item.metadata }
+    await queueSubmission(
+      run.connectionId,
+      {
+        request_id: run.requestId,
+        source,
+        ...(content ? { mode: 'fixed' as const, ...content } : { mode: 'record' as const }),
+      },
+      { importCheckpoint: run }
+    )
+    return true
+  })
+}
+
 function completeItem(run: ImportRun) {
   run.remaining.shift()
   run.stage = 'record'
@@ -254,8 +254,7 @@ function completeItem(run: ImportRun) {
 }
 async function persistProgress(run: ImportRun) {
   await coordinate(async () => {
-    const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-    if (latest.state === 'paused') run.state = 'paused'
+    if ((await readRun(run.id)).state === 'paused') run.state = 'paused'
     await saveRun(run)
   })
 }
