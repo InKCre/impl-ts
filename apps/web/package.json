@@ -11,25 +11,25 @@
     "type-check": "vue-tsc --build"
   },
   "dependencies": {
-    "@dagrejs/dagre": "^3.1.2",
+    "@dagrejs/dagre": "^3.1.4",
     "@inkcre/core": "workspace:*",
     "@inkcre/extension-runtime-web": "catalog:",
     "@inkcre/ui-web": "2.7.0",
     "@module-federation/runtime": "^0.21.4",
-    "@supabase/postgrest-js": "^2.118.0",
+    "@supabase/postgrest-js": "^2.120.0",
     "@types/d3-force": "^3.0.10",
     "@vue-flow/core": "^1.48.1",
     "@vueuse/core": "^14.4.0",
-    "d3-force": "^3.0.0",
+    "d3-force": "^3.0.1",
     "dayjs": "^1.11.23",
     "jose": "^6.1.2",
     "pinia": "^3.0.4",
-    "vue": "^3.5.44",
-    "vue-i18n": "^11.4.16",
-    "vue-router": "^4.6.4",
+    "vue": "^3.5.47",
+    "vue-i18n": "^11.4.27",
+    "vue-router": "^4.6.5",
     "zod": "^4.6.7",
     "zod-class": "^0.0.18",
-    "zod-config": "^1.4.0"
+    "zod-config": "^1.7.0"
   },
   "devDependencies": {
     "@iconify-json/mdi": "^1.2.3",
