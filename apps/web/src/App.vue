@@ -66,9 +66,7 @@ watch([startupState, extensionHostConnectionReady], ([startup, connectionReady])
   })
 })
 
-const pageLabel = computed(() =>
-  t(typeof route.meta.titleKey === 'string' ? route.meta.titleKey : 'sidePanel.home')
-)
+const pageLabel = computed(() => t(route.meta.titleKey ?? 'sidePanel.home'))
 provide(INK_ROUTER_KEY, createInkRouterAdapter(router, route))
 watchEffect(() => {
   const parts: string[] = []
@@ -82,11 +80,11 @@ watchEffect(() => {
   else if (route.params.block || route.params.relation) {
     const kind = route.params.relation
       ? 'relation'
-      : String(route.name).endsWith('SolvedContent')
+      : route.meta.info?.page === 'solved-content'
         ? 'content'
         : 'block'
     parts.push(`${t(`navigation.${kind}`)} #${route.params.relation || route.params.block}`)
-    if (route.path.startsWith('/info-base/graph')) parts.push(t('navigation.graph'))
+    if (route.meta.info?.view === 'graph') parts.push(t('navigation.graph'))
   } else if (route.name !== 'InfoBaseListOverview' && route.name) parts.push(pageLabel.value)
   else if (
     configStore.metaConfig.INKCRE_PGREST_URL &&

@@ -1,40 +1,66 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import type { Router, RouteLocationNormalizedLoaded } from 'vue-router'
+import type { Router, RouteLocationNormalizedLoaded, RouteRecordRaw } from 'vue-router'
 import type { InkRouter } from '@inkcre/ui-web'
 import type { InfoBaseRoute, InfoBaseRouter, InfoBaseSceneAddress } from '@inkcre/core'
 import { computed } from 'vue'
 
+type InfoView = 'list' | 'graph'
+type InfoPage = InfoBaseRoute['name']
+
+declare module 'vue-router' {
+  interface RouteMeta {
+    info?: { view: InfoView; page: InfoPage }
+    title?: string
+    titleKey?: string
+  }
+}
+
+const pageNames = {
+  overview: 'Overview',
+  block: 'Block',
+  relation: 'Relation',
+  'solved-content': 'SolvedContent',
+} satisfies Record<InfoPage, string>
+
+export function infoRouteName(view: InfoView, page: InfoPage): string {
+  return `InfoBase${view === 'list' ? 'List' : 'Graph'}${pageNames[page]}`
+}
+
+function infoRoutes(view: InfoView): RouteRecordRaw[] {
+  const base = `/info-base/${view}`
+  const graph = view === 'graph'
+  const component = graph
+    ? () => import('@/views/info-base/graph/graph.vue')
+    : () => import('@/views/info-base/list/list.vue')
+
+  function route(page: InfoPage, path: string): RouteRecordRaw {
+    const title = graph
+      ? { titleKey: 'navigation.graph' }
+      : page === 'overview'
+        ? { titleKey: 'sidePanel.home' }
+        : { title: 'Info Base' }
+    return {
+      path,
+      name: infoRouteName(view, page),
+      component,
+      meta: { ...title, info: { view, page } },
+    }
+  }
+
+  return [
+    route('overview', graph ? base : '/'),
+    route('solved-content', `${base}/blocks/:block/content`),
+    route('block', `${base}/blocks/:block`),
+    route('relation', `${base}/relations/:relation`),
+  ]
+}
+
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    {
-      path: '/',
-      name: 'InfoBaseListOverview',
-      component: () => import('@/views/info-base/list/list.vue'),
-      meta: { titleKey: 'sidePanel.home' },
-    },
-    {
-      path: '/info-base/list',
-      redirect: '/',
-    },
-    {
-      path: '/info-base/list/blocks/:block/content',
-      name: 'InfoBaseListSolvedContent',
-      component: () => import('@/views/info-base/list/list.vue'),
-      meta: { title: 'Info Base' },
-    },
-    {
-      path: '/info-base/list/blocks/:block',
-      name: 'InfoBaseListBlock',
-      component: () => import('@/views/info-base/list/list.vue'),
-      meta: { title: 'Info Base' },
-    },
-    {
-      path: '/info-base/list/relations/:relation',
-      name: 'InfoBaseListRelation',
-      component: () => import('@/views/info-base/list/list.vue'),
-      meta: { title: 'Info Base' },
-    },
+    ...infoRoutes('list'),
+    ...infoRoutes('graph'),
+    { path: '/info-base/list', redirect: '/' },
     {
       path: '/sources',
       name: 'Sources',
@@ -58,30 +84,6 @@ const router = createRouter({
       name: 'Extensions',
       component: () => import('@/views/extensions/extensions.vue'),
       meta: { titleKey: 'sidePanel.extensions' },
-    },
-    {
-      path: '/info-base/graph',
-      name: 'InfoBaseGraphOverview',
-      component: () => import('@/views/info-base/graph/graph.vue'),
-      meta: { titleKey: 'navigation.graph' },
-    },
-    {
-      path: '/info-base/graph/blocks/:block/content',
-      name: 'InfoBaseGraphSolvedContent',
-      component: () => import('@/views/info-base/graph/graph.vue'),
-      meta: { titleKey: 'navigation.graph' },
-    },
-    {
-      path: '/info-base/graph/blocks/:block',
-      name: 'InfoBaseGraphBlock',
-      component: () => import('@/views/info-base/graph/graph.vue'),
-      meta: { titleKey: 'navigation.graph' },
-    },
-    {
-      path: '/info-base/graph/relations/:relation',
-      name: 'InfoBaseGraphRelation',
-      component: () => import('@/views/info-base/graph/graph.vue'),
-      meta: { titleKey: 'navigation.graph' },
     },
     {
       path: '/peers',
@@ -113,7 +115,7 @@ export function createInkRouterAdapter(
   return {
     currentPath: computed(() => route.path),
     currentName: computed(
-      () => (route.meta.title as string | undefined) ?? (route.name as string) ?? null
+      () => route.meta.title ?? (typeof route.name === 'string' ? route.name : null)
     ),
   }
 }
@@ -148,55 +150,32 @@ function sceneQuery(route: InfoBaseRoute): Record<string, string> {
 }
 
 export function createInfoBaseRouterAdapter(router: Router): InfoBaseRouter {
-  function surface(name: unknown): 'list' | 'graph' | null {
-    if (typeof name !== 'string') return null
-    if (name.startsWith('InfoBaseList')) return 'list'
-    if (name.startsWith('InfoBaseGraph')) return 'graph'
-    return null
-  }
-
   return {
     current: computed<InfoBaseRoute | null>(() => {
-      const current = router.currentRoute.value
-      const currentSurface = surface(current.name)
-      if (currentSurface === null) return null
-      const scene = parseSceneAddress(current.query)
-      if (current.name === `InfoBase${currentSurface === 'list' ? 'List' : 'Graph'}Overview`) {
-        return { name: 'overview', ...scene }
+      const { meta, params, query } = router.currentRoute.value
+      if (!meta.info) return null
+      const { page: name } = meta.info
+      const scene = parseSceneAddress(query)
+      if (name === 'overview') return { name, ...scene }
+      if (name === 'relation') {
+        const relation = parseBlockRef(params.relation)
+        return relation === null ? null : { name, relation, ...scene }
       }
-      if (String(current.name).endsWith('Relation')) {
-        const relation = parseBlockRef(current.params.relation)
-        return relation === null ? null : { name: 'relation', relation, ...scene }
-      }
-      const block = parseBlockRef(current.params.block)
-      if (block === null) return null
-      return String(current.name).endsWith('Block')
-        ? { name: 'block', block, ...scene }
-        : { name: 'solved-content', block, ...scene }
+      const block = parseBlockRef(params.block)
+      return block === null ? null : { name, block, ...scene }
     }),
     async push(route) {
       const current = router.currentRoute.value
-      const currentSurface = surface(current.name) ?? 'list'
-      const prefix = currentSurface === 'list' ? 'InfoBaseList' : 'InfoBaseGraph'
-      const requestedQuery = sceneQuery(route)
-      const query = Object.keys(requestedQuery).length > 0 ? requestedQuery : current.query
-      if (route.name === 'overview') {
-        await router.push({ name: `${prefix}Overview`, query })
-        return
-      }
-      if (route.name === 'relation') {
-        await router.push({
-          name: `${prefix}Relation`,
-          params: { relation: String(route.relation) },
-          query,
-        })
-        return
-      }
-      await router.push({
-        name: `${prefix}${route.name === 'block' ? 'Block' : 'SolvedContent'}`,
-        params: { block: String(route.block) },
-        query,
-      })
+      const name = infoRouteName(current.meta.info?.view ?? 'list', route.name)
+      const requested = sceneQuery(route)
+      const query = Object.keys(requested).length ? requested : current.query
+      const params =
+        route.name === 'overview'
+          ? {}
+          : route.name === 'relation'
+            ? { relation: String(route.relation) }
+            : { block: String(route.block) }
+      await router.push({ name, params, query })
     },
     back() {
       router.back()

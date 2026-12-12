@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { infoRouteName } from '@/router'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkTabs, type InkTab } from '@inkcre/ui-web'
@@ -8,10 +9,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
-const currentView = computed<'list' | 'graph'>(() => {
-  const name = String(route.name ?? '')
-  return name.startsWith('InfoBaseGraph') ? 'graph' : 'list'
-})
+const currentView = computed(() => route.meta.info?.view ?? 'list')
 
 const tabs = computed<InkTab[]>(() => [
   { value: 'list', label: t('infoBase.view.list') },
@@ -19,14 +17,10 @@ const tabs = computed<InkTab[]>(() => [
 ])
 
 function onSwitch(value: string): void {
-  if (value === currentView.value) return
-  const name = String(route.name ?? '')
-  const targetName =
-    value === 'graph'
-      ? name.replace(/^InfoBaseList/, 'InfoBaseGraph')
-      : name.replace(/^InfoBaseGraph/, 'InfoBaseList')
+  const info = route.meta.info
+  if (!info || value === info.view || (value !== 'graph' && value !== 'list')) return
   void router.push({
-    name: targetName,
+    name: infoRouteName(value, info.page),
     params: route.params,
     query: route.query,
   })
