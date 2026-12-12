@@ -275,7 +275,7 @@ async function onDeleteSource() {
                 <span class="source-view__stat-value">{{ enabledCronCount }}</span>
                 <span class="source-view__stat-label">{{ t('source.enabled') }}</span>
               </div>
-              <div v-if="crons.length" class="source-view__cron-preview">
+              <div v-if="crons[0]" class="source-view__cron-preview">
                 <code>{{ crons[0].schedule }}</code>
                 <span>({{ t(`source.cronHuman.${humanizeCron(crons[0].schedule)}`) }})</span>
               </div>

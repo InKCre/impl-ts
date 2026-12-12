@@ -61,7 +61,7 @@ export class PostgreSQLBlobStorage {
         Accept: 'application/json',
         'Content-Type': 'application/octet-stream',
       },
-      body: Uint8Array.from(content).buffer as ArrayBuffer,
+      body: Uint8Array.from(content).buffer,
     })
     const blobId = z.uuid().parse(await response.json())
     return serializePointer({ blob_id: blobId })

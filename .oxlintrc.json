@@ -16,6 +16,14 @@
   ],
   "overrides": [
     {
+      "files": [
+        "packages/core/src/**/*.ts",
+        "packages/web-collection/src/**/*.ts",
+        "apps/webext/**/*.{ts,vue}"
+      ],
+      "rules": { "typescript/no-unnecessary-type-assertion": "error" }
+    },
+    {
       "files": ["packages/core/src/database/database.generated.ts"],
       "rules": {
         "typescript/no-duplicate-type-constituents": "off",
