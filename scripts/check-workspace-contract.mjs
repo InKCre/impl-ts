@@ -1,8 +1,6 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { repoRoot, readJson, exists, hasCoreEntry } from './contract-files.mjs'
-
-const jsonOutput = process.argv.includes('--json')
+import { reportContract, repoRoot, readJson, exists, hasCoreEntry } from './contract-files.mjs'
 
 const workspaces = [
   ...['bilibili', 'local-files', 'caldav', 'github', 'mail', 'twitter', 'memos'].map((id) => ({
@@ -197,7 +195,8 @@ for (const workspace of workspaces) {
 }
 
 const workspaceYaml = await readFile(`${repoRoot}/pnpm-workspace.yaml`, 'utf8')
-for (const pattern of ['packages/*', 'apps/*', 'extensions/*']) {
+for (const root of workspaceRoots) {
+  const pattern = root + '/*'
   if (!workspaceYaml.includes(`- ${pattern}`)) {
     errors.push(`pnpm-workspace.yaml is missing member pattern "${pattern}"`)
   }
@@ -225,26 +224,17 @@ if (!hasCoreEntry(corePackage)) {
   errors.push('@inkcre/core must expose one ESM dist entry and its generated declarations')
 }
 
-const result = {
-  ok: errors.length === 0,
-  compiler: { name: compiler.name, version: compiler.version },
-  members,
+reportContract(
   errors,
-}
-
-if (jsonOutput) {
-  console.log(JSON.stringify(result, null, 2))
-} else if (result.ok) {
-  console.log(`[OK] shared compiler: ${compiler.name}@${compiler.version}`)
-  console.log(`[OK] workspace contract covers ${members.length} members`)
-  for (const member of members) {
-    const build = typeof member.build === 'string' ? member.build : member.build.exemption
-    console.log(`[OK] ${member.name}: ${build}`)
+  [
+    `shared compiler: ${compiler.name}@${compiler.version}`,
+    `workspace contract covers ${members.length} members`,
+    ...members.map(
+      ({ name, build }) => `${name}: ${typeof build === 'string' ? build : build.exemption}`
+    ),
+  ],
+  {
+    compiler: { name: compiler.name, version: compiler.version },
+    members,
   }
-} else {
-  for (const error of errors) {
-    console.error(`[ERROR] ${error}`)
-  }
-}
-
-process.exitCode = result.ok ? 0 : 1
+)

@@ -3,6 +3,7 @@ import { access, readFile, realpath } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import {
   repoRoot,
+  reportContract,
   exists,
   filesUnder,
   readJson,
@@ -12,7 +13,6 @@ import {
 import { checkBrowserSources, checkBrowserBuild } from './browser-runtime-contract.mjs'
 import { inspectNativeModuleFederation } from './verify-native-extension-distribution.mjs'
 
-const jsonOutput = process.argv.includes('--json')
 const coreRoot = `${repoRoot}/packages/core`
 const errors = []
 
@@ -125,25 +125,15 @@ try {
   errors.push(`@inkcre/core ESM consumer smoke failed: ${error.message}`)
 }
 
-const result = {
-  ok: errors.length === 0,
-  package: '@inkcre/core',
-  format: 'esm',
-  entry: 'packages/core/dist/index.js',
-  types: 'packages/core/dist/index.d.ts',
+reportContract(
   errors,
-}
-
-if (jsonOutput) {
-  console.log(JSON.stringify(result, null, 2))
-} else if (result.ok) {
-  console.log(
-    '[OK] browser artifacts are environment-neutral and @inkcre/core resolves through its ESM dist contract'
-  )
-} else {
-  for (const error of errors) {
-    console.error(`[ERROR] ${error}`)
+  [
+    'browser artifacts are environment-neutral and @inkcre/core resolves through its ESM dist contract',
+  ],
+  {
+    package: '@inkcre/core',
+    format: 'esm',
+    entry: 'packages/core/dist/index.js',
+    types: 'packages/core/dist/index.d.ts',
   }
-}
-
-process.exitCode = result.ok ? 0 : 1
+)

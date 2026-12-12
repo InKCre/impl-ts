@@ -1,10 +1,16 @@
 import { readFile } from 'node:fs/promises'
-import { repoRoot, extensionPackages, filesUnder, readJson, exists } from './contract-files.mjs'
+import {
+  reportContract,
+  repoRoot,
+  extensionPackages,
+  filesUnder,
+  readJson,
+  exists,
+} from './contract-files.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { appTargets, devRoute, localTargets } from './dev-origin.mjs'
 import { inspectBrowserRuntimeSource } from './browser-runtime-contract.mjs'
 
-const jsonOutput = process.argv.includes('--json')
 const errors = []
 
 const rootPackage = await readJson('package.json')
@@ -201,21 +207,11 @@ if (!wxtConfig.includes('INKCRE_CHROMIUM_BINARY') || !wxtConfig.includes('disabl
   errors.push('WXT development must make automatic browser launch explicit and optional')
 }
 
-const result = {
-  ok: errors.length === 0,
-  targets: Object.keys(localTargets).sort(),
-  configAuthority: 'browser-local',
+reportContract(
   errors,
-}
-
-if (jsonOutput) {
-  console.log(JSON.stringify(result, null, 2))
-} else if (result.ok) {
-  console.log('[OK] static/browser-local runtime and worktree development contracts are explicit')
-} else {
-  for (const error of errors) {
-    console.error(`[ERROR] ${error}`)
+  ['static/browser-local runtime and worktree development contracts are explicit'],
+  {
+    targets: Object.keys(localTargets).sort(),
+    configAuthority: 'browser-local',
   }
-}
-
-process.exitCode = result.ok ? 0 : 1
+)

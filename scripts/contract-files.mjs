@@ -52,3 +52,20 @@ export function hasCoreEntry(pkg) {
     !root.require
   )
 }
+
+/**
+ * @param {readonly string[]} errors
+ * @param {readonly string[]} messages
+ * @param {Record<string, unknown>} [details] Fields for checks that support --json.
+ */
+export function reportContract(errors, messages, details) {
+  const ok = errors.length === 0
+  if (details && process.argv.includes('--json')) {
+    console.log(JSON.stringify({ ok, ...details, errors }, null, 2))
+  } else if (ok) {
+    for (const message of messages) console.log(`[OK] ${message}`)
+  } else {
+    for (const error of errors) console.error(`[ERROR] ${error}`)
+  }
+  process.exitCode = ok ? 0 : 1
+}
