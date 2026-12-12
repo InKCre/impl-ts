@@ -52,7 +52,7 @@
     "@types/semver": "7.5.8",
     "@vueuse/core": "^14.4.0",
     "pinia": "^3.0.4",
-    "tsdown": "0.23.7",
+    "tsdown": "0.23.9",
     "typescript": "catalog:",
     "vue": "^3.5.44"
   },
