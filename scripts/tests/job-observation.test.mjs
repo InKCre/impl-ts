@@ -177,7 +177,12 @@ void test('submission closes the saved draft and another Peer can read it when d
     await renderToString(app)
     form.open('job')
     form.draft.intent = 'backfill'
+    assert.equal(form.canSubmit, false)
+    form.draft.validated = form.draft.config
     form.draft.config = '{"limit":20}'
+    await form.submit()
+    assert.equal(writes, 0)
+    form.draft.validated = form.draft.config
     await form.submit()
     form.close()
     assert.equal(form.draft, null)
@@ -209,6 +214,7 @@ void test('submission closes the saved draft and another Peer can read it when d
     form.open('job')
     assert.equal(form.draft.config, '{}')
     form.draft.config = '{"limit":40}'
+    form.draft.validated = form.draft.config
     rejectSubmission = true
     await form.submit()
     assert.equal(form.draft.kind, 'job')
