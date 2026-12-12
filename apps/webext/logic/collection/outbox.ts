@@ -1,11 +1,10 @@
-import { validateSubmission, type SubmitMaterial } from '@inkcre/web-collection'
 import { DatabaseFailure, materialClient } from './database'
 import { hasSitePermission } from './permissions'
 import {
   allowsAutomatic,
   connection,
-  enqueue,
-  importRunning,
+  type OutboxItem,
+  importState,
   outbox,
   outboxItem,
   settings,
@@ -21,65 +20,44 @@ export function coordinate<T>(action: () => Promise<T>): Promise<T> {
   )
   return work
 }
-export async function queueSubmission(
-  targetId: string,
-  value: SubmitMaterial,
-  options: { automatic?: boolean; importCheckpoint?: { id: string }; observationKey?: string } = {}
-): Promise<string> {
-  const command = validateSubmission(value)
-  await enqueue(
-    {
-      id: command.request_id,
-      connectionId: targetId,
-      createdAt: Date.now(),
-      state: 'pending',
-      automatic: options.automatic ?? false,
-      importId: options.importCheckpoint?.id,
-      observationKey: options.observationKey,
-      url:
-        command.material?.url ??
-        (typeof command.source.metadata.url === 'string' ? command.source.metadata.url : ''),
-      command,
-    },
-    options.importCheckpoint
-  )
-  return command.request_id
+function priority(item: OutboxItem) {
+  return item.automatic ? 2 : item.importId ? 1 : 0
 }
+
+export async function retryBlocked(item: OutboxItem | undefined) {
+  // A previous attempt may already have written part of the material.
+  if (item?.state === 'blocked') await updateOutbox({ ...item, state: 'sending', error: undefined })
+}
+
 export async function deliverBatch(attempted: Set<string>): Promise<number> {
   const candidates = (await outbox())
-    .filter((item) => ['pending', 'sending'].includes(item.state) && !attempted.has(item.id))
-    .sort(
-      (a, b) =>
-        Number(a.automatic) * 2 +
-          Number(!!a.importId) -
-          Number(b.automatic) * 2 -
-          Number(!!b.importId) || a.createdAt - b.createdAt
-    )
+    .filter((item) => item.state !== 'confirmed')
+    .sort((a, b) => priority(a) - priority(b) || a.createdAt - b.createdAt)
   let dispatched = 0
-  for (const candidate of candidates) {
+  for (const item of candidates) {
     if (dispatched >= 3) break
-    const item = await coordinate(async () => {
-      const item = await outboxItem(candidate.id)
-      if (!item || (item.state !== 'pending' && item.state !== 'sending')) return
+    if (item.state === 'blocked' || attempted.has(item.id)) continue
+    const claimed = await coordinate(async () => {
       if (item.automatic) {
-        if (!allowsAutomatic(await settings(), item.url)) return
-        if (!(await hasSitePermission(item.url))) return
+        // A newer observation can replace an unsent one while another request is in flight.
+        if (!(await outboxItem(item.id))) return false
+        if (!allowsAutomatic(await settings(), item.url)) return false
+        if (!(await hasSitePermission(item.url))) return false
       }
-      if (item.importId && !(await importRunning(item.importId))) return
-      if (!item.command) throw new Error('待发送材料缺失，请保留本机数据并检查迁移结果。')
-      const sending = { ...item, state: 'sending' as const, command: item.command }
-      await updateOutbox(sending)
-      return sending
+      if (item.importId && (await importState(item.importId)) !== 'running') return false
+      if (item.state === 'pending') await updateOutbox({ ...item, state: 'sending' })
+      return true
     })
-    if (!item) continue
+    if (!claimed) continue
     dispatched++
     attempted.add(item.id)
     try {
       const target = await connection(item.connectionId)
-      const receipt = await materialClient(target).submit(item.command)
-      await coordinate(() =>
-        updateOutbox({ ...item, state: 'confirmed', receipt, command: undefined, error: undefined })
-      )
+      const { command, error: _error, ...entry } = item
+      const receipt = await materialClient(target).submit(command)
+      if (receipt.request_id !== item.id || receipt.mode !== command.mode)
+        throw new Error('提交回执与本机请求不匹配。')
+      await coordinate(() => updateOutbox({ ...entry, state: 'confirmed', receipt }))
     } catch (error) {
       const blocked =
         error instanceof DatabaseFailure &&
@@ -90,10 +68,7 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
         updateOutbox({
           ...item,
           state: blocked ? 'blocked' : 'sending',
-          error:
-            error && typeof error === 'object' && 'message' in error
-              ? String(error.message)
-              : String(error),
+          error: error instanceof Error ? error.message : String(error),
         })
       )
     }

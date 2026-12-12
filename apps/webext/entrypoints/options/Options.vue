@@ -464,13 +464,13 @@ onMounted(() => {
           }}</span>
         </div>
         <span class="item-url">{{ item.url }}</span>
-        <p v-if="item.error" class="muted">{{ item.error }}</p>
+        <p v-if="item.state !== 'confirmed' && item.error" class="muted">{{ item.error }}</p>
         <div class="actions">
           <InkButton
-            v-if="item.receipt"
+            v-if="item.state === 'confirmed'"
             text="读取已保存材料"
             size="sm"
-            @click="action(() => read(item.connectionId, item.receipt!.root_id))"
+            @click="action(() => read(item.connectionId, item.receipt.root_id))"
           /><InkButton
             v-if="item.state === 'blocked'"
             text="重试"

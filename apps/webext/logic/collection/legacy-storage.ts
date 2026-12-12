@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser'
-import { idbResult, transaction } from './store'
+import { idbResult, transaction, readLocal } from './store'
 
 const protectedKeys = [
   'inkcre_app_config',
@@ -14,9 +14,7 @@ function assertExtensionOrigin() {
 }
 export async function readLegacyValue(key: (typeof protectedKeys)[number]): Promise<unknown> {
   assertExtensionOrigin()
-  const existing = await transaction(['legacy'], 'readonly', (tx) =>
-    idbResult(tx.objectStore('legacy').get(key))
-  )
+  const existing = await readLocal('legacy', key)
   if (existing !== undefined) return existing
   const previous = (await browser.storage.local.get(key))[key]
   if (previous === undefined) return null

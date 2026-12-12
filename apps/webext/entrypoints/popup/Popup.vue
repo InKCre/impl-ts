@@ -134,12 +134,12 @@ function openResult(connectionId: string, blockId: number) {
     </section>
     <article v-for="item in status?.items.slice(0, 3)" :key="item.id" class="item">
       <span>{{ deliveryLabels[item.state] }}</span>
-      <p v-if="item.error" class="muted">{{ item.error }}</p>
+      <p v-if="item.state !== 'confirmed' && item.error" class="muted">{{ item.error }}</p>
       <InkButton
-        v-if="item.receipt"
+        v-if="item.state === 'confirmed'"
         text="查看已保存材料"
         size="sm"
-        @click="openResult(item.connectionId, item.receipt!.root_id)"
+        @click="openResult(item.connectionId, item.receipt.root_id)"
       />
     </article>
     <InkButton text="设置、导入与保存结果" @click="browser.runtime.openOptionsPage()" />

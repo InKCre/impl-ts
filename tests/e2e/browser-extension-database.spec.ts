@@ -1062,7 +1062,7 @@ test('extension retains an incomplete graph and continues after browser restart'
   test.setTimeout(120_000)
   const { endpoint, secret } = db
   let rejectAuthentication = false
-  let dropAfterCommit = false
+  let dropAfterCommit = ''
   let holdSubmissions = false
   let publicAuthHeaders = 0
   const sourceRequests: string[] = []
@@ -1091,8 +1091,13 @@ test('extension retains an incomplete graph and continues after browser restart'
         body: ['GET', 'HEAD'].includes(request.method!) ? undefined : Buffer.concat(body),
       })
       const bytes = Buffer.from(await upstream.arrayBuffer())
-      if (dropAfterCommit && upstream.ok && request.method === 'POST' && url.includes('/blocks')) {
-        dropAfterCommit = false
+      if (
+        dropAfterCommit &&
+        upstream.ok &&
+        request.method === 'POST' &&
+        (url.includes(dropAfterCommit) || Buffer.concat(body).toString().includes(dropAfterCommit))
+      ) {
+        dropAfterCommit = ''
         holdSubmissions = true
         response.destroy()
         return
@@ -1168,7 +1173,7 @@ test('extension retains an incomplete graph and continues after browser restart'
       )
       .toMatchObject({ state: 'blocked', error: expect.stringContaining('PGRST301') })
     rejectAuthentication = false
-    dropAfterCommit = true
+    dropAfterCommit = '/blocks'
     await page.evaluate(
       async (id) => chrome.runtime.sendMessage({ type: 'collection-retry', id }),
       requestId
@@ -1203,6 +1208,11 @@ test('extension retains an incomplete graph and continues after browser restart'
     )
     expect(switched.ok).toBe(true)
     expect(switched.value).not.toBe(originalTarget)
+    // Lose the acknowledgement again, this time after the final note has been linked.
+    dropAfterCommit = 'extensions.web-collection.note'
+    holdSubmissions = false
+    await recovered.evaluate(async () => chrome.runtime.sendMessage({ type: 'collection-wake' }))
+    await expect.poll(() => holdSubmissions, { timeout: 25_000 }).toBe(true)
     holdSubmissions = false
     await recovered.evaluate(async () => chrome.runtime.sendMessage({ type: 'collection-wake' }))
     await expect
@@ -1281,6 +1291,7 @@ test('extension retains an incomplete graph and continues after browser restart'
     )
     const anotherPeer = new WebMaterialClient(endpoint, async () => jwt)
     const shared = await anotherPeer.read(root.id)
+    expect(shared.notes.map((note) => note.text)).toEqual(['我的附注'])
     const original = shared.parts.find((part) => part.role === 'original')!
     const deletion = await anotherPeer.blocks.from().delete().eq('id', original.id)
     expect(deletion.error).toBeNull()

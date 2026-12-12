@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { MaterialReceiptSchema, SubmitMaterialSchema } from '@inkcre/web-collection'
+import {
+  MaterialReceiptSchema,
+  SubmitMaterialSchema,
+  validateSubmission,
+  type SubmitMaterial,
+} from '@inkcre/web-collection'
+import type { ImportRun } from './imports'
 
 export const ConnectionSchema = z.object({
   id: z.uuid(),
@@ -23,7 +29,7 @@ export const SettingsSchema = z.object({
   excluded: z.array(z.string()).default([]),
 })
 export type CollectionSettings = z.infer<typeof SettingsSchema>
-export const OutboxItemSchema = z.object({
+const Entry = z.object({
   id: z.uuid(),
   connectionId: z.uuid(),
   createdAt: z.number(),
@@ -31,11 +37,24 @@ export const OutboxItemSchema = z.object({
   url: z.string(),
   importId: z.uuid().optional(),
   observationKey: z.string().optional(),
-  state: z.enum(['pending', 'sending', 'blocked', 'confirmed']),
-  command: SubmitMaterialSchema.optional(),
-  receipt: MaterialReceiptSchema.optional(),
-  error: z.string().optional(),
 })
+export const OutboxItemSchema = z
+  .discriminatedUnion('state', [
+    Entry.extend({
+      state: z.enum(['pending', 'sending', 'blocked']),
+      command: SubmitMaterialSchema,
+      error: z.string().optional(),
+    }),
+    Entry.extend({
+      state: z.literal('confirmed'),
+      receipt: MaterialReceiptSchema,
+      command: z.undefined().optional(),
+    }),
+  ])
+  .refine(
+    (item) => item.id === (item.state === 'confirmed' ? item.receipt : item.command).request_id,
+    '本机请求标识不匹配。'
+  )
 export type OutboxItem = z.infer<typeof OutboxItemSchema>
 
 let database: Promise<IDBDatabase> | undefined
@@ -81,13 +100,25 @@ export async function transaction<T>(
     throw error
   }
 }
+export function readLocal(store: string, id: string): Promise<unknown> {
+  return transaction([store], 'readonly', (tx) => idbResult(tx.objectStore(store).get(id)))
+}
+export function readAll(store: string): Promise<unknown[]> {
+  return transaction([store], 'readonly', (tx) => idbResult(tx.objectStore(store).getAll()))
+}
+type LocalRecords = { settings: CollectionSettings; imports: ImportRun; outbox: OutboxItem }
+export function putLocal<K extends keyof LocalRecords>(
+  store: K,
+  id: string,
+  value: LocalRecords[K]
+) {
+  return transaction([store], 'readwrite', (tx) => idbResult(tx.objectStore(store).put(value, id)))
+}
 async function readSettings(tx: IDBTransaction) {
   return SettingsSchema.parse((await idbResult(tx.objectStore('settings').get('current'))) ?? {})
 }
 export async function settings(): Promise<CollectionSettings> {
-  const current = await transaction(['settings'], 'readonly', (tx) =>
-    idbResult(tx.objectStore('settings').get('current'))
-  )
+  const current = await readLocal('settings', 'current')
   if (current) return SettingsSchema.parse(current)
   return transaction(['settings'], 'readwrite', async (tx) => {
     const parsed = await readSettings(tx)
@@ -96,22 +127,15 @@ export async function settings(): Promise<CollectionSettings> {
   })
 }
 export async function setSettings(value: CollectionSettings): Promise<void> {
-  const parsed = SettingsSchema.parse(value)
-  await transaction(['settings'], 'readwrite', async (tx) => {
-    await idbResult(tx.objectStore('settings').put(parsed, 'current'))
-  })
+  await putLocal('settings', 'current', SettingsSchema.parse(value))
 }
 export async function connections(): Promise<Connection[]> {
-  return transaction(['connections'], 'readonly', async (tx) =>
-    z.array(ConnectionSchema).parse(await idbResult(tx.objectStore('connections').getAll()))
-  )
+  return z.array(ConnectionSchema).parse(await readAll('connections'))
 }
 export async function connection(id: string): Promise<Connection> {
-  return transaction(['connections'], 'readonly', async (tx) => {
-    const raw = await idbResult(tx.objectStore('connections').get(id))
-    if (!raw) throw new Error('原信息库的凭据不可用；待发送材料仍留在本机。')
-    return ConnectionSchema.parse(raw)
-  })
+  const raw = await readLocal('connections', id)
+  if (!raw) throw new Error('原信息库的凭据不可用；待发送材料仍留在本机。')
+  return ConnectionSchema.parse(raw)
 }
 export async function saveConnection(value: Connection): Promise<void> {
   const parsed = ConnectionSchema.parse(value)
@@ -126,30 +150,21 @@ export async function saveConnection(value: Connection): Promise<void> {
     )
   })
 }
-async function readOutbox(tx: IDBTransaction) {
-  return z.array(OutboxItemSchema).parse(await idbResult(tx.objectStore('outbox').getAll()))
+const Outbox = z.array(OutboxItemSchema)
+export async function outbox(): Promise<OutboxItem[]> {
+  return Outbox.parse(await readAll('outbox'))
 }
-export function outbox(): Promise<OutboxItem[]> {
-  return transaction(['outbox'], 'readonly', async (tx) =>
-    (await readOutbox(tx)).sort((a, b) => a.createdAt - b.createdAt)
-  )
-}
-export async function outboxItem(id: string): Promise<OutboxItem | undefined> {
-  return transaction(['outbox'], 'readonly', async (tx) =>
-    OutboxItemSchema.optional().parse(await idbResult(tx.objectStore('outbox').get(id)))
-  )
+export async function outboxItem(id: string) {
+  return OutboxItemSchema.optional().parse(await readLocal('outbox', id))
 }
 export async function updateOutbox(item: OutboxItem): Promise<void> {
-  const parsed = OutboxItemSchema.parse(item)
-  await transaction(['outbox'], 'readwrite', async (tx) => {
-    await idbResult(tx.objectStore('outbox').put(parsed, parsed.id))
-  })
+  await putLocal('outbox', item.id, OutboxItemSchema.parse(item))
 }
-export async function importRunning(id: string): Promise<boolean> {
-  return transaction(['imports'], 'readonly', async (tx) => {
-    const value = await idbResult(tx.objectStore('imports').get(id))
-    return value?.state === 'running'
-  })
+export const ImportStatus = z.object({
+  state: z.enum(['preview', 'running', 'paused', 'completed']),
+})
+export async function importState(id: string) {
+  return ImportStatus.optional().parse(await readLocal('imports', id))?.state
 }
 export function allowsAutomatic(config: CollectionSettings, url: string): boolean {
   const origin = new URL(url).origin
@@ -160,35 +175,51 @@ export function allowsAutomatic(config: CollectionSettings, url: string): boolea
   )
 }
 
-export async function enqueue(item: OutboxItem, importCheckpoint?: { id: string }): Promise<void> {
-  const parsed = OutboxItemSchema.parse(item)
+export async function queueSubmission(
+  connectionId: string,
+  value: SubmitMaterial,
+  checkpoint?: Extract<ImportRun, { requestId: string }>
+): Promise<string> {
+  const command = validateSubmission(value)
+  const automatic = command.mode === 'current'
+  const url =
+    command.material?.url ??
+    (typeof command.source.metadata.url === 'string' ? command.source.metadata.url : '')
+  const item: OutboxItem = {
+    id: command.request_id,
+    connectionId,
+    createdAt: Date.now(),
+    state: 'pending',
+    automatic,
+    url,
+    importId: checkpoint?.id,
+    observationKey: automatic ? `${connectionId}:${url}` : undefined,
+    command,
+  }
   await transaction(['outbox', 'settings', 'connections', 'imports'], 'readwrite', async (tx) => {
-    const config = await readSettings(tx)
-    if (parsed.automatic && !allowsAutomatic(config, parsed.url))
+    if (automatic && !allowsAutomatic(await readSettings(tx), url))
       throw new Error('此页面的自动采集已暂停或排除。')
-    if (!(await idbResult(tx.objectStore('connections').get(parsed.connectionId))))
+    if (!(await idbResult(tx.objectStore('connections').get(connectionId))))
       throw new Error('请先加入信息库。')
-    const existing = await readOutbox(tx)
-    const replaced =
-      parsed.automatic && parsed.observationKey
-        ? existing.filter(
-            (entry) => entry.observationKey === parsed.observationKey && entry.state === 'pending'
-          )
-        : []
-    const pending = existing.filter(
-      (entry) => entry.state !== 'confirmed' && !replaced.includes(entry)
+    const store = tx.objectStore('outbox')
+    const pending = [item]
+    for (const entry of Outbox.parse(await idbResult(store.getAll()))) {
+      if (entry.id === item.id) throw new Error('提交已经存在。')
+      if (
+        automatic &&
+        entry.observationKey === item.observationKey &&
+        (entry.state === 'pending' || entry.state === 'confirmed')
+      )
+        await idbResult(store.delete(entry.id))
+      else if (entry.state !== 'confirmed') pending.push(entry)
+    }
+    if (
+      pending.length > 200 ||
+      new TextEncoder().encode(JSON.stringify(pending)).byteLength > 128 * 1024 * 1024
     )
-    const bytes = new TextEncoder().encode(JSON.stringify([...pending, parsed])).byteLength
-    if (pending.length >= 200 || bytes > 128 * 1024 * 1024)
       throw new Error('本机待发送队列已满。已排队材料保留，请恢复发送后再保存。')
-    if (existing.some((entry) => entry.id === parsed.id)) throw new Error('提交已经存在。')
-    await idbResult(tx.objectStore('outbox').add(parsed, parsed.id))
-    for (const entry of replaced) await idbResult(tx.objectStore('outbox').delete(entry.id))
-    if (parsed.observationKey)
-      for (const entry of existing)
-        if (entry.state === 'confirmed' && entry.observationKey === parsed.observationKey)
-          await idbResult(tx.objectStore('outbox').delete(entry.id))
-    if (importCheckpoint)
-      await idbResult(tx.objectStore('imports').put(importCheckpoint, importCheckpoint.id))
+    await idbResult(store.add(item, item.id))
+    if (checkpoint) await idbResult(tx.objectStore('imports').put(checkpoint, checkpoint.id))
   })
+  return item.id
 }

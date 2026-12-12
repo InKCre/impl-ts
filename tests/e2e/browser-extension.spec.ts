@@ -372,6 +372,10 @@ test('local data survives an identity transfer and a relocated fixed-identity up
   await expect(
     previous.page.getByRole('alert').filter({ hasText: '文件缺少当前信息库连接。' })
   ).toBeVisible()
+  await restore(previous.page, { ...data, outbox: [] })
+  await expect(
+    previous.page.getByRole('alert').filter({ hasText: '导入进度与原信息库的提交记录不匹配。' })
+  ).toBeVisible()
   await restore(previous.page, data)
   await expect(previous.page.getByRole('status')).toContainText('数据已迁入')
   const saved = await exported(previous.page)
@@ -640,8 +644,26 @@ test('a failed save stays retryable after 100 newer confirmations', async ({
                 createdAt: index,
                 automatic: false,
                 url: `https://source.test/save-${index}`,
-                state: index === 0 ? 'blocked' : 'confirmed',
-                error: index === 0 ? '测试连接暂不可用' : undefined,
+                ...(index === 0
+                  ? {
+                      state: 'blocked',
+                      error: '测试连接暂不可用',
+                      command: {
+                        request_id: id,
+                        mode: 'record',
+                        source: { scope: 'test', key: id, metadata: {} },
+                      },
+                    }
+                  : {
+                      state: 'confirmed',
+                      receipt: {
+                        request_id: id,
+                        root_id: index,
+                        mode: 'record',
+                        part_ids: {},
+                        committed_at: new Date().toISOString(),
+                      },
+                    }),
               },
               id
             )

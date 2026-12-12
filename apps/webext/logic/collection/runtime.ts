@@ -8,7 +8,7 @@ import { fetchMaterial } from './fetch'
 import { bookmarkFolders, changeImport, importRuns, importStep, previewImport } from './imports'
 import { migrateLegacyStorage, readLegacyValue } from './legacy-storage'
 import { hasSitePermission, syncSiteScript, siteMatchPattern } from './permissions'
-import { coordinate, deliverBatch, queueSubmission } from './outbox'
+import { coordinate, deliverBatch, retryBlocked } from './outbox'
 import {
   ConnectionSchema,
   SettingsSchema,
@@ -22,24 +22,30 @@ import {
   saveConnection,
   setSettings,
   settings,
-  updateOutbox,
+  queueSubmission,
 } from './store'
 
 type Sender = Browser.runtime.MessageSender
 const tabErrors = new Map<number, string>()
 let migrationWarning = ''
 let work: Promise<void> | undefined
+let requested = false
 export function wakeWork(): Promise<void> {
+  requested = true
   work ??= (async () => {
-    const attempted = new Set<string>()
-    while (true) {
-      const dispatched = await deliverBatch(attempted)
-      const imported = await importStep()
-      if (!dispatched && !imported) break
+    try {
+      const attempted = new Set<string>()
+      do {
+        requested = false
+        const dispatched = await deliverBatch(attempted)
+        const imported = await importStep()
+        if (requested) attempted.clear()
+        else requested = imported || dispatched > 0
+      } while (requested)
+    } finally {
+      work = undefined
     }
-  })().finally(() => {
-    work = undefined
-  })
+  })()
   return work
 }
 export async function refreshPeers(): Promise<void> {
@@ -92,7 +98,6 @@ async function enqueueObservation(capture: PageCapture) {
   const target = await connection(config.activeConnectionId)
   const key = capture.material.url
   const scope = `browser-dom:${config.profileId}`
-  const observationKey = `${target.id}:${key}`
   const command: SubmitMaterial = {
     request_id: crypto.randomUUID(),
     mode: 'current',
@@ -109,10 +114,7 @@ async function enqueueObservation(capture: PageCapture) {
     parts: capture.parts,
     storage_id: target.storageId,
   }
-  return queueSubmission(target.id, command, {
-    automatic: true,
-    observationKey,
-  })
+  return queueSubmission(target.id, command)
 }
 export function syncAutomaticScripts() {
   return syncSiteScript('collection', async () => (await settings()).origins)
@@ -162,12 +164,8 @@ export async function collectionStatus() {
   const targets = (await connections()).map(({ secret: _secret, ...target }) => target)
   let confirmed = 0
   const items = (await outbox())
-    .reverse()
-    .filter((item) => {
-      if (item.state !== 'confirmed') return true
-      confirmed += 1
-      return confirmed <= 100
-    })
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .filter((item) => item.state !== 'confirmed' || ++confirmed <= 100)
     .map(({ command: _command, ...item }) => item)
   const imports = (await importRuns()).map(({ remaining, failures, ...run }) => ({
     ...run,
@@ -286,26 +284,24 @@ const pageHandlers = {
     )
   },
   async 'collection-retry'(message: Payload) {
-    const id = message.id
-    if (typeof id !== 'string') return
-    const item = await outboxItem(id)
-    if (!item || item.state === 'confirmed') return
-    if (item.importId) await changeImport(item.importId, 'resume')
-    else
-      await coordinate(async () => {
-        const latest = await outboxItem(id)
-        if (latest?.state === 'blocked')
-          await updateOutbox({ ...latest, state: 'pending', error: undefined })
-      })
+    const id = z.uuid().parse(message.id)
+    await coordinate(async () => {
+      const item = await outboxItem(id)
+      if (item?.state !== 'blocked') return
+      if (item.importId) await changeImport(item.importId, 'resume')
+      else await retryBlocked(item)
+    })
     void wakeWork()
   },
   'collection-preview-import'(message: Payload) {
     return previewImport(message.options)
   },
   async 'collection-control-import'(message: Payload) {
-    await changeImport(
-      z.uuid().parse(message.id),
-      z.enum(['start', 'pause', 'resume', 'retry']).parse(message.action)
+    await coordinate(() =>
+      changeImport(
+        z.uuid().parse(message.id),
+        z.enum(['start', 'pause', 'resume', 'retry']).parse(message.action)
+      )
     )
     void wakeWork()
   },
