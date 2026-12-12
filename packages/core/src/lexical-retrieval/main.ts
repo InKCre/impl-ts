@@ -1,7 +1,8 @@
 import { z } from 'zod'
 
 import { Block } from '../info-base'
-import { type JsonValue, PeerManager, PeerProtocolResponseSchema, type PeerRef } from '../peer'
+import { PeerManager, type PeerRef } from '../peer'
+import { retrievalResult } from '../peer/response'
 import { zinstance } from '../utils'
 
 export const LEXICAL_RETRIEVAL_CAPABILITY = 'core.feature_retrieval.lexical.v1'
@@ -42,28 +43,16 @@ export class LexicalRetrievalManager {
     request: LexicalRetrievalRequest,
     routeToPeer: PeerRef | null = null
   ): Promise<LexicalRetrievalResult> {
-    const normalized = LexicalRetrievalRequestSchema.parse(request)
     const delegated = await PeerManager.delegate(
       LEXICAL_RETRIEVAL_CAPABILITY,
-      { body: normalized } as JsonValue,
+      { body: LexicalRetrievalRequestSchema.parse(request) },
       routeToPeer
     )
-    const response = PeerProtocolResponseSchema.safeParse(delegated)
-    if (
-      !response.success ||
-      response.data.status !== 200 ||
-      !Object.prototype.hasOwnProperty.call(response.data, 'body')
-    ) {
-      throw new LexicalRetrievalDelegationError(
-        response.success
-          ? `Lexical retrieval Peer returned HTTP ${response.data.status}`
-          : 'Lexical retrieval Peer returned an invalid response'
-      )
-    }
-    const result = LexicalRetrievalResultSchema.safeParse(response.data.body)
-    if (!result.success) {
-      throw new LexicalRetrievalDelegationError('Lexical retrieval Peer returned an invalid result')
-    }
-    return result.data
+    return retrievalResult(
+      delegated,
+      LexicalRetrievalResultSchema,
+      'Lexical retrieval',
+      LexicalRetrievalDelegationError
+    )
   }
 }
