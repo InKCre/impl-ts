@@ -9,12 +9,7 @@ import { blockNodeEmits } from './BlockNode'
 const props = defineProps<BlockNodeProps>()
 const emit = defineEmits(blockNodeEmits)
 const { t } = useI18n()
-
-const onNodeClick = () => {
-  emit('focus', props.data.block.id)
-}
-
-const inspect = () => emit('inspect', props.data.block.id)
+const focus = () => emit('focus', props.data.block.id)
 </script>
 
 <template>
@@ -41,7 +36,7 @@ const inspect = () => emit('inspect', props.data.block.id)
     :class="{
       'block-node--focal': data.focal,
       'block-node--muted': data.muted,
-      'block-node--focusing': data.focusing,
+      'block-node--focusing': focusing,
       'block-node--selected': selected,
     }"
   >
@@ -50,13 +45,13 @@ const inspect = () => emit('inspect', props.data.block.id)
       role="button"
       tabindex="0"
       :aria-label="t('infoBase.graph.exploreBlock', { block: data.block.id })"
-      @click="onNodeClick"
-      @keydown.enter.prevent="onNodeClick"
-      @keydown.space.prevent="onNodeClick"
+      @click="focus"
+      @keydown.enter.prevent="focus"
+      @keydown.space.prevent="focus"
     >
       <InkLoading v-if="data.previewStatus === 'loading'" />
       <PreviewRenderer
-        v-else-if="data.previewStatus === 'success' && data.resolver"
+        v-else-if="data.previewStatus === 'success'"
         :resolver="data.resolver"
         :solved-content="data.solvedContent"
       />
@@ -70,7 +65,7 @@ const inspect = () => emit('inspect', props.data.block.id)
         type="button"
         class="block-node__inspect nodrag nopan"
         :aria-label="t('infoBase.graph.inspectBlock', { block: data.block.id })"
-        @click="inspect"
+        @click="emit('inspect', data.block.id)"
       >
         {{ t('infoBase.graph.details') }}
       </button>

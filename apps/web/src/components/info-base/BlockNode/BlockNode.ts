@@ -3,6 +3,7 @@ import type { BlockNodeData } from '@/views/info-base/graph/graph-model'
 
 export type BlockNodeProps = NodeProps<BlockNodeData> & {
   selected?: boolean
+  focusing?: boolean
 }
 
 export const blockNodeEmits = {
