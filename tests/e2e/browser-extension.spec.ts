@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './browser-extension-fixture'
 import { access, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -270,6 +271,23 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
   expect(pageErrors).toEqual([])
 })
 
+async function exported(page: Page): Promise<unknown> {
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出本机数据', exact: true }).click()
+  const file = await (await download).path()
+  return JSON.parse(await readFile(file, 'utf8'))
+}
+
+async function expectMigrated(page: Page, values: Record<string, string>) {
+  await page.getByText('本机数据迁移', { exact: true }).click()
+  expect(await exported(page)).toMatchObject({
+    legacy: expect.arrayContaining(Object.entries(values)),
+  })
+  expect(
+    await page.evaluate((keys) => chrome.storage.local.get(keys), Object.keys(values))
+  ).toEqual({})
+}
+
 test('local data survives an identity transfer and a relocated fixed-identity upgrade', async ({
   restartContext,
 }) => {
@@ -354,18 +372,12 @@ test('local data survives an identity transfer and a relocated fixed-identity up
     await page.getByText('本机数据迁移', { exact: true }).click()
     return { page, id }
   }
-  async function restore(page: Awaited<ReturnType<typeof open>>['page'], value: unknown) {
+  async function restore(page: Page, value: unknown) {
     await page.getByLabel('本机数据文件').setInputFiles({
       name: 'local.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(value)),
     })
-  }
-  async function exported(page: Awaited<ReturnType<typeof open>>['page']) {
-    const download = page.waitForEvent('download')
-    await page.getByRole('button', { name: '导出本机数据', exact: true }).click()
-    const file = await (await download).path()
-    return JSON.parse(await readFile(file, 'utf8')) as typeof data
   }
   const previous = await open(await restartContext({ legacyIdentity: true }))
   await restore(previous.page, { ...data, connections: [] })
@@ -385,8 +397,8 @@ test('local data survives an identity transfer and a relocated fixed-identity up
   await restore(current.page, saved)
   await expect(current.page.getByRole('status')).toContainText('数据已迁入')
   await restore(current.page, {
-    ...saved,
-    connections: saved.connections.map((entry) => ({ ...entry, name: '不能覆盖' })),
+    ...data,
+    connections: data.connections.map((entry) => ({ ...entry, name: '不能覆盖' })),
   })
   await expect(
     current.page.getByRole('alert').filter({ hasText: '仅能迁入空的扩展实例；现有数据未修改。' })
@@ -586,37 +598,9 @@ test('legacy configuration and pending notes survive the private-storage migrati
   expect(status.value.legacyTasks).toEqual([
     { id: 'old-note', state: 'pending', text: '尚未发送的旧摘录', url: 'https://source.test/old' },
   ])
-  const stored = await options.evaluate(async () => {
-    const local = await chrome.storage.local.get(null)
-    const privateValues = await new Promise<Record<string, unknown>>((resolve, reject) => {
-      const request = indexedDB.open('inkcre-webext-collection')
-      request.onerror = () => reject(request.error)
-      request.onsuccess = () => {
-        const db = request.result
-        const tx = db.transaction('legacy')
-        const result: Record<string, unknown> = {}
-        for (const key of ['inkcre_app_config', 'llmProviders', 'tasks']) {
-          const read = tx.objectStore('legacy').get(key)
-          read.onsuccess = () => {
-            result[key] = read.result
-          }
-        }
-        tx.oncomplete = () => {
-          db.close()
-          resolve(result)
-        }
-      }
-    })
-    return { local, privateValues }
-  })
-  expect(stored.privateValues).toEqual({
-    inkcre_app_config: legacy.inkcre_app_config,
-    llmProviders: legacy.llmProviders,
-    tasks: legacy.tasks,
-  })
-  expect(stored.local).toMatchObject({ stopwords: legacy.stopwords })
-  for (const key of ['inkcre_app_config', 'llmProviders', 'tasks'])
-    expect(stored.local).not.toHaveProperty(key)
+  const { stopwords, ...privateValues } = legacy
+  await expectMigrated(options, privateValues)
+  expect(await options.evaluate(() => chrome.storage.local.get('stopwords'))).toEqual({ stopwords })
 })
 
 test('a failed save stays retryable after 100 newer confirmations', async ({
@@ -712,15 +696,14 @@ test('named connections migrate atomically and survive reload and cross-page swi
   await initial.goto(`chrome-extension://${extensionId}/options.html`)
   await expect(initial.getByRole('heading', { name: '信息库', exact: true })).toBeVisible()
   const worker = context.serviceWorkers()[0]!
-  await worker.evaluate(async (previous) => {
-    await chrome.storage.local.set({
-      inkcre_app_config: JSON.stringify(previous),
-      inkcreApi: 'https://legacy-api.example',
-      inkcreApiConnections: JSON.stringify({
-        connections: [{ name: '旧 API', url: 'https://legacy-api.example' }],
-      }),
-    })
-  }, previous)
+  const legacy = {
+    inkcre_app_config: JSON.stringify(previous),
+    inkcreApi: 'https://legacy-api.example',
+    inkcreApiConnections: JSON.stringify({
+      connections: [{ name: '旧 API', url: 'https://legacy-api.example' }],
+    }),
+  }
+  await worker.evaluate((values) => chrome.storage.local.set(values), legacy)
   const restarted = await restartContext()
   const page = await restarted.newPage()
   await page.goto(`chrome-extension://${extensionId}/options.html`)
@@ -755,19 +738,5 @@ test('named connections migrate atomically and survive reload and cross-page swi
   expect(status.connections).toEqual(
     expect.arrayContaining([expect.objectContaining(first), expect.objectContaining(second)])
   )
-  const legacyUrl = await restored.evaluate(
-    () =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open('inkcre-webext-collection')
-        request.onerror = () => reject(request.error)
-        request.onsuccess = () => {
-          const db = request.result
-          const tx = db.transaction('legacy')
-          const value = tx.objectStore('legacy').get('inkcreApi')
-          value.onsuccess = () => resolve(value.result)
-          tx.oncomplete = () => db.close()
-        }
-      })
-  )
-  expect(legacyUrl).toBe('https://legacy-api.example')
+  await expectMigrated(restored, legacy)
 })
