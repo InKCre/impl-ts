@@ -1,3 +1,4 @@
+import type { ZodType } from 'zod'
 import { markRaw } from 'vue'
 import {
   Block,
@@ -23,7 +24,6 @@ import {
   type Post,
   type PostRecord,
   type PostReference,
-  type User,
   type Media,
   type UserRecord,
   RELATION_ATTACHMENT_PHOTO,
@@ -55,30 +55,23 @@ export type ArchiveMediaContentModel = {
   content: ImageSolvedContent | VideoSolvedContent | null
 }
 
-function parseJson(value: string): unknown {
-  return JSON.parse(value)
-}
-
-function recordForReference(
-  reference: PostReference,
-  block: Block
-): UserRecord | PostRecord | MediaRecord | null {
-  const value = parseJson(block.content)
-  if (reference.type === 'author') return UserRecordSchema.parse(value)
-  if (reference.type === 'media') return MediaRecordSchema.parse(value)
-  return PostRecordSchema.parse(value)
+function related<T>(value: string | undefined, schema: ZodType<T>): T | null {
+  if (!value) return null
+  try {
+    return schema.parse(JSON.parse(value))
+  } catch {
+    return null
+  }
 }
 
 function postIndexText(post: Post): string {
-  const text = post.text?.text ?? ''
-  const article = post.article
-  const articleText = article
-    ? [article.title, article.preview, ...(article.blocks ?? []).map((block) => block.text)]
-        .filter(Boolean)
-        .join('\n')
-    : ''
-  const cardText = [post.card?.title, post.card?.description].filter(Boolean).join('\n')
-  const contextText = [
+  return [
+    post.text?.text,
+    post.article?.title,
+    post.article?.preview,
+    ...(post.article?.blocks ?? []).map((block) => block.text),
+    post.card?.title,
+    post.card?.description,
     post.replyTo?.postId,
     post.replyTo?.handle,
     post.replyTo?.userId,
@@ -90,19 +83,6 @@ function postIndexText(post: Post): string {
   ]
     .filter(Boolean)
     .join('\n')
-  return [text, articleText, cardText, contextText].filter(Boolean).join('\n')
-}
-
-function isPost(record: PostRecord): record is Post {
-  return 'authorId' in record
-}
-
-function isUser(record: UserRecord): record is User {
-  return 'handle' in record && typeof record.handle === 'string'
-}
-
-function isMedia(record: MediaRecord): record is Media {
-  return 'type' in record && typeof record.type === 'string'
 }
 
 export class TweetResolver extends Resolver<string, Tweet> {
@@ -111,62 +91,37 @@ export class TweetResolver extends Resolver<string, Tweet> {
   static readonly solvedContentRenderer = markRaw(ContentTweet)
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<Tweet> {
-    const rawContent = await this.getRawContent(options)
-    const tweet = TweetSchema.parse(JSON.parse(rawContent))
+    const tweet = TweetSchema.parse(JSON.parse(await this.getRawContent(options)))
+    if (tweet.attachments?.length) return tweet
 
-    if (tweet.attachments && tweet.attachments.length > 0) {
-      return tweet
-    }
-
-    const attachmentRelations = await this.getRelations({
+    const relations = await this.getRelations({
       includeOut: true,
       includeIn: false,
       refresh: options.refresh,
     })
-
-    const attachmentPatterns = [RELATION_ATTACHMENT_PHOTO, RELATION_ATTACHMENT_VIDEO]
-    const filteredRelations = attachmentRelations.filter((rel) =>
-      attachmentPatterns.some((pattern) => rel.content.startsWith(pattern))
-    )
-
-    if (filteredRelations.length === 0) {
-      return tweet
-    }
-
-    try {
-      const attachments: string[] = []
-
-      for (const relation of filteredRelations) {
-        try {
-          const { Block } = await import('@inkcre/core')
-          const attachmentBlock = await Block.get(relation.to_)
-
-          const attachmentResolver = await ResolverCache.getResolver(attachmentBlock)
-          const attachmentContent = await attachmentResolver.getSolvedContent(options)
-
-          if (
-            typeof attachmentContent === 'object' &&
-            attachmentContent !== null &&
-            'objectUrl' in attachmentContent &&
-            typeof attachmentContent.objectUrl === 'string'
-          ) {
-            attachments.push(attachmentContent.objectUrl)
-          }
-        } catch (error) {
-          console.warn(
-            `[TweetResolver] Failed to resolve attachment relation ${relation.id}:`,
-            error
-          )
-        }
+    const attachments: string[] = []
+    for (const relation of relations) {
+      if (
+        ![RELATION_ATTACHMENT_PHOTO, RELATION_ATTACHMENT_VIDEO].some((prefix) =>
+          relation.content.startsWith(prefix)
+        )
+      )
+        continue
+      try {
+        const resolver = await ResolverCache.getResolver(await Block.get(relation.to_))
+        const content = await resolver.getSolvedContent(options)
+        if (
+          content &&
+          typeof content === 'object' &&
+          'objectUrl' in content &&
+          typeof content.objectUrl === 'string'
+        )
+          attachments.push(content.objectUrl)
+      } catch (error) {
+        console.warn(`[TweetResolver] Failed to resolve attachment relation ${relation.id}:`, error)
       }
-
-      if (attachments.length > 0) {
-        tweet.attachments = attachments
-      }
-    } catch (error) {
-      console.warn('[TweetResolver] Failed to fetch attachments:', error)
     }
-
+    if (attachments.length) tweet.attachments = attachments
     return tweet
   }
 
@@ -181,47 +136,40 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
   static readonly solvedContentRenderer = markRaw(ArchivePostContent)
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<ArchivePostContentModel> {
-    const post = PostRecordSchema.parse(parseJson(await this.getRawContent(options)))
+    const post = PostRecordSchema.parse(JSON.parse(await this.getRawContent(options)))
     const relations = await this.getRelations({
       includeOut: true,
       includeIn: false,
       refresh: options.refresh,
     })
-    const references = relations.flatMap((relation) => {
-      try {
-        return [{ relation, reference: PostReferenceSchema.parse(parseJson(relation.content)) }]
-      } catch {
-        return []
-      }
+    const references = relations.flatMap(({ content, to_ }) => {
+      const reference = related(content, PostReferenceSchema)
+      return reference ? [{ blockId: to_, reference }] : []
     })
-    const blocks = await Block.getMany(references.map(({ relation }) => relation.to_))
-    const blocksById = new Map(blocks.map((block) => [block.id, block]))
-    const resolvedReferences = references.map(({ relation, reference }) => {
-      const block = blocksById.get(relation.to_)
-      let record: ArchiveReference['record'] = null
-      if (block) {
-        try {
-          record = recordForReference(reference, block)
-        } catch {
-          record = null
-        }
+    const blocks = await Block.getMany(references.map((ref) => ref.blockId))
+    const contents = new Map(blocks.map((block) => [block.id, block.content]))
+    let author: UserRecord | null | undefined
+    const resolved = references.map(({ blockId, reference }) => {
+      const raw = contents.get(blockId)
+      if (reference.type === 'author') {
+        const record = related(raw, UserRecordSchema)
+        if (author === undefined) author = record
+        return { blockId, reference, record }
       }
-      return { blockId: relation.to_, reference, record }
+      const record =
+        reference.type === 'media'
+          ? related(raw, MediaRecordSchema)
+          : related(raw, PostRecordSchema)
+      return { blockId, reference, record }
     })
-    return {
-      post,
-      references: resolvedReferences,
-      author:
-        (resolvedReferences.find(({ reference }) => reference.type === 'author')
-          ?.record as UserRecord | null) ?? null,
-    }
+    return { post, references: resolved, author: author ?? null }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
     const content = await this.getSolvedContent(options)
-    if (!isPost(content.post)) return null
+    if (!('authorId' in content.post)) return null
     const author =
-      content.author && isUser(content.author)
+      content.author && 'handle' in content.author
         ? `${content.author.name} @${content.author.handle}`
         : ''
     return [author, postIndexText(content.post)].filter(Boolean).join('\n') || null
@@ -234,12 +182,12 @@ export class ArchiveUserResolver extends Resolver<string, UserRecord> {
   static readonly solvedContentRenderer = markRaw(ArchiveUserContent)
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<UserRecord> {
-    return UserRecordSchema.parse(parseJson(await this.getRawContent(options)))
+    return UserRecordSchema.parse(JSON.parse(await this.getRawContent(options)))
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
     const user = await this.getSolvedContent(options)
-    if (!isUser(user)) return null
+    if (!('handle' in user)) return null
     return [user.name, user.handle, user.bio?.text, user.location, user.website]
       .filter(Boolean)
       .join('\n')
@@ -253,12 +201,12 @@ export class ArchiveMediaResolver extends Resolver<string, MediaRecord> {
   private objectUrl: string | null = null
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<MediaRecord> {
-    return MediaRecordSchema.parse(parseJson(await this.getRawContent(options)))
+    return MediaRecordSchema.parse(JSON.parse(await this.getRawContent(options)))
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
     const media = await this.getSolvedContent(options)
-    if (!isMedia(media)) return null
+    if (!('type' in media)) return null
     return [media.alt, media.title, media.description, media.link, media.type]
       .filter(Boolean)
       .join('\n')
@@ -287,7 +235,7 @@ export class ArchiveMediaResolver extends Resolver<string, MediaRecord> {
 
   async loadContent(options: ProjectionOptions = {}): Promise<ArchiveMediaContentModel> {
     const media = await this.getSolvedContent(options)
-    if (!isMedia(media)) return { media, content: null }
+    if (!('type' in media)) return { media, content: null }
     const source = media.type === 'photo' ? media.url : bestVideoUrl(media)
     let bytes = await this.loadArchivedBytes(media, options)
     if (!bytes && source && !media.unavailable) {
@@ -307,30 +255,20 @@ export class ArchiveMediaResolver extends Resolver<string, MediaRecord> {
       byte_size: bytes.byteLength,
       detected_media_type: null,
       objectUrl: this.objectUrl,
+      width: media.width ?? null,
+      height: media.height ?? null,
     }
-    return media.type === 'photo'
-      ? {
-          media,
-          content: {
-            ...byteContent,
-            format: null,
-            width: media.width ?? null,
-            height: media.height ?? null,
-            frame_count: null,
-          } satisfies ImageSolvedContent,
-        }
-      : {
-          media,
-          content: {
+    const content: ImageSolvedContent | VideoSolvedContent =
+      media.type === 'photo'
+        ? { ...byteContent, format: null, frame_count: null }
+        : {
             ...byteContent,
             container: 'mp4',
             video_codec: null,
             duration_ms: media.video?.durationMs ?? null,
-            width: media.width ?? null,
-            height: media.height ?? null,
             frame_rate: null,
-          } satisfies VideoSolvedContent,
-        }
+          }
+    return { media, content }
   }
 
   async dispose(): Promise<void> {

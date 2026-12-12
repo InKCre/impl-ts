@@ -44,22 +44,17 @@ export const RichTextSchema = strictObject({
 })
 export type RichText = z.infer<typeof RichTextSchema>
 
-export const UserCountsSchema = strictObject({
-  followers: count.optional(),
-  following: count.optional(),
-  posts: count.optional(),
-  mediaPosts: count.optional(),
-  likes: count.optional(),
-})
+const userCounters = <T extends z.ZodType>(value: T) =>
+  strictObject({
+    followers: value.optional(),
+    following: value.optional(),
+    posts: value.optional(),
+    mediaPosts: value.optional(),
+    likes: value.optional(),
+  })
+export const UserCountsSchema = userCounters(count)
+export const UserCountsObservedAtSchema = userCounters(z.iso.datetime())
 export type UserCounts = z.infer<typeof UserCountsSchema>
-
-export const UserCountsObservedAtSchema = strictObject({
-  followers: z.iso.datetime().optional(),
-  following: z.iso.datetime().optional(),
-  posts: z.iso.datetime().optional(),
-  mediaPosts: z.iso.datetime().optional(),
-  likes: z.iso.datetime().optional(),
-})
 export type UserCountsObservedAt = z.infer<typeof UserCountsObservedAtSchema>
 
 export const AffiliationSchema = strictObject({
@@ -208,24 +203,18 @@ export type Place = z.infer<typeof PlaceSchema>
 
 export const TombstoneSchema = z.string().min(1)
 
-export const PostCountsSchema = strictObject({
-  replies: count.optional(),
-  reposts: count.optional(),
-  quotes: count.optional(),
-  likes: count.optional(),
-  bookmarks: count.optional(),
-  views: count.optional(),
-})
+const postCounters = <T extends z.ZodType>(value: T) =>
+  strictObject({
+    replies: value.optional(),
+    reposts: value.optional(),
+    quotes: value.optional(),
+    likes: value.optional(),
+    bookmarks: value.optional(),
+    views: value.optional(),
+  })
+export const PostCountsSchema = postCounters(count)
+export const PostCountsObservedAtSchema = postCounters(z.iso.datetime())
 export type PostCounts = z.infer<typeof PostCountsSchema>
-
-export const PostCountsObservedAtSchema = strictObject({
-  replies: z.iso.datetime().optional(),
-  reposts: z.iso.datetime().optional(),
-  quotes: z.iso.datetime().optional(),
-  likes: z.iso.datetime().optional(),
-  bookmarks: z.iso.datetime().optional(),
-  views: z.iso.datetime().optional(),
-})
 export type PostCountsObservedAt = z.infer<typeof PostCountsObservedAtSchema>
 
 export const PostSchema = strictObject({

@@ -15,12 +15,10 @@ const post = computed(() => props.solvedContent.post)
 const fullPost = computed(() => ('authorId' in post.value ? post.value : null))
 const media = computed(() =>
   props.solvedContent.references
-    .filter(({ reference }) => reference.type === 'media')
-    .sort((a, b) =>
-      a.reference.type === 'media' && b.reference.type === 'media'
-        ? a.reference.position - b.reference.position
-        : 0
+    .flatMap(({ reference, record, blockId }) =>
+      reference.type === 'media' ? [{ position: reference.position, record, blockId }] : []
     )
+    .sort((a, b) => a.position - b.position)
 )
 const reply = computed(() =>
   props.solvedContent.references.find(({ reference }) => reference.type === 'reply')

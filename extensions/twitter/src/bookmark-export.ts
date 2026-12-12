@@ -61,41 +61,24 @@ function count(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
+const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')
+
 function instant(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const providerDate = /^\w{3} (\w{3}) (\d{2}) (\d{2}:\d{2}:\d{2}) \+0000 (\d{4})$/.exec(value)
   const exportDate = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) \+00:00$/.exec(value)
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ]
-  let normalized: string
+  let normalized = value
   if (providerDate) {
     const [, month, day, time, year] = providerDate
-    const index = months.indexOf(month!)
-    if (index < 0) return undefined
-    normalized = `${year}-${String(index + 1).padStart(2, '0')}-${day}T${time}Z`
-  } else if (exportDate) {
-    normalized = `${exportDate[1]}T${exportDate[2]}Z`
-  } else {
-    const iso = InstantSchema.safeParse(value).data
-    if (!iso) return undefined
-    normalized = iso
-  }
-  const time = new Date(normalized)
-  if (!Number.isFinite(time.getTime())) return undefined
-  const canonical = time.toISOString().replace(/\.000Z$/, 'Z')
-  return canonical === normalized ? canonical : undefined
+    const number = months.indexOf(month ?? '') + 1
+    normalized = `${year}-${String(number).padStart(2, '0')}-${day}T${time}Z`
+  } else if (exportDate) normalized = `${exportDate[1]}T${exportDate[2]}Z`
+  else if (!InstantSchema.safeParse(value).success) return undefined
+
+  // Reject dates rolled into another day by the JS parser.
+  return new Date(normalized).toJSON()?.replace(/\.000Z$/, 'Z') === normalized
+    ? normalized
+    : undefined
 }
 
 function httpUrl(value: unknown): string | undefined {
@@ -106,15 +89,16 @@ function httpUrl(value: unknown): string | undefined {
     : undefined
 }
 
-function tweet(value: unknown): Fields {
+type ExportTweet = { raw: Fields; legacy: Fields; id: string }
+
+function tweet(value: unknown): ExportTweet | undefined {
   const wrapper = fields(value)
-  const node = wrapper.__typename === 'TweetWithVisibilityResults' ? fields(wrapper.tweet) : wrapper
-  const nativeId = id(node.rest_id)
-  const legacyId = fields(node.legacy).id_str
-  if (!nativeId || (legacyId !== undefined && legacyId !== nativeId)) return {}
-  if (node.__typename === 'Tweet') return node
-  if (node.__typename === undefined && legacyId === nativeId) return node
-  return {}
+  const raw = wrapper.__typename === 'TweetWithVisibilityResults' ? fields(wrapper.tweet) : wrapper
+  const nativeId = id(raw.rest_id)
+  const legacy = fields(raw.legacy)
+  if (!nativeId || (legacy.id_str !== undefined && legacy.id_str !== nativeId)) return
+  if (raw.__typename === 'Tweet' || (raw.__typename === undefined && legacy.id_str === nativeId))
+    return { raw, legacy, id: nativeId }
 }
 
 function richText(
@@ -153,23 +137,25 @@ function richText(
     return style ? [style] : []
   })
   const visible = RangeSchema.safeParse(rawVisible).data
-  const decoded = value.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_, entity: string) => {
-    const decodedEntities: Record<string, string> = {
-      amp: '&',
-      lt: '<',
-      gt: '>',
-      quot: '"',
-      '#39': "'",
-      apos: "'",
-    }
-    return decodedEntities[entity]!
-  })
+  const decoded = value.replace(
+    /&(amp|lt|gt|quot|#39|apos);/g,
+    (_, entity: string) => decodedEntities[entity]!
+  )
   return {
     text: decoded,
     ...(visible ? { visible } : {}),
     ...(entities.length ? { entities } : {}),
     ...(styles.length ? { styles } : {}),
   }
+}
+
+const decodedEntities: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  '#39': "'",
+  apos: "'",
 }
 
 function readUser(raw: Fields, authorId: string, row: Fields): User | undefined {
@@ -298,7 +284,7 @@ function readCard(raw: Fields): Card | undefined {
 }
 
 function readPost(
-  raw: Fields,
+  { raw, legacy, id: nativeId }: ExportTweet,
   row: Fields,
   authorId: string | undefined,
   repostOf: string | undefined,
@@ -306,8 +292,6 @@ function readPost(
   mediaIds: string[],
   article?: Article
 ): Post | undefined {
-  const legacy = fields(raw.legacy)
-  const nativeId = id(raw.rest_id)
   const createdAt = instant(legacy.created_at ?? row.created_at)
   if (repostOf) return PostSchema.safeParse({ id: nativeId, authorId, createdAt, repostOf }).data
 
@@ -378,7 +362,7 @@ function readPost(
 export function parseBookmarkExport(input: string): BookmarkExport {
   let rows: unknown
   try {
-    rows = JSON.parse(input) as unknown
+    rows = JSON.parse(input)
   } catch {
     throw new Error('Choose a valid Bookmarks JSON file.')
   }
@@ -394,8 +378,7 @@ export function parseBookmarkExport(input: string): BookmarkExport {
     const row = fields(value)
     const position = index + 1
     const primary = tweet(row.metadata)
-    const primaryId = id(row.id)
-    if (!primaryId || primary.rest_id !== primaryId || row.bookmarked !== true) {
+    if (!primary || primary.id !== row.id || row.bookmarked !== true) {
       issues.push({
         row: position,
         kind: 'bookmark',
@@ -408,15 +391,15 @@ export function parseBookmarkExport(input: string): BookmarkExport {
     while (pending.length) {
       const { node, selected } = pending.pop()!
       const primaryRow = selected ? row : {}
-      const legacy = fields(node.legacy)
-      const author = fields(fields(fields(node.core).user_results).result)
+      const { raw, legacy } = node
+      const author = fields(fields(fields(raw.core).user_results).result)
       const authorId = id(legacy.user_id_str) ?? id(author.rest_id) ?? id(primaryRow.user_id)
       const rawRepost = fields(legacy.retweeted_status_result).result
-      const rawQuote = fields(node.quoted_status_result).result
+      const rawQuote = fields(raw.quoted_status_result).result
       const repost = tweet(rawRepost)
       const quote = tweet(rawQuote)
-      const repostId = id(legacy.retweeted_status_id_str) ?? id(repost.rest_id)
-      const quoteId = id(legacy.quoted_status_id_str) ?? id(quote.rest_id)
+      const repostId = id(legacy.retweeted_status_id_str) ?? repost?.id
+      const quoteId = id(legacy.quoted_status_id_str) ?? quote?.id
       const attachments = items(
         fields(legacy.extended_entities).media ?? fields(legacy.entities).media
       )
@@ -429,7 +412,7 @@ export function parseBookmarkExport(input: string): BookmarkExport {
             return []
           })
       const mediaIds = [...new Set(postMedia.map((item) => item.id))]
-      const { article, cover } = repostId ? {} : readArticle(node)
+      const { article, cover } = repostId ? {} : readArticle(raw)
       const post = readPost(node, primaryRow, authorId, repostId, quoteId, mediaIds, article)
       if (!post) {
         issues.push({ row: position, kind: selected ? 'bookmark' : 'context', reason: 'invalid' })
@@ -452,8 +435,7 @@ export function parseBookmarkExport(input: string): BookmarkExport {
         [rawRepost, repost, repostId],
         [rawQuote, quote, quoteId],
       ] as const) {
-        if (relatedId && context.rest_id === relatedId)
-          pending.push({ node: context, selected: false })
+        if (relatedId && context?.id === relatedId) pending.push({ node: context, selected: false })
         else if (result !== undefined || relatedId) {
           issues.push({
             row: position,
