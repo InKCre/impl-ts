@@ -1,4 +1,4 @@
-import { Resolver, type ExtensionModule } from '@inkcre/core'
+import { resolverLifecycle } from '@inkcre/ext-dev-utils/resolvers'
 import {
   ArchiveMediaResolver,
   ArchivePostResolver,
@@ -7,18 +7,16 @@ import {
 } from './resolver'
 import TwitterSetupWizard from './components/twitterSetupWizard/twitterSetupWizard.vue'
 
-const Extension: ExtensionModule = {
-  setup: {
-    component: TwitterSetupWizard,
-  },
+const resolvers = resolverLifecycle(
+  TweetResolver,
+  ArchivePostResolver,
+  ArchiveUserResolver,
+  ArchiveMediaResolver
+)
 
-  async initialize() {
-    Resolver.register(TweetResolver.type, TweetResolver)
-    Resolver.register(ArchivePostResolver.type, ArchivePostResolver)
-    Resolver.register(ArchiveUserResolver.type, ArchiveUserResolver)
-    Resolver.register(ArchiveMediaResolver.type, ArchiveMediaResolver)
-  },
-
+export default {
+  setup: { component: TwitterSetupWizard },
+  initialize: resolvers.initialize,
   async activate() {
     console.log('[Twitter Extension] Activated')
   },
@@ -29,11 +27,6 @@ const Extension: ExtensionModule = {
 
   async dispose() {
     console.log('[Twitter Extension] Disposed')
-    Resolver.unregister(TweetResolver.type, TweetResolver)
-    Resolver.unregister(ArchivePostResolver.type, ArchivePostResolver)
-    Resolver.unregister(ArchiveUserResolver.type, ArchiveUserResolver)
-    Resolver.unregister(ArchiveMediaResolver.type, ArchiveMediaResolver)
+    await resolvers.dispose()
   },
 }
-
-export default Extension

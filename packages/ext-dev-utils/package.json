@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bootstrap": "./src/bootstrap.ts",
+    "./resolvers": "./src/resolvers.ts",
     "./python-setup": "./src/python-setup.ts",
     "./Layout": "./src/components/Layout.vue"
   },
