@@ -2,26 +2,14 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { InkButton, InkDropdown, InkForm, InkInput } from '@inkcre/ui-web'
 import { ExtensionModel, PeerOutcomeUnknown } from '@inkcre/core'
-import {
-  ConnectionError,
-  extensionName,
-  prepareConnection,
-  readCandidates,
-  readConnection,
-  type Candidate,
-} from './setup'
-import {
-  RegistryConfigurationError,
-  runtimeFailed,
-  runtimeReady,
-  savedPassword,
-  waitingForRuntime,
-} from './setup-state'
+import { ConnectionError, type PythonCandidate } from '@inkcre/ext-dev-utils/python-setup'
+import { extensionName, prepareConnection, readCandidates, readConnection } from './setup'
+import { RegistryConfigurationError, runtimeState, savedPassword } from './setup-state'
 import { useText } from './locale'
 
 const emit = defineEmits<{ close: [] }>()
 const tr = useText()
-const candidates = shallowRef<Candidate[]>([])
+const candidates = shallowRef<PythonCandidate[]>([])
 const selected = ref('')
 const password = ref<string | null>(null)
 const connection = shallowRef<{ server_url: string; username: string } | null>(null)
@@ -41,10 +29,16 @@ onUnmounted(() => {
 })
 
 const candidate = computed(() => candidates.value.find((value) => value.peer.id === selected.value))
-const waiting = computed(() => waitingForRuntime(candidate.value?.status ?? null))
-const failed = computed(() => runtimeFailed(candidate.value?.status ?? null))
-const ready = computed(
-  () => runtimeReady(candidate.value?.status ?? null) && !!connection.value && !!password.value
+const state = computed(() => runtimeState(candidate.value?.status))
+const ready = computed(() => state.value === 'ready' && !!connection.value && !!password.value)
+const stateLabel = computed(
+  () =>
+    ({
+      failed: tr('Failed', '失败'),
+      ready: tr('Running', '运行中'),
+      waiting: tr('Installing or restarting', '正在安装或重启'),
+      inactive: tr('Not running', '未运行'),
+    })[state.value]
 )
 const options = computed(() =>
   candidates.value.map(({ peer }) => ({ label: peer.name, value: peer.id }))
@@ -65,7 +59,7 @@ function connectionFailure(cause: unknown) {
 async function loadConnection(epoch: number) {
   connection.value = null
   const target = candidate.value
-  if (!target || !password.value || !runtimeReady(target.status)) return
+  if (!target || !password.value || state.value !== 'ready') return
   try {
     const value = await readConnection(target.peer.id)
     if (mounted && epoch === generation) connection.value = value
@@ -140,12 +134,12 @@ async function prepare() {
       value.peer.id === target.id ? { ...value, status } : value
     )
     password.value = extension ? savedPassword(extension) : null
-    if (waitingForRuntime(status)) {
+    if (state.value === 'waiting') {
       notice.value = tr(
         'Installation or restart is in progress. Refresh its status before continuing.',
         '此 Peer 正在安装或重启。请刷新状态，完成后继续准备连接。'
       )
-    } else if (!runtimeReady(status)) {
+    } else if (state.value !== 'ready') {
       notice.value = tr(
         'The request completed, but the service is not running yet. Refresh to check its status.',
         '请求已完成，但服务尚未运行。请刷新查看实际状态。'
@@ -219,18 +213,9 @@ onMounted(refresh)
           @change="changePeer"
         />
         <p v-if="candidate?.status?.version" class="muted">
-          Python {{ candidate.status.version }} ·
-          {{
-            failed
-              ? tr('Failed', '失败')
-              : runtimeReady(candidate.status)
-                ? tr('Running', '运行中')
-                : waiting
-                  ? tr('Installing or restarting', '正在安装或重启')
-                  : tr('Not running', '未运行')
-          }}
+          Python {{ candidate.status.version }} · {{ stateLabel }}
         </p>
-        <p v-if="failed" role="alert" class="error">
+        <p v-if="state === 'failed'" role="alert" class="error">
           {{
             tr(
               'Installation or startup failed. Check this Peer in the extension card, then refresh.',
@@ -251,7 +236,9 @@ onMounted(refresh)
             native-type="submit"
             theme="primary"
             :text="tr('Prepare connection', '准备连接')"
-            :disabled="!candidate || !!busy || waiting || failed || requiresRefresh"
+            :disabled="
+              !candidate || !!busy || state === 'waiting' || state === 'failed' || requiresRefresh
+            "
             :is-loading="busy === 'prepare'"
           />
         </template>

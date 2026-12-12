@@ -10,16 +10,15 @@ import {
   type InstalledExtension,
   type Peer,
 } from '@inkcre/core'
+import { ConnectionError, readPeerConnection } from '@inkcre/ext-dev-utils/python-setup'
 import { manageExtensionOnPeer } from '@inkcre/extension-runtime-web'
 import {
   extensionName,
   ensureMemosParticipation,
   generateToken,
-  MemosConnectionError,
   personalAccessToken,
   readHelpUrl,
   readSetup,
-  readServerUrl,
 } from './setup'
 
 const emit = defineEmits<{ close: [] }>()
@@ -78,10 +77,10 @@ async function loadAddress() {
   address.value = ''
   if (!peer.value || !savedToken.value || !enabled.value) return
   try {
-    address.value = await readServerUrl(peer.value.id)
+    address.value = (await readPeerConnection('memos.connection.v1', peer.value.id)).server_url
   } catch (cause) {
     error.value =
-      cause instanceof MemosConnectionError && cause.status === 409
+      cause instanceof ConnectionError && cause.status === 409
         ? tr(
             'PAT saved and Memos enabled. Set this Core’s Public HTTP Base URL in Peers → Edit Config, then refresh.',
             'PAT 已保存，Memos 已启用。请在 Peer → 编辑配置中设置此 Core 的公共 HTTP 基址，再刷新。'
