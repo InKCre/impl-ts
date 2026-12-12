@@ -1824,12 +1824,12 @@ test('semantic search opens existing content and preserves its mode', async ({ p
     await expect(page.getByRole('combobox', { name: 'Search mode' })).toHaveText('Semantic')
     await page.getByRole('button', { name: new RegExp(`block:${blocks[0].id}`) }).click()
     await page.getByRole('button', { name: 'View content', exact: true }).click()
-    await expect(
-      page.locator('.solved-content-popup').getByText(content, { exact: true })
-    ).toBeVisible()
+    const dialog = page.getByRole('dialog', { name: 'Content', exact: true })
+    await expect(dialog.getByText(content, { exact: true })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('q')).toBe('remembered meaning')
     expect(new URL(page.url()).searchParams.get('mode')).toBe('semantic')
-    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toBeHidden()
     fail = true
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(
