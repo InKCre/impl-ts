@@ -39,7 +39,7 @@ async function edges(ids: number[], role: string, incoming = false, offset = 0, 
     .order('id', { ascending: true })
     .range(offset, offset + limit - 1)
     .throwOnError()
-  return (result.data ?? []).map((row) => Relation.parse(row))
+  return result.data.map((row) => Relation.parse(row))
 }
 
 async function records(ids: number[]) {

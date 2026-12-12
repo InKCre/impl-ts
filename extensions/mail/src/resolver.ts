@@ -96,9 +96,7 @@ async function emailRecallTarget(
     .eq('content', 'publishes')
   if (response.error) throw response.error
   const publications = (
-    await Block.getMany(
-      (response.data ?? []).flatMap((row) => (row.from_ === null ? [] : [row.from_]))
-    )
+    await Block.getMany(response.data.flatMap((row) => (row.from_ === null ? [] : [row.from_])))
   )
     .filter((item) => item.resolver === MailingListResolver.type)
     .map((item) => CanonicalMailingListSchema.parse(parseJson(item.content)))
@@ -130,7 +128,7 @@ async function bodyRecallTarget(
   const response = await Relation.dbApi.from().select().eq('to_', block.id)
   if (response.error) throw response.error
   const owners = new Set(
-    (response.data ?? [])
+    response.data
       .filter(
         (row) => ComponentRelationSchema.safeParse(parseRelation(row.content)).data?.role === 'body'
       )
@@ -293,7 +291,7 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
     const root = CanonicalMailingListSchema.parse(parseJson(await this.getRawContent(options)))
     const response = await Block.dbApi.from().select().eq('resolver', MailingListResolver.type)
     if (response.error) throw response.error
-    const publications = (response.data ?? [])
+    const publications = response.data
       .map((row) => Block.parse(row))
       .filter(
         (block) =>

@@ -13,7 +13,7 @@ import {
   resolveUiSourceForVite,
   uiSourceDedupe,
 } from '../../scripts/ui-source.mjs'
-import { useExtensionDevServer } from './vite-plugins/joint-dev-extension'
+import { extensionDevServer } from './vite-plugins/joint-dev-extension'
 
 const appRoot = fileURLToPath(new URL('.', import.meta.url))
 const appScssRoots = ['components', 'views', 'extensions'].map((directory) =>
@@ -29,17 +29,10 @@ export default defineConfig(async ({ command, mode }) => {
   const uiSource = await resolveUiSourceForVite(command)
   const uiSourceComponents = uiSource ? resolve(uiSource.root, 'src/components') : null
 
-  const toDebugExtensions = env.DEBUG_EXTENSIONS
-    ? env.DEBUG_EXTENSIONS.split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : []
-
-  const { plugin: extensionDevPlugin } = await useExtensionDevServer({
-    active: toDebugExtensions,
-    dir: '../../extensions',
-  })
-
+  const active = (env.DEBUG_EXTENSIONS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
   return {
     plugins: [
       {
@@ -74,7 +67,8 @@ export default defineConfig(async ({ command, mode }) => {
           })
         },
       },
-      extensionDevPlugin,
+      command === 'serve' &&
+        (await extensionDevServer(resolve(appRoot, '../../extensions'), active)),
       vue(),
       vueJsx(),
       vueDevTools(),

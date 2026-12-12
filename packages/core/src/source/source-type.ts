@@ -24,7 +24,7 @@ export class SourceType extends Z.class({
   }
 
   static async getAll(): Promise<SourceType[]> {
-    return ((await this.dbApi.from().select().throwOnError()).data ?? []).map((item) =>
+    return (await this.dbApi.from().select().throwOnError()).data.map((item) =>
       SourceType.parse(item)
     )
   }

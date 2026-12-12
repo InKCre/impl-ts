@@ -92,7 +92,7 @@ export class ObservabilityClient {
     let diagnostic:
       | { endpoint: z.infer<typeof EndpointSchema>; status: ObservabilityStatus }
       | undefined
-    for (const peer of result.data ?? []) {
+    for (const peer of result.data) {
       if (Date.now() >= deadline) break
       const capabilities = PeerCapabilitySnapshotSchema.safeParse(peer.capabilities)
       if (!capabilities.success) continue
@@ -201,7 +201,7 @@ export class ObservabilityClient {
       throw new ObservabilityUnavailableError(
         'Observations could not be read from the selected backend.'
       )
-    const rows = result.data ?? []
+    const rows = result.data
     const records = rows.slice(0, query.limit).map((row) => {
       const attributes = z.record(z.string(), z.unknown()).parse(row.attributes ?? {})
       return ObservationRecordSchema.parse({

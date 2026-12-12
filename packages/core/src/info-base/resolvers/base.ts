@@ -8,10 +8,9 @@ import {
   UnknownResolverError,
 } from './contracts'
 
-export interface ResolverContentState {
-  status: 'idle' | 'loading' | 'success' | 'error'
-  error: Error | null
-}
+export type ResolverContentState =
+  | { status: 'idle' | 'loading' | 'success'; error: null }
+  | { status: 'error'; error: Error }
 
 export interface RecallTarget {
   block: Block
@@ -21,8 +20,8 @@ export interface RecallTarget {
 }
 
 export interface SolvedContentRendererProps<
-  SolvedContentT = any,
-  ResolverT extends Resolver<any, SolvedContentT> = Resolver<any, SolvedContentT>,
+  SolvedContentT = unknown,
+  ResolverT extends Resolver<unknown, SolvedContentT> = Resolver<unknown, SolvedContentT>,
 > {
   resolver: ResolverT
   solvedContent: SolvedContentT
@@ -35,19 +34,6 @@ export interface ResolverClass {
   solvedContentRenderer: Component
 }
 
-/**
- * Base class for resolver implementations with Block, Relation, and Storage integration.
- * Provides common functionality: lazy-loading, caching, state management, and DB access.
- *
- * This class merges the protocol-level BaseResolver with info-base-specific DB integration.
- *
- * Subclasses must:
- * - Set static `type`, `previewRenderer`, and `solvedContentRenderer`
- * - Override `_getSolvedContent()` for content transformation
- *
- * @template RawContentT - The type of raw content from storage
- * @template SolvedContentT - The type of content after processing
- */
 export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawContentT> {
   static readonly type: string
 
@@ -88,15 +74,8 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
   }
 
   static matchMediaType(mediaType: string | null | undefined): string | null {
-    if (mediaType == null) return null
+    if (!mediaType) return null
     const normalized = mediaType.split(';', 1)[0]!.trim().toLowerCase()
-    if (
-      !normalized ||
-      ['application/octet-stream', 'binary/octet-stream', 'application/binary'].includes(normalized)
-    ) {
-      return null
-    }
-
     const exact: Record<string, string> = {
       'text/plain': 'core.text.v1',
       'text/markdown': 'core.markdown.v1',
@@ -116,6 +95,10 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     return resolverId && this.resolverClasses.has(resolverId) ? resolverId : null
   }
 
+  protected get resolverId(): string {
+    return (this.constructor as typeof Resolver).type
+  }
+
   readonly block: Block
   protected _relations: Relation[] | null
 
@@ -126,22 +109,11 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
   declare protected _solvedContent: SolvedContentT
   private _hasSolvedContent = false
 
-  /**
-   * Create a resolver instance for a block.
-   * @param block - The block to resolve
-   * @param relations - Optional pre-loaded relations (lazy-loads if not provided)
-   */
   constructor(block: Block, relations?: Relation[]) {
-    this.block = block as Block
+    this.block = block
     this._relations = relations ?? null
   }
 
-  /**
-   * Get relations for this block (lazy-loaded from database).
-   * @param options.force - Force reload relations from database
-   * @param options.includeIn - Include relations where block is to_ (incoming relations)
-   * @param options.includeOut - Include relations where block is from_ (outgoing relations)
-   */
   async getRelations(
     options: { refresh?: boolean; includeIn?: boolean; includeOut?: boolean } = {}
   ): Promise<Relation[]> {
@@ -149,20 +121,13 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
 
     if (this._relations === null || refresh) {
       const { Relation } = await import('../relation')
-      this._relations = (await Relation.getByBlock(this.block.id)) as Relation[]
+      this._relations = await Relation.getByBlock(this.block.id)
     }
-
-    if (!includeIn || !includeOut) {
-      return this._relations!.filter((rel) => {
-        const isIncoming = rel.to_ === this.block.id
-        const isOutgoing = rel.from_ === this.block.id
-        if (includeIn && isIncoming) return true
-        if (includeOut && isOutgoing) return true
-        return false
-      })
-    }
-
-    return this._relations as Relation[]
+    if (includeIn && includeOut) return this._relations
+    return this._relations.filter(
+      (rel) =>
+        (includeIn && rel.to_ === this.block.id) || (includeOut && rel.from_ === this.block.id)
+    )
   }
 
   async getRawContent(options: Pick<ProjectionOptions, 'refresh'> = {}): Promise<RawContentT> {
@@ -177,16 +142,16 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
       throw new Error('Content is already loading')
     }
     try {
-      this.solvedContentState.value.status = 'loading'
-      this.solvedContentState.value.error = null
+      this.solvedContentState.value = { status: 'loading', error: null }
       this._solvedContent = await this._getSolvedContent(options)
       this._hasSolvedContent = true
-      this.solvedContentState.value.status = 'success'
+      this.solvedContentState.value = { status: 'success', error: null }
       return this._solvedContent
     } catch (error) {
-      this.solvedContentState.value.status = 'error'
-      this.solvedContentState.value.error =
-        error instanceof Error ? error : new Error(String(error))
+      this.solvedContentState.value = {
+        status: 'error',
+        error: error instanceof Error ? error : new Error(String(error)),
+      }
       throw error
     }
   }

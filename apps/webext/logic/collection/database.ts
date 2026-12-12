@@ -60,7 +60,10 @@ export function refreshPeer(target: Connection): Promise<void> {
       current.error = undefined
     } catch (error) {
       current.error =
-        error instanceof APIError && error.response?.code === 'PGRST301'
+        error instanceof APIError &&
+        error.response instanceof Object &&
+        'code' in error.response &&
+        error.response.code === 'PGRST301'
           ? '信息库认证失败（PGRST301）：当前地址未接受此密钥签发的 JWT。'
           : error instanceof Error
             ? error.message

@@ -11,7 +11,7 @@ import {
   decodeBytes,
   encodeBytes,
   validateSubmission,
-  PART_RELATION,
+  PART_RELATION as PART,
   CONTENT_RESOLVERS,
   selectMaterialParts,
   partRole,
@@ -23,7 +23,6 @@ import {
   type SourceRecord,
 } from './index'
 
-const PART = PART_RELATION
 const NOTE = 'extensions.web-collection.note'
 const MATERIAL = 'extensions.web-collection.material'
 type Root = {
@@ -34,13 +33,21 @@ type Root = {
   material?: SubmitMaterial['material']
 }
 
-function check(response: { error: { message: string; code?: string } | null; status: number }) {
+function checked<T>(
+  response: { data: T; error: null } | { error: { message: string; code?: string }; status: number }
+): T {
   if (response.error)
     throw new APIError(
       [response.error.code, response.error.message].filter(Boolean).join(': '),
       response.status,
       response.error
     )
+  return response.data
+}
+
+function legacyRole(use: 'original' | 'body', format: MaterialFormat) {
+  if (use === 'original' ? format === 'html' : format === 'text' || format === 'pdf') return format
+  throw new Error('旧固定材料只能按原格式补全，请保留待办并检查载荷。')
 }
 
 export class WebMaterialClient {
@@ -69,13 +76,12 @@ export class WebMaterialClient {
 
   private async findRoot(command: SubmitMaterial, key: string) {
     const resolver = command.mode === 'record' ? WEB_RECORD_RESOLVER : WEB_MATERIAL_RESOLVER
-    const { data, error, status } = await this.blocks
+    const result = await this.blocks
       .from()
       .select()
       .eq('resolver', resolver)
       .like('content', `%"key":"${key}"%`)
-    check({ error, status })
-    return data?.find((row) => {
+    return checked(result).find((row) => {
       const root = JSON.parse(row.content) as Root
       return (
         root.mode === command.mode &&
@@ -87,17 +93,16 @@ export class WebMaterialClient {
   }
 
   private async related(root: number, content: string) {
-    const { data, error, status } = await this.relations
+    const result = await this.relations
       .from()
       .select('to_')
       .eq('from_', root)
       .eq('content', content)
-    check({ error, status })
-    if (data!.length > 1) throw new Error('材料关联有歧义，请保留待办并检查图。')
-    if (!data![0] || data![0].to_ === null) return null
-    const block = await this.blocks.from().select().eq('id', data![0].to_).maybeSingle()
-    check(block)
-    return block.data
+    const links = checked(result)
+    if (links.length > 1) throw new Error('材料关联有歧义，请保留待办并检查图。')
+    const id = links[0]?.to_
+    if (id == null) return null
+    return checked(await this.blocks.from().select().eq('id', id).maybeSingle())
   }
 
   private async link(from: number, to: number, content: string) {
@@ -108,22 +113,29 @@ export class WebMaterialClient {
       .eq('to_', to)
       .eq('content', content)
       .limit(1)
-    check(existing)
-    if (existing.data!.length) return
-    const result = await this.relations.insert({ from_: from, to_: to, content })
-    check(result)
+    if (checked(existing).length) return
+    checked(await this.relations.insert({ from_: from, to_: to, content }))
   }
 
   async hasMaterial(recordId: number): Promise<boolean> {
-    const { data, error, status } = await this.relations
+    const result = await this.relations
       .from()
       .select('id')
       .eq('from_', recordId)
       .eq('content', MATERIAL)
       .not('to_', 'is', null)
       .limit(1)
-    check({ error, status })
-    return !!data?.length
+    return checked(result).length > 0
+  }
+
+  private async parts(id: number) {
+    return checked(
+      await this.relations
+        .from()
+        .select()
+        .eq('from_', id)
+        .like('content', PART + '%')
+    )
   }
 
   async submit(value: SubmitMaterial): Promise<MaterialReceipt> {
@@ -146,19 +158,13 @@ export class WebMaterialClient {
         })
         .select()
         .single()
-      check(created)
-      row = created.data!
+      row = checked(created)
     }
-    const linked = await this.relations
-      .from()
-      .select()
-      .eq('from_', row.id)
-      .like('content', PART + '%')
-    check(linked)
-    const selected = selectMaterialParts(linked.data!)
+    const linked = await this.parts(row.id)
+    const selected = selectMaterialParts(linked)
     const legacyFixed =
       command.mode === 'fixed' &&
-      linked.data!.some((relation) =>
+      linked.some((relation) =>
         ['html', 'text', 'pdf'].includes(relation.content.slice(PART.length))
       )
     const partIds: Record<string, number> = {}
@@ -166,22 +172,17 @@ export class WebMaterialClient {
       const use = partRole(part)
       const format = partFormat(part)
       const previous = selected[use]
-      const role = legacyFixed
-        ? use === 'original'
-          ? 'html'
-          : format === 'pdf'
-            ? 'pdf'
-            : 'text'
-        : use
-      const relation = PART + role
-      const existing = previous ? await this.related(row.id, previous.content) : null
-      if (previous && !existing) throw new Error('材料部件已移除，请保留待办并检查图。')
-      if (existing && command.mode !== 'current') {
-        partIds[previous!.content.slice(PART.length)] = existing.id
-        continue
+      let existing = null
+      if (previous) {
+        existing = await this.related(row.id, previous.content)
+        if (!existing) throw new Error('材料部件已移除，请保留待办并检查图。')
+        if (command.mode !== 'current') {
+          partIds[previous.content.slice(PART.length)] = existing.id
+          continue
+        }
       }
-      if (legacyFixed && format !== role)
-        throw new Error('旧固定材料只能按原格式补全，请保留待办并检查载荷。')
+      const role = legacyFixed ? legacyRole(use, format) : use
+      const relation = PART + role
       const bytes = decodeBytes(part.base64)
       const storage =
         format === 'pdf'
@@ -191,15 +192,15 @@ export class WebMaterialClient {
         ? await storage.createRawContent(bytes)
         : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
       if (previous && previous.content !== relation) {
-        check(await this.relations.update({ content: relation }).eq('id', previous.id))
+        checked(await this.relations.update({ content: relation }).eq('id', previous.id))
       }
       const values = { content, storage: storage?.id ?? null, resolver: CONTENT_RESOLVERS[format] }
       const saved = existing
         ? await this.blocks.update(values).eq('id', existing.id).select().single()
         : await this.blocks.insert(values).select().single()
-      check(saved)
-      partIds[role] = saved.data!.id
-      if (!previous) await this.link(row.id, saved.data!.id, relation)
+      const { id } = checked(saved)
+      partIds[role] = id
+      if (!previous) await this.link(row.id, id, relation)
     }
     if (command.note && !(await this.related(row.id, NOTE))) {
       const saved = await this.blocks
@@ -210,17 +211,18 @@ export class WebMaterialClient {
         })
         .select()
         .single()
-      check(saved)
-      await this.link(row.id, saved.data!.id, NOTE)
-    }
-    if (command.mode !== 'fixed') {
-      const updated = await this.blocks.update({ content: JSON.stringify(root) }).eq('id', row.id)
-      check(updated)
+      await this.link(row.id, checked(saved).id, NOTE)
     }
     if (command.mode === 'fixed') {
-      const recordCommand: SubmitMaterial = { ...command, mode: 'record' }
+      const recordCommand: SubmitMaterial = {
+        mode: 'record',
+        request_id: command.request_id,
+        source: command.source,
+      }
       const record = await this.findRoot(recordCommand, await this.key(recordCommand))
       if (record) await this.link(record.id, row.id, MATERIAL)
+    } else {
+      checked(await this.blocks.update({ content: JSON.stringify(root) }).eq('id', row.id))
     }
     return {
       request_id: command.request_id,
@@ -233,23 +235,21 @@ export class WebMaterialClient {
   }
 
   async read(blockId: number): Promise<MaterialRead> {
-    let row = await this.blocks.from().select().eq('id', blockId).single()
-    check(row)
-    if (![WEB_MATERIAL_RESOLVER, WEB_RECORD_RESOLVER].includes(row.data!.resolver)) {
+    let row = checked(await this.blocks.from().select().eq('id', blockId).single())
+    if (![WEB_MATERIAL_RESOLVER, WEB_RECORD_RESOLVER].includes(row.resolver)) {
       const parent = await this.relations
         .from()
         .select('from_')
         .eq('to_', blockId)
         .like('content', PART + '%')
-      check(parent)
-      if (parent.data?.length !== 1 || parent.data[0]!.from_ === null)
-        throw new Error('未找到明确的网页材料。')
-      row = await this.blocks.from().select().eq('id', parent.data[0]!.from_).single()
-      check(row)
+      const parents = checked(parent)
+      const id = parents[0]?.from_
+      if (parents.length !== 1 || id == null) throw new Error('未找到明确的网页材料。')
+      row = checked(await this.blocks.from().select().eq('id', id).single())
     }
-    const root = JSON.parse(row.data!.content) as Root
+    const root = JSON.parse(row.content) as Root
     const result: MaterialRead = {
-      root_id: row.data!.id,
+      root_id: row.id,
       requested_id: blockId,
       mode: root.mode,
       source: root.source,
@@ -258,16 +258,11 @@ export class WebMaterialClient {
       parts: [],
       notes: [],
     }
-    const linked = await this.relations
-      .from()
-      .select()
-      .eq('from_', row.data!.id)
-      .like('content', PART + '%')
-    check(linked)
-    const selected = selectMaterialParts(linked.data!)
+    const linked = await this.parts(row.id)
+    const selected = selectMaterialParts(linked)
     for (const relation of Object.values(selected)) {
       const role = relation.content.slice(PART.length)
-      const part = await this.related(row.data!.id, relation.content)
+      const part = await this.related(row.id, relation.content)
       if (!part) throw new Error('材料正文不存在。')
       const format = (Object.keys(CONTENT_RESOLVERS) as MaterialFormat[]).find(
         (value) => CONTENT_RESOLVERS[value] === part.resolver
@@ -285,7 +280,7 @@ export class WebMaterialClient {
         base64: encodeBytes(bytes),
       })
     }
-    const note = await this.related(row.data!.id, NOTE)
+    const note = await this.related(row.id, NOTE)
     if (note) result.notes.push({ id: note.id, text: note.content })
     return result
   }

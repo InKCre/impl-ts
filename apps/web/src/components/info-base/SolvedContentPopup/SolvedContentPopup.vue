@@ -14,6 +14,7 @@ import {
 
 import { extensionHostRestoreState } from '@/core'
 import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
+import type { Inspection } from '../use-inspector'
 import type { SolvedContentPopupProps } from './SolvedContentPopup'
 
 const props = defineProps<SolvedContentPopupProps>()
@@ -21,10 +22,8 @@ const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
-const status = ref<'loading' | 'success' | 'missing' | 'error'>('loading')
-const resolver = shallowRef<Resolver | null>(null)
-const solvedContent = shallowRef<unknown>(null)
-const error = shallowRef<Error | null>(null)
+type Reading = Inspection<{ resolver: Resolver; content: unknown }>
+const state = shallowRef<Reading>({ status: 'loading' })
 const relatedContent = shallowRef<Relation[]>([])
 const relatedContentFailed = ref(false)
 let generation = 0
@@ -46,22 +45,19 @@ async function loadRelatedContent(block: BlockRef, current: number): Promise<voi
 
 async function load(refresh = false): Promise<void> {
   const current = ++generation
-  const previous = resolver.value
-  resolver.value = null
-  solvedContent.value = null
-  error.value = null
+  const previous = state.value
+  state.value = { status: 'loading' }
   relatedContent.value = []
   relatedContentFailed.value = false
-  status.value = 'loading'
   lookupBeforeRestore = false
-  await previous?.dispose()
+  if (previous.status === 'success') await previous.item.resolver.dispose()
 
   let next: Resolver | null = null
   try {
     const block = await Block.find(props.block)
     if (current !== generation) return
     if (!block) {
-      status.value = 'missing'
+      state.value = { status: 'missing' }
       return
     }
     lookupBeforeRestore = ['idle', 'restoring'].includes(extensionHostRestoreState.value)
@@ -72,17 +68,17 @@ async function load(refresh = false): Promise<void> {
       await next.dispose()
       return
     }
-    resolver.value = next
-    solvedContent.value = solved
-    status.value = 'success'
+    state.value = { status: 'success', item: { resolver: next, content: solved } }
     if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) {
       void loadRelatedContent(block.id, current)
     }
   } catch (cause) {
     await next?.dispose()
     if (current !== generation) return
-    error.value = cause instanceof Error ? cause : new Error(String(cause))
-    status.value = 'error'
+    state.value = {
+      status: 'error',
+      error: cause instanceof Error ? cause : new Error(String(cause)),
+    }
   }
 }
 
@@ -91,18 +87,19 @@ watch(
   () => void load(),
   { immediate: true }
 )
-watch([extensionHostRestoreState, error], ([state, cause]) => {
+watch([extensionHostRestoreState, state], ([restore, reading]) => {
   if (
-    ['restored', 'failed'].includes(state) &&
+    ['restored', 'failed'].includes(restore) &&
     lookupBeforeRestore &&
-    cause instanceof UnknownResolverError
+    reading.status === 'error' &&
+    reading.error instanceof UnknownResolverError
   ) {
     void load()
   }
 })
 onUnmounted(() => {
   generation += 1
-  void resolver.value?.dispose()
+  if (state.value.status === 'success') void state.value.item.resolver.dispose()
 })
 
 function close(): void {
@@ -134,7 +131,7 @@ function onOpenChange(value: boolean): void {
             :aria-label="t('common.refresh')"
             theme="subtle"
             type="square"
-            :disabled="status === 'loading'"
+            :disabled="state.status === 'loading'"
             @click="load(true)"
           />
           <InkButton
@@ -147,18 +144,20 @@ function onOpenChange(value: boolean): void {
         </div>
       </header>
 
-      <div v-if="status === 'loading'" class="solved-content-popup__state"><InkLoading /></div>
-      <div v-else-if="status === 'missing'" class="solved-content-popup__state">
+      <div v-if="state.status === 'loading'" class="solved-content-popup__state">
+        <InkLoading />
+      </div>
+      <div v-else-if="state.status === 'missing'" class="solved-content-popup__state">
         {{ t('infoBase.solvedContent.missing', { block: props.block }) }}
       </div>
-      <div v-else-if="status === 'error'" class="solved-content-popup__state">
-        {{ error?.message }}
+      <div v-else-if="state.status === 'error'" class="solved-content-popup__state">
+        {{ state.error.message }}
       </div>
-      <template v-else-if="resolver">
+      <template v-else>
         <SolvedContentRenderer
           class="solved-content-popup__content"
-          :resolver="resolver"
-          :solved-content="solvedContent"
+          :resolver="state.item.resolver"
+          :solved-content="state.item.content"
         />
         <footer
           v-if="relatedContent.length || relatedContentFailed"

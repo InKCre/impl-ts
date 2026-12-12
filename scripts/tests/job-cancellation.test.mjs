@@ -84,3 +84,21 @@ void test('ordinary ineligible work remains pending', async (t) => {
     JobManager.unregisterHandler(type)
   }
 })
+
+void test('invalid parameters fail unless cancellation wins during claim', async (t) => {
+  const type = 'test.invalid.' + crypto.randomUUID()
+  const job = pending(4, type, false)
+  const handle = t.mock.fn()
+  t.mock.method(console, 'error', () => {})
+  JobManager.registerHandler(type, { parameters: Job, canHandle: () => true, handle })
+  try {
+    for (const cancelled of [true, false]) {
+      const updates = database(t, job, cancelled)
+      assert.equal(await JobManager.run(job.id), true)
+      assert.deepEqual(updates, [cancelled ? JobStatus.ABORTED : JobStatus.FAILED])
+    }
+    assert.equal(handle.mock.callCount(), 0)
+  } finally {
+    JobManager.unregisterHandler(type)
+  }
+})

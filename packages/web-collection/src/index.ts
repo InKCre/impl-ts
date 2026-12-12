@@ -63,31 +63,32 @@ export const MaterialMetadataSchema = z
     coverage: z.array(z.string()),
   })
   .catchall(z.unknown())
-export const SubmitMaterialSchema = z
-  .object({
-    request_id: z.uuid(),
-    mode: z.enum(['record', 'fixed', 'current']),
-    source: SourceRecordSchema,
-    storage_id: z.number().int().optional(),
-    material: MaterialMetadataSchema.optional(),
-    parts: z.array(MaterialPartSchema).min(1).max(3).optional(),
-    note: z.string().optional(),
-  })
-  .strict()
-  .superRefine((command, ctx) => {
-    if (command.mode === 'record') {
-      if (command.material || command.parts)
-        ctx.addIssue({ code: 'custom', message: '来源记录不能携带正文' })
-    } else if (!command.material || !command.parts) {
-      ctx.addIssue({ code: 'custom', message: '材料需要出处和正文' })
-    }
-    if (command.parts && !command.parts.some((part) => partRole(part) === 'body'))
-      ctx.addIssue({ code: 'custom', message: '材料需要唯一可用正文' })
-    if (command.mode === 'current' && command.note)
-      ctx.addIssue({ code: 'custom', message: '附注请另存为主动材料' })
-    if (new Set(command.parts?.map(partRole)).size !== (command.parts?.length ?? 0))
-      ctx.addIssue({ code: 'custom', message: '正文类型不能重复' })
-  })
+const submission = {
+  request_id: z.uuid(),
+  source: SourceRecordSchema,
+  storage_id: z.number().int().optional(),
+  note: z.string().optional(),
+}
+const captured = {
+  ...submission,
+  material: MaterialMetadataSchema,
+  parts: z
+    .array(MaterialPartSchema)
+    .min(1)
+    .max(3)
+    .refine((parts) => parts.some((part) => partRole(part) === 'body'), '材料需要唯一可用正文')
+    .refine((parts) => new Set(parts.map(partRole)).size === parts.length, '正文类型不能重复'),
+}
+const absent = z.undefined({ error: '来源记录不能携带正文' }).optional()
+export const SubmitMaterialSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ ...submission, mode: z.literal('record'), material: absent, parts: absent }),
+  z.strictObject({ ...captured, mode: z.literal('fixed') }),
+  z.strictObject({
+    ...captured,
+    mode: z.literal('current'),
+    note: z.literal('', { error: '附注请另存为主动材料' }).optional(),
+  }),
+])
 export type SubmitMaterial = z.infer<typeof SubmitMaterialSchema>
 export type SourceRecord = z.infer<typeof SourceRecordSchema>
 export type MaterialMetadata = z.infer<typeof MaterialMetadataSchema>

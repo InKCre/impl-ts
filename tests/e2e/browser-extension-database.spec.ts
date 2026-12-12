@@ -1,4 +1,5 @@
-import { dbTest as test, expect } from './browser-extension-fixture'
+import assert from 'node:assert/strict'
+import { collectionSender, dbTest as test, expect } from './browser-extension-fixture'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { SignJWT } from 'jose'
@@ -240,7 +241,7 @@ test('material collection uses existing graph CRUD and byte storage without a we
     request_id: crypto.randomUUID(),
     note: undefined,
     storage_id: -4,
-    parts: [{ role: 'pdf', base64: pdf.toString('base64') }],
+    parts: [{ role: 'pdf' as const, base64: pdf.toString('base64') }],
   })
   expect(Buffer.from((await client.read(pdfSaved.root_id)).parts[0]!.base64, 'base64')).toEqual(pdf)
 })
@@ -343,9 +344,7 @@ test('joining shares Web authentication and credential updates preserve this Pee
     await expect(page.getByRole('alert')).toContainText('PGRST301')
     const status = () =>
       page.evaluate(
-        async () =>
-          (await (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-status' }))
-            .value
+        async () => (await chrome.runtime.sendMessage({ type: 'collection-status' })).value
       )
     expect((await status()).connections).toHaveLength(1)
     const joined = (await status()).connections[0]
@@ -490,14 +489,7 @@ test('native bookmarks, history and PDF import preserve content and partial prog
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   try {
     await page.goto(`chrome-extension://${extensionId}/options.html`)
-    async function message(value: Record<string, unknown>) {
-      const response = await page.evaluate(
-        (input) => (globalThis as any).chrome.runtime.sendMessage(input),
-        value
-      )
-      expect(response.ok, JSON.stringify(response)).toBe(true)
-      return response.value
-    }
+    let message = collectionSender(page)
     await message({
       type: 'collection-connect',
       connection: {
@@ -509,7 +501,7 @@ test('native bookmarks, history and PDF import preserve content and partial prog
     })
     const target = (await message({ type: 'collection-status' })).config.activeConnectionId
     const folderId = await page.evaluate(async (url) => {
-      const api = (globalThis as any).chrome.bookmarks
+      const api = chrome.bookmarks
       const folder = await api.create({ title: 'InKCre synthetic import' })
       for (const path of ['/redirect', '/login', '/broken', '/document.pdf'])
         await api.create({ parentId: folder.id, title: path, url: url + path })
@@ -535,15 +527,17 @@ test('native bookmarks, history and PDF import preserve content and partial prog
         .poll(
           async () => {
             return (await message({ type: 'collection-status' })).imports.find(
-              (run: any) => run.id === id
+              (run) => run.id === id
             )?.state
           },
           { timeout: 25_000 }
         )
         .toBe('completed')
-      return (await message({ type: 'collection-status' })).imports.find(
-        (run: any) => run.id === id
+      const run = (await message({ type: 'collection-status' })).imports.find(
+        (run) => run.id === id
       )
+      assert.ok(run)
+      return run
     }
     const batch = await preview('bookmarks')
     await message({ type: 'collection-control-import', id: batch.id, action: 'start' })
@@ -571,6 +565,7 @@ test('native bookmarks, history and PDF import preserve content and partial prog
       .toBe('completed')
     expect(peerRequests).toBe(1)
     page = await context.newPage()
+    message = collectionSender(page)
     await page.goto(`chrome-extension://${extensionId}/options.html`)
     const first = await finish(batch.id, null)
     expect(first.counts).toMatchObject({ records: 4, content: 2 })
@@ -582,23 +577,22 @@ test('native bookmarks, history and PDF import preserve content and partial prog
     const repeated = await finish((await preview('bookmarks')).id)
     expect(repeated.counts.existing).toBe(3)
     await page.evaluate(async (url) => {
-      await (globalThis as any).chrome.history.deleteAll()
-      await (globalThis as any).chrome.history.addUrl({ url: url + '/history' })
+      await chrome.history.deleteAll()
+      await chrome.history.addUrl({ url: url + '/history' })
     }, origin)
     expect((await finish((await preview('history')).id)).counts.content).toBe(1)
     const pdfItem = (await message({ type: 'collection-status' })).items.find(
-      (item: any) =>
-        item.importId === batch.id && item.url === origin + '/document.pdf' && item.receipt
+      (item) => item.importId === batch.id && item.url === origin + '/document.pdf' && item.receipt
     )
-    expect(pdfItem).toBeTruthy()
+    assert.ok(pdfItem?.receipt)
     const storedPdf = await message({
       type: 'collection-read',
       connectionId: target,
       blockId: pdfItem.receipt.root_id,
     })
-    expect(Buffer.from(storedPdf.parts[0].base64, 'base64').toString()).toBe(pdf)
+    expect(Buffer.from(storedPdf.parts[0]!.base64, 'base64').toString()).toBe(pdf)
     const blockedFolder = await page.evaluate(async (url) => {
-      const api = (globalThis as any).chrome.bookmarks
+      const api = chrome.bookmarks
       const folder = await api.create({ title: 'PDF retry fixture' })
       await api.create({ parentId: folder.id, title: '已取得的 PDF', url: url + '/blocked.pdf' })
       return folder.id
@@ -610,7 +604,7 @@ test('native bookmarks, history and PDF import preserve content and partial prog
       .poll(
         async () => {
           return (await message({ type: 'collection-status' })).imports.find(
-            (run: any) => run.id === interrupted.id
+            (run) => run.id === interrupted.id
           )?.state
         },
         { timeout: 25_000 }
@@ -618,10 +612,10 @@ test('native bookmarks, history and PDF import preserve content and partial prog
       .toBe('paused')
     const paused = await message({ type: 'collection-status' })
     const blocked = paused.items.find(
-      (item: any) => item.importId === interrupted.id && item.state === 'blocked'
+      (item) => item.importId === interrupted.id && item.state === 'blocked'
     )
-    expect(blocked).toBeTruthy()
-    expect(paused.imports.find((run: any) => run.id === interrupted.id)).toMatchObject({
+    assert.ok(blocked)
+    expect(paused.imports.find((run) => run.id === interrupted.id)).toMatchObject({
       remainingCount: 1,
       counts: { records: 1, content: 0 },
       error: expect.stringContaining('403'),
@@ -634,9 +628,9 @@ test('native bookmarks, history and PDF import preserve content and partial prog
     expect(resumed.failuresCount).toBe(0)
     expect(blockedPDFRequests).toBe(1)
     const recovered = (await message({ type: 'collection-status' })).items.find(
-      (item: any) => item.id === blocked.id
+      (item) => item.id === blocked.id
     )
-    expect(recovered.state).toBe('confirmed')
+    expect(recovered?.state).toBe('confirmed')
     expect(sourceAuthentication).toBe(0)
   } finally {
     server.closeAllConnections()
@@ -685,14 +679,7 @@ test('automatic observation reuses current material and preserves manual saves',
     const source = await context.newPage()
     await source.goto(origin + '/article')
     await page.goto(`chrome-extension://${extensionId}/options.html`)
-    async function message(value: Record<string, unknown>) {
-      const response = await page.evaluate(
-        (input) => (globalThis as any).chrome.runtime.sendMessage(input),
-        value
-      )
-      expect(response.ok, JSON.stringify(response)).toBe(true)
-      return response.value
-    }
+    const message = collectionSender(page)
     await message({
       type: 'collection-connect',
       connection: {
@@ -705,25 +692,23 @@ test('automatic observation reuses current material and preserves manual saves',
     const target = (await message({ type: 'collection-status' })).config.activeConnectionId
     await source.bringToFront()
     await message({ type: 'collection-enable-origin', origin })
-    let currentId: number
+    let currentId: number | undefined
     await expect
       .poll(
         async () => {
           const status = await message({ type: 'collection-status' })
-          const item = status.items.find(
-            (item: any) => item.automatic && item.state === 'confirmed'
-          )
-          currentId = item?.receipt.root_id
+          const item = status.items.find((item) => item.automatic && item.state === 'confirmed')
+          currentId = item?.receipt?.root_id
           return !!currentId
         },
         { timeout: 20_000 }
       )
       .toBe(true)
     const sourceTab = await page.evaluate(
-      async (url) =>
-        (await (globalThis as any).chrome.tabs.query({})).find((tab: any) => tab.url === url).id,
+      async (url) => (await chrome.tabs.query({})).find((tab) => tab.url === url)?.id,
       origin + '/article'
     )
+    assert.ok(sourceTab)
     const fixedId = await message({
       type: 'collection-save',
       kind: 'page',
@@ -734,14 +719,14 @@ test('automatic observation reuses current material and preserves manual saves',
     await expect
       .poll(
         async () =>
-          (await message({ type: 'collection-status' })).items.find(
-            (item: any) => item.id === fixedId
-          )?.state
+          (await message({ type: 'collection-status' })).items.find((item) => item.id === fixedId)
+            ?.state
       )
       .toBe('confirmed')
     const fixedRoot = (await message({ type: 'collection-status' })).items.find(
-      (item: any) => item.id === fixedId
-    ).receipt.root_id
+      (item) => item.id === fixedId
+    )?.receipt?.root_id
+    assert.ok(fixedRoot)
     articleText = '重新访问后变化的正文。'
     await source
       .locator('article p')
@@ -760,7 +745,7 @@ test('automatic observation reuses current material and preserves manual saves',
             blockId: currentId!,
           })
           return read.parts.some(
-            (part: any) =>
+            (part) =>
               part.role === 'body' &&
               Buffer.from(part.base64, 'base64').toString().includes(articleText)
           )
@@ -774,9 +759,9 @@ test('automatic observation reuses current material and preserves manual saves',
       blockId: fixedRoot,
     })
     expect(
-      Buffer.from(fixed.parts.find((part: any) => part.role === 'body').base64, 'base64').toString()
+      Buffer.from(fixed.parts.find((part) => part.role === 'body')!.base64, 'base64').toString()
     ).toContain('本次浏览的正文。')
-    expect(fixed.notes[0].text).toBe('主动留下的附注')
+    expect(fixed.notes[0]!.text).toBe('主动留下的附注')
     await source.evaluate(() => {
       history.pushState({}, '', '/next')
       document.querySelector('article p')!.textContent = 'SPA 导航后的正文。'
@@ -787,14 +772,14 @@ test('automatic observation reuses current material and preserves manual saves',
           const status = await message({ type: 'collection-status' })
           if (
             status.items.some(
-              (item: any) =>
+              (item) =>
                 item.automatic && item.url === origin + '/next' && item.state === 'confirmed'
             )
           )
             return 'confirmed'
           return JSON.stringify({
             errors: status.tabErrors,
-            items: status.items.map((item: any) => ({
+            items: status.items.map((item) => ({
               url: item.url,
               state: item.state,
               error: item.error,
@@ -824,9 +809,8 @@ test('automatic observation reuses current material and preserves manual saves',
     await expect
       .poll(
         async () =>
-          (await message({ type: 'collection-status' })).items.find(
-            (item: any) => item.id === manual
-          )?.state
+          (await message({ type: 'collection-status' })).items.find((item) => item.id === manual)
+            ?.state
       )
       .toBe('confirmed')
     expect(sourceAuthentication).toBe(0)
@@ -841,7 +825,7 @@ test('automatic observation reuses current material and preserves manual saves',
       .poll(
         async () =>
           (await message({ type: 'collection-status' })).items.find(
-            (item: any) => item.id === whilePaused
+            (item) => item.id === whilePaused
           )?.state
       )
       .toBe('confirmed')
@@ -857,14 +841,7 @@ test('restored automatic work can pause without blocking a manual excerpt', asyn
   extensionId,
 }) => {
   await page.goto(`chrome-extension://${extensionId}/options.html`)
-  async function message(value: Record<string, unknown>) {
-    const result = await page.evaluate(
-      (input) => (globalThis as any).chrome.runtime.sendMessage(input),
-      value
-    )
-    expect(result.ok, result.error).toBe(true)
-    return result.value
-  }
+  const message = collectionSender(page)
   const target = await message({
     type: 'collection-connect',
     connection: {
@@ -934,15 +911,15 @@ test('restored automatic work can pause without blocking a manual excerpt', asyn
   await expect
     .poll(
       async () =>
-        (await message({ type: 'collection-status' })).items.find((item: any) => item.id === manual)
+        (await message({ type: 'collection-status' })).items.find((item) => item.id === manual)
           ?.state
     )
     .toBe('confirmed')
-  const held = (await message({ type: 'collection-status' })).items.filter((item: any) =>
+  const held = (await message({ type: 'collection-status' })).items.filter((item) =>
     pending.some((entry) => entry.id === item.id)
   )
   expect(held).toHaveLength(4)
-  expect(held.every((item: any) => item.state !== 'confirmed')).toBe(true)
+  expect(held.every((item) => item.state !== 'confirmed')).toBe(true)
   await message({
     type: 'collection-settings',
     settings: { ...config, paused: false, origins: ['http://127.0.0.1'] },
@@ -951,7 +928,7 @@ test('restored automatic work can pause without blocking a manual excerpt', asyn
     .poll(async () => {
       await message({ type: 'collection-wake' })
       return (await message({ type: 'collection-status' })).items.filter(
-        (item: any) => pending.some((entry) => entry.id === item.id) && item.state === 'confirmed'
+        (item) => pending.some((entry) => entry.id === item.id) && item.state === 'confirmed'
       ).length
     })
     .toBe(4)
@@ -979,14 +956,7 @@ test('stalled registration and failed batches do not block local edits or other 
   const offline = `http://127.0.0.1:${(server.address() as { port: number }).port}`
   try {
     await page.goto(`chrome-extension://${extensionId}/options.html`)
-    async function message(value: Record<string, unknown>) {
-      const result = await page.evaluate(
-        (input) => (globalThis as any).chrome.runtime.sendMessage(input),
-        value
-      )
-      expect(result.ok, result.error).toBe(true)
-      return result.value
-    }
+    const message = collectionSender(page)
     await page.getByLabel('PostgREST 地址').fill(offline)
     await page.getByLabel('数据库 JWT 密钥').fill(db.secret)
     await page.getByRole('button', { name: '加入信息库', exact: true }).click()
@@ -998,6 +968,7 @@ test('stalled registration and failed batches do not block local edits or other 
     await page.getByRole('button', { name: '更新连接', exact: true }).click()
     await expect(page.getByRole('status')).toHaveText('连接配置已保存。')
     const held = (await message({ type: 'collection-status' })).connections[0]
+    assert.ok(held)
     expect(held.name).toBe('离线时也可修改')
     expect(registrationRequests).toBe(1)
     const online = await message({
@@ -1049,7 +1020,7 @@ test('stalled registration and failed batches do not block local edits or other 
       .poll(
         async () =>
           (await message({ type: 'collection-status' })).items.find(
-            (item: any) => item.id === pending[3]!.id
+            (item) => item.id === pending[3]!.id
           )?.state
       )
       .toBe('confirmed')
@@ -1067,15 +1038,14 @@ test('stalled registration and failed batches do not block local edits or other 
       .poll(
         async () =>
           (await message({ type: 'collection-status' })).items.filter(
-            (item: any) =>
-              pending.some((entry) => entry.id === item.id) && item.state === 'confirmed'
+            (item) => pending.some((entry) => entry.id === item.id) && item.state === 'confirmed'
           ).length
       )
       .toBe(4)
     const updated = (await message({ type: 'collection-status' })).connections.find(
-      (item: any) => item.id === held.id
+      (item) => item.id === held.id
     )
-    expect(updated.peerId).toBe(held.peerId)
+    expect(updated?.peerId).toBe(held.peerId)
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -1169,14 +1139,14 @@ test('extension retains an incomplete graph and continues after browser restart'
     await page.getByRole('button', { name: '加入信息库', exact: true }).click()
     await expect(page.getByLabel('本 Peer ID')).toBeVisible({ timeout: 60_000 })
     const sourceTabId = await page.evaluate(async (url) => {
-      const tabs = await (globalThis as any).chrome.tabs.query({})
+      const tabs = await chrome.tabs.query({})
       return tabs.find((tab: { url?: string }) => tab.url === url)?.id as number
     }, origin + '/article')
     expect(sourceTabId).toBeGreaterThan(0)
     rejectAuthentication = true
     const saved = await page.evaluate(
       async (input) =>
-        (globalThis as any).chrome.runtime.sendMessage({
+        chrome.runtime.sendMessage({
           type: 'collection-save',
           kind: 'page',
           note: '我的附注',
@@ -1190,7 +1160,7 @@ test('extension retains an incomplete graph and continues after browser restart'
     await expect
       .poll(() =>
         page.evaluate(async (id) => {
-          const response = await (globalThis as any).chrome.runtime.sendMessage({
+          const response = await chrome.runtime.sendMessage({
             type: 'collection-status',
           })
           return response.value.items.find((item: { id: string }) => item.id === id)
@@ -1200,15 +1170,14 @@ test('extension retains an incomplete graph and continues after browser restart'
     rejectAuthentication = false
     dropAfterCommit = true
     await page.evaluate(
-      async (id) =>
-        (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-retry', id }),
+      async (id) => chrome.runtime.sendMessage({ type: 'collection-retry', id }),
       requestId
     )
     await expect.poll(() => holdSubmissions, { timeout: 25_000 }).toBe(true)
     await expect
       .poll(() =>
         page.evaluate(async (id) => {
-          const response = await (globalThis as any).chrome.runtime.sendMessage({
+          const response = await chrome.runtime.sendMessage({
             type: 'collection-status',
           })
           return response.value.items.find((item: { id: string }) => item.id === id)?.state
@@ -1222,28 +1191,25 @@ test('extension retains an incomplete graph and continues after browser restart'
     const recovered = await restored.newPage()
     await recovered.goto(`chrome-extension://${extensionId}/options.html`)
     const held = await recovered.evaluate(async () =>
-      (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-status' })
+      chrome.runtime.sendMessage({ type: 'collection-status' })
     )
     expect(held.value.items.some((item: { id: string }) => item.id === requestId)).toBe(true)
     const originalTarget = held.value.items.find(
       (item: { id: string }) => item.id === requestId
     ).connectionId
     const switched = await recovered.evaluate(
-      async (connection) =>
-        (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-connect', connection }),
+      async (connection) => chrome.runtime.sendMessage({ type: 'collection-connect', connection }),
       { name: '另一个信息库连接', url: endpoint, secret, storageId: -4 }
     )
     expect(switched.ok).toBe(true)
     expect(switched.value).not.toBe(originalTarget)
     holdSubmissions = false
-    await recovered.evaluate(async () =>
-      (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-wake' })
-    )
+    await recovered.evaluate(async () => chrome.runtime.sendMessage({ type: 'collection-wake' }))
     await expect
       .poll(
         () =>
           recovered.evaluate(async (id) => {
-            const response = await (globalThis as any).chrome.runtime.sendMessage({
+            const response = await chrome.runtime.sendMessage({
               type: 'collection-status',
             })
             const item = response.value.items.find((item: { id: string }) => item.id === id)
@@ -1253,7 +1219,7 @@ test('extension retains an incomplete graph and continues after browser restart'
       )
       .toMatchObject({ state: 'confirmed' })
     const afterSwitch = await recovered.evaluate(() =>
-      (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-status' })
+      chrome.runtime.sendMessage({ type: 'collection-status' })
     )
     expect(afterSwitch.value.config.activeConnectionId).toBe(switched.value)
     expect(
@@ -1270,12 +1236,14 @@ test('extension retains an incomplete graph and continues after browser restart'
     await expect(bodyReader.locator('body')).not.toContainText('未提交草稿不要保存')
     await expect(bodyReader.locator('body')).not.toContainText('private-password')
     await expect(bodyReader.locator('body')).not.toContainText('编辑中的秘密')
-    expect(await recovered.evaluate(() => (globalThis as any).fixtureExecuted)).toBeUndefined()
+    expect(
+      await recovered.evaluate(() => Reflect.get(globalThis, 'fixtureExecuted'))
+    ).toBeUndefined()
     await expect(bodyReader.locator('table')).toContainText('名称数值A12')
     expect(await bodyReader.locator('pre').textContent()).toContain('<node>& value\n  indented')
     await bodyReader.getByText('事件边界').dispatchEvent('mouseover')
     expect(
-      await bodyReader.locator('body').evaluate(() => (window as any).readerExecuted)
+      await bodyReader.locator('body').evaluate(() => Reflect.get(window, 'readerExecuted'))
     ).toBeUndefined()
     await expect(bodyReader.locator('img,[src]')).toHaveCount(0)
     await expect(bodyReader.getByRole('link', { name: '已取得图片地址' })).toHaveAttribute(
@@ -1318,7 +1286,7 @@ test('extension retains an incomplete graph and continues after browser restart'
     expect(deletion.error).toBeNull()
     const independent = await new WebMaterialClient(endpoint, async () => jwt).read(root.id)
     const body = independent.parts.find((part) => part.role === 'body')!
-    expect(body.format).toBe('html')
+    expect('format' in body && body.format).toBe('html')
     expect(Buffer.from(body.base64, 'base64').toString()).toContain('需要留下的原句。')
     expect(independent.parts.some((part) => part.role === 'original')).toBe(false)
     expect(publicAuthHeaders).toBe(0)

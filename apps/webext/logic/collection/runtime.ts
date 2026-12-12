@@ -26,26 +26,6 @@ import {
 } from './store'
 
 type Sender = Browser.runtime.MessageSender
-const contentTypes = new Set([
-  'collection-observe',
-  'collection-auto-allowed',
-  'collection-observation-error',
-])
-const pageTypes = new Set([
-  'collection-status',
-  'collection-wake',
-  'collection-connect',
-  'collection-check-connection',
-  'collection-settings',
-  'collection-enable-origin',
-  'collection-save',
-  'collection-read',
-  'collection-retry',
-  'collection-folders',
-  'collection-preview-import',
-  'collection-control-import',
-  'collection-save-draft',
-])
 const tabErrors = new Map<number, string>()
 let migrationWarning = ''
 let work: Promise<void> | undefined
@@ -106,7 +86,7 @@ async function getCapture(tabId: number, selection: boolean): Promise<PageCaptur
     await browser.tabs.sendMessage(tabId, { type: 'collection-capture', selection }, { frameId: 0 })
   )
 }
-async function enqueueCapture(capture: PageCapture, automatic: boolean) {
+async function enqueueObservation(capture: PageCapture) {
   const config = await settings()
   if (!config.activeConnectionId) throw new Error('请先加入信息库。')
   const target = await connection(config.activeConnectionId)
@@ -115,7 +95,7 @@ async function enqueueCapture(capture: PageCapture, automatic: boolean) {
   const observationKey = `${target.id}:${key}`
   const command: SubmitMaterial = {
     request_id: crypto.randomUUID(),
-    mode: automatic ? 'current' : 'fixed',
+    mode: 'current',
     source: {
       scope,
       key,
@@ -130,8 +110,8 @@ async function enqueueCapture(capture: PageCapture, automatic: boolean) {
     storage_id: target.storageId,
   }
   return queueSubmission(target.id, command, {
-    automatic,
-    observationKey: automatic ? observationKey : undefined,
+    automatic: true,
+    observationKey,
   })
 }
 export async function syncAutomaticScripts() {
@@ -255,44 +235,34 @@ export async function collectionStatus() {
   }
 }
 export type CollectionStatus = Awaited<ReturnType<typeof collectionStatus>>
-export function handlesCollectionMessage(message: unknown) {
-  const type = (message as { type?: unknown })?.type
-  return typeof type === 'string' && (contentTypes.has(type) || pageTypes.has(type))
-}
-export async function handleCollectionMessage(
-  message: Record<string, unknown>,
-  sender: Sender
-): Promise<unknown> {
-  const type = String(message.type)
-  if (contentTypes.has(type)) {
-    const tab = await sourceTab(sender)
-    if (type === 'collection-auto-allowed') return { allowed: await automaticAllowed(tab) }
-    if (type === 'collection-observation-error') {
-      tabErrors.set(tab.id, z.string().max(1000).parse(message.error))
-      return
-    }
-    if (type === 'collection-observe') {
-      if (!(await automaticAllowed(tab))) return false
-      const capture = PageCaptureSchema.parse(message.capture)
-      if (capture.material.url !== tab.url) throw new Error('材料与实际网页不符。')
-      if (typeof capture.material.http_status === 'number' && capture.material.http_status >= 400)
-        throw new Error('HTTP 错误页未自动保存。')
-      const result = await coordinate(() => enqueueCapture(capture, true))
-      void wakeWork()
-      return result
-    }
-    return
-  }
-  if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('/')))
-    throw new Error('只接受扩展自身页面的操作。')
-  if (type === 'collection-wake') {
+
+type Payload = Record<string, unknown>
+type SourceTab = Awaited<ReturnType<typeof sourceTab>>
+
+const contentHandlers = {
+  'collection-auto-allowed': async (tab: SourceTab) => ({ allowed: await automaticAllowed(tab) }),
+  'collection-observation-error'(tab: SourceTab, message: Payload) {
+    tabErrors.set(tab.id, z.string().max(1000).parse(message.error))
+  },
+  async 'collection-observe'(tab: SourceTab, message: Payload) {
+    if (!(await automaticAllowed(tab))) return false
+    const capture = PageCaptureSchema.parse(message.capture)
+    if (capture.material.url !== tab.url) throw new Error('材料与实际网页不符。')
+    if (typeof capture.material.http_status === 'number' && capture.material.http_status >= 400)
+      throw new Error('HTTP 错误页未自动保存。')
+    const result = await coordinate(() => enqueueObservation(capture))
     void wakeWork()
-    return
-  }
-  if (type === 'collection-status') {
-    return collectionStatus()
-  }
-  if (type === 'collection-connect') {
+    return result
+  },
+}
+
+const pageHandlers = {
+  'collection-wake': () => void wakeWork(),
+  'collection-status': collectionStatus,
+  'collection-folders': bookmarkFolders,
+  'collection-save': save,
+  'collection-save-draft': save,
+  async 'collection-connect'(message: Payload) {
     const connectionId = z.uuid().optional().parse(message.connectionId)
     const existing = connectionId ? await connection(connectionId) : undefined
     const target = ConnectionSchema.parse({
@@ -306,18 +276,16 @@ export async function handleCollectionMessage(
       void refreshPeer(target)
     void wakeWork()
     return target.id
-  }
-  if (type === 'collection-check-connection') {
+  },
+  async 'collection-check-connection'(message: Payload) {
     await refreshPeer(await connection(z.uuid().parse(message.connectionId)))
-    return
-  }
-  if (type === 'collection-settings') {
+  },
+  async 'collection-settings'(message: Payload) {
     await coordinate(() => setSettings(SettingsSchema.parse(message.settings)))
     await syncAutomaticScripts()
     void wakeWork()
-    return
-  }
-  if (type === 'collection-enable-origin') {
+  },
+  async 'collection-enable-origin'(message: Payload) {
     const origin = new URL(httpURL(message.origin)).origin
     if (!(await browser.permissions.contains({ origins: [siteMatchPattern(origin)] })))
       throw new Error('尚未取得站点权限。')
@@ -332,13 +300,13 @@ export async function handleCollectionMessage(
         await browser.scripting
           .executeScript({ target: { tabId: tab.id }, files: ['/content-scripts/collection.js'] })
           .catch(() => undefined)
-    return
-  }
-  if (type === 'collection-read')
+  },
+  async 'collection-read'(message: Payload) {
     return materialClient(await connection(z.uuid().parse(message.connectionId))).read(
       z.number().int().parse(message.blockId)
     )
-  if (type === 'collection-retry') {
+  },
+  async 'collection-retry'(message: Payload) {
     const id = message.id
     if (typeof id !== 'string') return
     const item = await outboxItem(id)
@@ -351,10 +319,8 @@ export async function handleCollectionMessage(
           await updateOutbox({ ...latest, state: 'pending', error: undefined })
       })
     void wakeWork()
-    return
-  }
-  if (type === 'collection-folders') return bookmarkFolders()
-  if (type === 'collection-preview-import')
+  },
+  'collection-preview-import'(message: Payload) {
     return previewImport(
       z
         .object({
@@ -368,14 +334,40 @@ export async function handleCollectionMessage(
         })
         .parse(message.options)
     )
-  if (type === 'collection-control-import') {
+  },
+  async 'collection-control-import'(message: Payload) {
     await changeImport(
       z.uuid().parse(message.id),
       z.enum(['start', 'pause', 'resume', 'retry']).parse(message.action)
     )
     void wakeWork()
-    return
-  }
+  },
+}
+
+type Handlers = typeof pageHandlers & typeof contentHandlers
+export type CollectionOperation = keyof Handlers
+export type CollectionResult<K extends CollectionOperation> = Awaited<ReturnType<Handlers[K]>>
+type Message = Payload & { type: CollectionOperation }
+
+function fromContent(type: string): type is keyof typeof contentHandlers {
+  return Object.hasOwn(contentHandlers, type)
+}
+
+export function handlesCollectionMessage(message: unknown): message is Message {
+  if (!message || typeof message !== 'object' || !('type' in message)) return false
+  const { type } = message
+  return typeof type === 'string' && (fromContent(type) || Object.hasOwn(pageHandlers, type))
+}
+
+export async function handleCollectionMessage(message: Message, sender: Sender) {
+  const { type } = message
+  if (fromContent(type)) return contentHandlers[type](await sourceTab(sender), message)
+  if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('/')))
+    throw new Error('只接受扩展自身页面的操作。')
+  return pageHandlers[type](message)
+}
+
+async function save(message: Payload) {
   const config = await settings()
   if (!config.activeConnectionId) throw new Error('请先加入信息库。')
   const target = await connection(config.activeConnectionId)
@@ -383,7 +375,10 @@ export async function handleCollectionMessage(
     .string()
     .max(1_048_576)
     .parse(message.note ?? '')
-  if (type === 'collection-save-draft') {
+  const request_id = crypto.randomUUID()
+  const key = crypto.randomUUID()
+  let command: SubmitMaterial
+  if (message.type === 'collection-save-draft') {
     const draft = z
       .object({
         text: z.string().min(1),
@@ -394,61 +389,46 @@ export async function handleCollectionMessage(
       })
       .parse(message.draft)
     httpURL(draft.url)
-    const id = await coordinate(() =>
-      queueSubmission(target.id, {
-        request_id: crypto.randomUUID(),
-        mode: 'fixed',
-        storage_id: target.storageId,
-        source: {
-          scope: `browser-selection:${target.peerId}`,
-          key: crypto.randomUUID(),
-          metadata: { url: draft.url, title: draft.title },
-        },
-        material: {
-          url: draft.url,
-          title: draft.title,
-          captured_at: draft.captured_at,
-          method: draft.method ?? 'selected-text',
-          coverage: ['用户主动保留的文字。'],
-        },
-        parts: [contentPart('body', 'text', draft.text)],
-        note,
-      })
-    )
-    void wakeWork()
-    return id
-  }
-  const tab = await activeTab(message.tabId, message.expectedURL)
-  const kind = z.enum(['page', 'selection', 'pdf', 'link']).parse(message.kind)
-  let command: SubmitMaterial
-  if (kind === 'link')
+
+    const { url, title, captured_at, method, text } = draft
     command = {
-      request_id: crypto.randomUUID(),
-      mode: 'record',
-      source: {
-        scope: `browser-link:${target.peerId}`,
-        key: crypto.randomUUID(),
-        metadata: { url: tab.url, title: tab.title, saved_at: new Date().toISOString() },
-      },
+      request_id,
       note,
-    }
-  else {
-    const captured =
-      kind === 'pdf'
-        ? await fetchMaterial(tab.url, true)
-        : await getCapture(tab.id, kind === 'selection')
-    command = {
-      request_id: crypto.randomUUID(),
       mode: 'fixed',
       storage_id: target.storageId,
-      source: {
-        scope: `browser-save:${target.peerId}`,
-        key: crypto.randomUUID(),
-        metadata: { url: tab.url, title: tab.title },
+      source: { scope: `browser-selection:${target.peerId}`, key, metadata: { url, title } },
+      material: {
+        url,
+        title,
+        captured_at,
+        method: method ?? 'selected-text',
+        coverage: ['用户主动保留的文字。'],
       },
-      material: captured.material,
-      parts: captured.parts,
-      note,
+      parts: [contentPart('body', 'text', text)],
+    }
+  } else {
+    const { id, url, title } = await activeTab(message.tabId, message.expectedURL)
+    const kind = z.enum(['page', 'selection', 'pdf', 'link']).parse(message.kind)
+    if (kind === 'link') {
+      const metadata = { url, title, saved_at: new Date().toISOString() }
+      command = {
+        request_id,
+        note,
+        mode: 'record',
+        source: { scope: `browser-link:${target.peerId}`, key, metadata },
+      }
+    } else {
+      const { material, parts } =
+        kind === 'pdf' ? await fetchMaterial(url, true) : await getCapture(id, kind === 'selection')
+      command = {
+        request_id,
+        note,
+        mode: 'fixed',
+        storage_id: target.storageId,
+        source: { scope: `browser-save:${target.peerId}`, key, metadata: { url, title } },
+        material,
+        parts,
+      }
     }
   }
   const id = await coordinate(() => queueSubmission(target.id, command))

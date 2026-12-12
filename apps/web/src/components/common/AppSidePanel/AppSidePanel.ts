@@ -1,8 +1,6 @@
-import { makeBooleanProp } from '@/utils/vue-props'
-
 export const appSidePanelProps = {
-  expanded: makeBooleanProp(false),
-  ready: makeBooleanProp(true),
+  expanded: Boolean,
+  ready: { type: Boolean, default: true },
 } as const
 
 export const appSidePanelEmits = {

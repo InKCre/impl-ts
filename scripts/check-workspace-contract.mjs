@@ -6,24 +6,12 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const jsonOutput = process.argv.includes('--json')
 
 const workspaces = [
-  {
-    path: 'extensions/bilibili',
-    name: '@inkcre/ext-bilibili',
+  ...['bilibili', 'local-files', 'caldav', 'github', 'mail', 'twitter', 'memos'].map((id) => ({
+    path: 'extensions/' + id,
+    name: '@inkcre/ext-' + id,
     requiredScripts: ['build', 'dev', 'type-check'],
     builder: 'vite',
-  },
-  {
-    path: 'extensions/local-files',
-    name: '@inkcre/ext-local-files',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/caldav',
-    name: '@inkcre/ext-caldav',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
+  })),
   {
     path: 'packages/core',
     name: '@inkcre/core',
@@ -54,30 +42,6 @@ const workspaces = [
     name: '@inkcre/webext',
     requiredScripts: ['build', 'build:firefox', 'dev', 'type-check'],
     builder: 'wxt',
-  },
-  {
-    path: 'extensions/github',
-    name: '@inkcre/ext-github',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/mail',
-    name: '@inkcre/ext-mail',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/twitter',
-    name: '@inkcre/ext-twitter',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/memos',
-    name: '@inkcre/ext-memos',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
   },
 ]
 

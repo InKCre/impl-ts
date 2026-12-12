@@ -32,7 +32,7 @@ export class Cron extends Z.class({
       .contains('job_parameters', { source })
       .order('created_at')
       .throwOnError()
-    return (result.data ?? []).map((item) => Cron.parse(item))
+    return result.data.map((item) => Cron.parse(item))
   }
 
   async runNow() {

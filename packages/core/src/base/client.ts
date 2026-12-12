@@ -1,8 +1,6 @@
 import { PostgrestClient } from '@supabase/postgrest-js'
-import type { Database, InkcreSchema, RelationName, RelationRow } from '../database'
+import type { Database, RelationName, RelationRow } from '../database'
 
-type RelationInsert<Relation extends RelationName> = InkcreSchema['Tables'][Relation]['Insert']
-type RelationUpdate<Relation extends RelationName> = InkcreSchema['Tables'][Relation]['Update']
 export type DatabaseTokenProvider = () => Promise<string>
 
 export interface DatabaseConnection {
@@ -28,20 +26,14 @@ export class APIError extends Error {
   constructor(
     message: string,
     public status: number,
-    public response?: any
+    public response?: unknown
   ) {
     super(message)
     this.name = 'APIError'
   }
 }
 
-export type RawPostgrestRequestOptions = RequestInit & {
-  schema?: 'inkcre'
-  baseUrl: string
-  tokenProvider: DatabaseTokenProvider
-  authorizeRequest?: (requestUrl: string) => Promise<string>
-  fetch?: typeof globalThis.fetch
-}
+export type RawPostgrestRequestOptions = RequestInit & DatabaseConnection & { schema?: 'inkcre' }
 
 export async function rawPostgrestFetch(
   path: string,
@@ -55,14 +47,11 @@ export async function rawPostgrestFetch(
     fetch: fetcher = globalThis.fetch,
     ...init
   } = options
-  const configuredBaseUrl = baseUrl
-  if (!configuredBaseUrl) {
+  if (!baseUrl) {
     throw new APIError('PostgREST URL is not configured.', 0)
   }
 
-  const normalizedBaseUrl = configuredBaseUrl.endsWith('/')
-    ? configuredBaseUrl
-    : `${configuredBaseUrl}/`
+  const normalizedBaseUrl = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`
   const url = new URL(path.replace(/^\//, ''), normalizedBaseUrl)
   const token = await (authorizeRequest ? authorizeRequest(url.href) : tokenProvider())
   const headers = new Headers(init.headers)
@@ -125,40 +114,20 @@ export class DatabaseClient<
   }
 
   public insert(value: unknown) {
-    type Insert = RelationInsert<Relation>
-    const query = super.from(this.relation)
-    const insert = query.insert.bind(query) as unknown as (
-      transportValue: Insert | Insert[]
-    ) => ReturnType<typeof query.insert>
-    return insert(encodeTransportValue<Insert | Insert[]>(value))
+    const query = this.from()
+    return query.insert(encodeTransportValue<Parameters<typeof query.insert>[0]>(value))
   }
 
   public update(value: unknown) {
-    type Update = RelationUpdate<Relation>
-    const query = super.from(this.relation)
-    const update = query.update.bind(query) as unknown as (
-      transportValue: Update
-    ) => ReturnType<typeof query.update>
-    return update(encodeTransportValue<Update>(value))
+    const query = this.from()
+    return query.update(encodeTransportValue<Parameters<typeof query.update>[0]>(value))
   }
 
   public upsert(value: unknown) {
-    type Insert = RelationInsert<Relation>
-    const query = super.from(this.relation)
-    const upsert = query.upsert.bind(query) as unknown as (
-      transportValue: Insert | Insert[]
-    ) => ReturnType<typeof query.upsert>
-    return upsert(encodeTransportValue<Insert | Insert[]>(value))
+    const query = this.from()
+    return query.upsert(encodeTransportValue<Parameters<typeof query.upsert>[0]>(value))
   }
 
-  /**
-   * Extract the first item from a query response
-   * (PostgREST helper method)
-   *
-   * @param res - Response from a PostgREST query
-   * @param schema - Optional schema for parsing the item
-   * @returns Parsed first item
-   */
   public first<T = DT>(res: { data: unknown[] | null }, schema?: { parse(input: unknown): T }): T {
     const item = res.data?.[0]
     if (item === undefined) {

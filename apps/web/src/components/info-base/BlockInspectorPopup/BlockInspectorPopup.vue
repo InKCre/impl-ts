@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { ref } from 'vue'
+import { useInspector } from '../use-inspector'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 import { InkButton, InkSkeleton, InkPopup } from '@inkcre/ui-web'
@@ -14,41 +15,9 @@ const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
-const status = ref<'loading' | 'success' | 'missing' | 'error'>('loading')
-const block = shallowRef<Block | null>(null)
-const error = shallowRef<Error | null>(null)
+const { state, retry } = useInspector(() => props.block, Block)
 const isRuminating = ref(false)
 const ruminationOutcome = ref<'success' | 'error' | 'outcome-unknown' | null>(null)
-let generation = 0
-const retry = ref(0)
-
-const formattedCreatedAt = computed(() =>
-  block.value?.created_at ? dayjs(block.value.created_at).format('YYYY-MM-DD HH:mm') : '-'
-)
-const formattedUpdatedAt = computed(() =>
-  block.value?.updated_at ? dayjs(block.value.updated_at).format('YYYY-MM-DD HH:mm') : '-'
-)
-
-watch(
-  () => [props.block, retry.value] as const,
-  async ([blockRef]) => {
-    const current = ++generation
-    status.value = 'loading'
-    block.value = null
-    error.value = null
-    try {
-      const loaded = await Block.find(blockRef)
-      if (current !== generation) return
-      block.value = loaded
-      status.value = loaded ? 'success' : 'missing'
-    } catch (cause) {
-      if (current !== generation) return
-      error.value = cause instanceof Error ? cause : new Error(String(cause))
-      status.value = 'error'
-    }
-  },
-  { immediate: true }
-)
 
 function close(): void {
   void router.back()
@@ -101,7 +70,7 @@ async function ruminate(): Promise<void> {
       </header>
 
       <div
-        v-if="status === 'loading'"
+        v-if="state.status === 'loading'"
         class="block-inspector-popup__skeleton"
         role="status"
         :aria-label="t('common.loading')"
@@ -112,33 +81,33 @@ async function ruminate(): Promise<void> {
           :style="{ width: index % 2 ? '40%' : '75%' }"
         />
       </div>
-      <div v-else-if="status === 'missing'" class="block-inspector-popup__state">
+      <div v-else-if="state.status === 'missing'" class="block-inspector-popup__state">
         {{ t('infoBase.blockInspector.missing', { block: props.block }) }}
       </div>
-      <div v-else-if="status === 'error'" class="block-inspector-popup__state">
+      <div v-else-if="state.status === 'error'" class="block-inspector-popup__state">
         <p role="alert">{{ t('infoBase.blockInspector.loadFailed') }}</p>
         <details>
           <summary>{{ t('common.errorDetails') }}</summary>
-          {{ error?.message }}
+          {{ state.error.message }}
         </details>
         <InkButton :text="t('common.retry')" @click="retry++" />
       </div>
 
-      <div v-else-if="block" class="block-inspector-popup__body">
+      <div v-else class="block-inspector-popup__body">
         <dl class="block-inspector-popup__facts">
           <dt>{{ t('infoBase.blockInspector.id') }}</dt>
-          <dd>#{{ block.id }}</dd>
+          <dd>#{{ state.item.id }}</dd>
           <dt>{{ t('infoBase.blockInspector.resolver') }}</dt>
           <dd>
-            <code>{{ block.resolver }}</code>
+            <code>{{ state.item.resolver }}</code>
           </dd>
           <dt>{{ t('infoBase.blockInspector.created') }}</dt>
-          <dd>{{ formattedCreatedAt }}</dd>
+          <dd>{{ dayjs(state.item.created_at).format('YYYY-MM-DD HH:mm') }}</dd>
           <dt>{{ t('infoBase.blockInspector.updated') }}</dt>
-          <dd>{{ formattedUpdatedAt }}</dd>
-          <template v-if="block.storage !== null"
+          <dd>{{ dayjs(state.item.updated_at).format('YYYY-MM-DD HH:mm') }}</dd>
+          <template v-if="state.item.storage !== null"
             ><dt>{{ t('infoBase.blockInspector.storage') }}</dt>
-            <dd>#{{ block.storage }}</dd></template
+            <dd>#{{ state.item.storage }}</dd></template
           >
         </dl>
 
@@ -164,18 +133,4 @@ async function ruminate(): Promise<void> {
 
 <style lang="scss" scoped src="./BlockInspectorPopup.scss" />
 
-<style lang="scss">
-.info-base-side-panel {
-  top: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  left: auto !important;
-  transform: none !important;
-  height: 100vh;
-  max-height: 100vh;
-  max-width: 90vw;
-  margin: 0;
-  border-left: 1px solid var(--sys-color-border-base);
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.12);
-}
-</style>
+<style lang="scss" src="../inspector-panel.scss" />

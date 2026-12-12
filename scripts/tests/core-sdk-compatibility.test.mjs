@@ -1,9 +1,13 @@
+import { resolveObjectURL } from 'node:buffer'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import {
   authStore,
   Block,
+  GraphNavigationRetrievalManager as graph,
+  PdfResolver,
+  Relation,
   configStore,
   databaseRuntimeContract,
   peerJwtContract,
@@ -90,4 +94,37 @@ void test('optional recall APIs preserve an ordinary resolver and its original m
   assert.equal(group.block, block)
   assert.equal(group.readable, false)
   assert.equal(group.matches[0], match)
+})
+
+void test('refresh replaces a PDF object URL and disposal releases the last one', async () => {
+  const pdf = new PdfResolver({ getHydratedContent: async () => Uint8Array.of(37, 80, 68, 70) })
+  const first = await pdf.getSolvedContent()
+  assert.equal(resolveObjectURL(first.objectUrl).type, 'application/pdf')
+  assert.equal(await pdf.getSolvedContent(), first)
+  const next = await pdf.getSolvedContent({ refresh: true })
+  assert.equal(resolveObjectURL(first.objectUrl), undefined)
+  assert.equal(resolveObjectURL(next.objectUrl).size, 4)
+  await pdf.dispose()
+  assert.equal(resolveObjectURL(next.objectUrl), undefined)
+})
+
+void test('reverse traversal retains path order and counts both search frontiers', async (t) => {
+  const edges = [
+    [1, 2],
+    [2, 3],
+    [4, 3],
+  ].map(([from_, to_], id) => Relation.parse({ id: id + 1, from_, to_, content: 'link' }))
+  t.mock.method(Block, 'getMany', async (ids) =>
+    ids.map((id) => Block.parse({ id, resolver: TextResolver.type, storage: null, content: '' }))
+  )
+  t.mock.method(Relation, 'getEndpointPage', async ({ endpoint, blockIds }) =>
+    edges.filter((edge) => blockIds.has(edge[endpoint]))
+  )
+  const reverse = (options) => graph.findPath(3, 1, { direction: 'in', ...options })
+  const result = await reverse({ maxExploredBlocks: 4 })
+  assert.deepEqual(result.block_path, [3, 2, 1])
+  assert.deepEqual(result.relation_path, [2, 1])
+  assert.equal((await reverse({ maxExploredBlocks: 3 })).status, 'limit_reached')
+  assert.equal((await reverse({ maxHops: 1 })).status, 'limit_reached')
+  assert.equal((await graph.findPath(3, 1, { direction: 'out' })).status, 'not_found')
 })

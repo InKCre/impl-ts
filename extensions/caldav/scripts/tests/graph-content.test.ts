@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import samples from './fixtures/semantic-graph.json' with { type: 'json' }
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import ICAL from 'ical.js'
@@ -10,11 +10,8 @@ import {
 } from '../../src/graph-content.ts'
 import { parseResource } from '../../src/content.ts'
 
-const samples = JSON.parse(
-  readFileSync(new URL('./fixtures/semantic-graph.json', import.meta.url), 'utf8')
-)
 function properties(sample: (typeof samples)[number]): GraphProperty[] {
-  return sample.properties.map((field: any) => ({
+  return sample.properties.map((field) => ({
     id: field.id,
     link: propertyLinkSchema.parse(field.link),
     value: field.binary ? new Uint8Array(Buffer.from(field.value, 'base64')) : field.value,
@@ -22,7 +19,8 @@ function properties(sample: (typeof samples)[number]): GraphProperty[] {
 }
 
 void test('Python-authored contact graph composes the same phones, photo and unknown properties', () => {
-  const sample = samples.find((item: any) => item.kind === 'contact')
+  const sample = samples.find((item) => item.kind === 'contact')
+  assert.ok(sample)
   const text = composeGraph(sample.remainder, properties(sample))
   const actual = parseResource(JSON.stringify({ href: 'contact.vcf', text }), 'contact')
   const expected = parseResource(
@@ -41,7 +39,8 @@ void test('Python-authored contact graph composes the same phones, photo and unk
 })
 
 void test('component identity retains TZID exceptions and audio-alarm attachments', () => {
-  const sample = samples.find((item: any) => item.kind === 'calendar')
+  const sample = samples.find((item) => item.kind === 'calendar')
+  assert.ok(sample)
   const text = composeGraph(sample.remainder, properties(sample))
   const actual = parseResource(JSON.stringify({ href: 'event.ics', text }), 'calendar')
   const expected = parseResource(
@@ -63,7 +62,8 @@ void test('component identity retains TZID exceptions and audio-alarm attachment
 })
 
 void test('duplicate authority and missing components fail instead of showing stale native values', () => {
-  const sample = samples.find((item: any) => item.kind === 'contact')
+  const sample = samples.find((item) => item.kind === 'contact')
+  assert.ok(sample)
   assert.throws(
     () => composeGraph(sample.text, properties(sample)),
     /both native and graph authority/

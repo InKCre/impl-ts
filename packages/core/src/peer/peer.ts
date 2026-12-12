@@ -7,7 +7,7 @@ import { PeerCapabilitySnapshotSchema } from './contracts'
 
 export type PeerRef = string
 export const PeerRefSchema = z.uuid()
-export const makePeerProp = (value?: Peer) => makeObjectProp<Peer>(value as Peer)
+export const makePeerProp = (value?: Peer) => makeObjectProp(value)
 export const makePeerRefProp = (value?: PeerRef) => makeStringProp<PeerRef>(value)
 
 export class Peer extends Z.class({
@@ -31,7 +31,7 @@ export class Peer extends Z.class({
   static async list(): Promise<Peer[]> {
     const result = await Peer.dbApi.from().select().order('name', { ascending: true })
     if (result.error) throw new APIError(result.error.message, result.status, result.error)
-    return (result.data ?? []).map((item) => Peer.parse(item))
+    return result.data.map((item) => Peer.parse(item))
   }
 
   static async listAsOptions(): Promise<Array<{ label: string; value: PeerRef }>> {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, watch } from 'vue'
+import { useInspector } from '../use-inspector'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkSkeleton, InkPopup } from '@inkcre/ui-web'
 import { getInfoBaseRouter, Relation } from '@inkcre/core'
@@ -9,30 +9,7 @@ import type { RelationInspectorPopupProps } from './RelationInspectorPopup'
 const props = defineProps<RelationInspectorPopupProps>()
 const router = getInfoBaseRouter()
 const { t } = useI18n()
-const status = ref<'loading' | 'success' | 'missing' | 'error'>('loading')
-const relation = shallowRef<Relation | null>(null)
-let generation = 0
-const retry = ref(0)
-
-watch(
-  () => [props.relation, retry.value] as const,
-  async ([relationRef]) => {
-    const current = ++generation
-    status.value = 'loading'
-    relation.value = null
-    try {
-      const loaded = await Relation.find(relationRef)
-      if (current !== generation) return
-      relation.value = loaded
-      status.value = loaded ? 'success' : 'missing'
-    } catch (cause) {
-      if (current !== generation) return
-      console.error('[InfoBase] Failed to inspect Relation.', cause)
-      status.value = 'error'
-    }
-  },
-  { immediate: true }
-)
+const { state, retry } = useInspector(() => props.relation, Relation)
 
 function close(): void {
   void router.back()
@@ -61,7 +38,7 @@ function close(): void {
         />
       </header>
       <div
-        v-if="status === 'loading'"
+        v-if="state.status === 'loading'"
         class="relation-inspector-popup__skeleton"
         role="status"
         :aria-label="t('common.loading')"
@@ -72,24 +49,24 @@ function close(): void {
           :style="{ width: index % 2 ? '50%' : '75%' }"
         />
       </div>
-      <p v-else-if="status === 'missing'">This Relation no longer exists.</p>
-      <div v-else-if="status === 'error'">
+      <p v-else-if="state.status === 'missing'">This Relation no longer exists.</p>
+      <div v-else-if="state.status === 'error'">
         <p role="alert">{{ t('infoBase.relationLoadFailed') }}</p>
         <InkButton :text="t('common.retry')" @click="retry++" />
       </div>
-      <dl v-else-if="relation">
+      <dl v-else>
         <dt>From</dt>
         <dd>
-          <button type="button" @click="router.push({ name: 'block', block: relation.from_ })">
-            Block #{{ relation.from_ }}
+          <button type="button" @click="router.push({ name: 'block', block: state.item.from_ })">
+            Block #{{ state.item.from_ }}
           </button>
         </dd>
         <dt>Property</dt>
-        <dd>{{ relation.content }}</dd>
+        <dd>{{ state.item.content }}</dd>
         <dt>To</dt>
         <dd>
-          <button type="button" @click="router.push({ name: 'block', block: relation.to_ })">
-            Block #{{ relation.to_ }}
+          <button type="button" @click="router.push({ name: 'block', block: state.item.to_ })">
+            Block #{{ state.item.to_ }}
           </button>
         </dd>
       </dl>
@@ -160,18 +137,4 @@ function close(): void {
 }
 </style>
 
-<style lang="scss">
-.info-base-side-panel {
-  top: 0 !important;
-  right: 0 !important;
-  bottom: 0 !important;
-  left: auto !important;
-  transform: none !important;
-  height: 100vh;
-  max-height: 100vh;
-  max-width: 90vw;
-  margin: 0;
-  border-left: 1px solid var(--sys-color-border-base);
-  box-shadow: -4px 0 24px rgba(0, 0, 0, 0.12);
-}
-</style>
+<style lang="scss" src="../inspector-panel.scss" />

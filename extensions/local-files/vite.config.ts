@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import { federation } from '@module-federation/vite'
-import mfShared from '../mf-shared'
-import extensionPackage from './package.json'
+import { build, remote } from '../remote'
+import pkg from './package.json'
 
 export default defineConfig({
+  base: './',
+  build,
+
   plugins: [
     vue(),
     {
@@ -24,17 +26,7 @@ export default defineConfig({
         })
       },
     },
-    federation({
-      name: 'extension.localFiles',
-      filename: 'remoteEntry.js',
-      manifest: true,
-      exposes: { '.': fileURLToPath(new URL('./src/index.ts', import.meta.url)) },
-      shared: mfShared(
-        extensionPackage.inkcre.module_federation.host_sdk_version,
-        extensionPackage.devDependencies['@inkcre/ui-web']
-      ),
-    }),
+
+    federation(remote('extension.localFiles', __dirname, pkg)),
   ],
-  base: './',
-  build: { target: 'es2022', outDir: 'dist/web', sourcemap: true },
 })

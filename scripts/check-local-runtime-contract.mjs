@@ -270,13 +270,13 @@ for (const required of [
   }
 }
 
-for (const path of ['apps/web/vite.config.ts', 'extensions/twitter/vite.config.ts']) {
+for (const path of ['apps/web/vite.config.ts', 'extensions/remote.ts']) {
   const config = await readFile(`${repoRoot}/${path}`, 'utf8')
   for (const required of [
     'createUiSourceAliases',
     'isPathInside',
     'uiSourceDedupe',
-    'searchForWorkspaceRoot',
+    ...(path.startsWith('apps/') ? ['searchForWorkspaceRoot'] : []),
   ]) {
     if (!config.includes(required)) {
       errors.push(`${path} is missing UI source contract "${required}"`)
@@ -285,6 +285,15 @@ for (const path of ['apps/web/vite.config.ts', 'extensions/twitter/vite.config.t
   if (config.includes('/Volumes/') || config.includes('/Users/')) {
     errors.push(`${path} must not persist a machine-specific UI source path`)
   }
+}
+
+for (const name of ['bilibili', 'github', 'mail', 'twitter']) {
+  const path = `extensions/${name}/vite.config.ts`
+  const config = await readFile(`${repoRoot}/${path}`, 'utf8')
+  if (config.includes('/Volumes/') || config.includes('/Users/'))
+    errors.push(`${path} must not persist a machine-specific UI source path`)
+  if (!config.includes('componentStyles(') || !config.includes('searchForWorkspaceRoot('))
+    errors.push(`${path} must use the shared UI source configuration`)
 }
 
 const wxtConfig = await readFile(`${repoRoot}/apps/webext/wxt.config.ts`, 'utf8')

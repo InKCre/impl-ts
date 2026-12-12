@@ -50,7 +50,7 @@ export class BilibiliRepository {
         .order('id', { ascending: true })
         .range(offset, offset + 999)
         .throwOnError()
-      const rows = result.data ?? []
+      const rows = result.data
       for (const row of rows) {
         this.blocks.set(row.id, row)
         const content = objectContent(row.content)
@@ -104,7 +104,7 @@ export class BilibiliRepository {
         .order('id', { ascending: true })
         .range(offset, offset + 999)
         .throwOnError()
-      const rows = result.data ?? []
+      const rows = result.data
       const ids = rows.flatMap((row) => (row.to_ === null ? [] : [row.to_]))
       for (let index = 0; index < ids.length; index += 200) {
         const items = await Relation.dbApi
@@ -115,7 +115,7 @@ export class BilibiliRepository {
           .throwOnError()
         for (const memberId of ids.slice(index, index + 200)) {
           const membership = this.blocks.get(memberId)
-          const links = (items.data ?? []).filter((row) => row.from_ === memberId)
+          const links = items.data.filter((row) => row.from_ === memberId)
           if (membership?.resolver !== resolverTypes.membership || links.length !== 1) continue
           const video = links[0]!.to_ === null ? undefined : this.blocks.get(links[0]!.to_)
           const content = video && objectContent(video.content)
@@ -141,7 +141,7 @@ export class BilibiliRepository {
       .eq('content', content)
       .limit(1)
       .throwOnError()
-    if (existing.data?.length) return
+    if (existing.data.length) return
     await Relation.dbApi.insert({ from_: from, to_: to, content }).throwOnError()
   }
 
@@ -162,7 +162,7 @@ export class BilibiliRepository {
         .eq('resolver', 'core.source.v1')
         .order('id', { ascending: true })
         .throwOnError()
-      anchor = result.data?.find((row) => objectContent(row.content)?.id === source.id)
+      anchor = result.data.find((row) => objectContent(row.content)?.id === source.id)
     }
     if (
       anchor &&

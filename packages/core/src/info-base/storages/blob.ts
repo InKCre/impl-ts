@@ -74,13 +74,13 @@ export class PostgreSQLBlobStorage {
       .eq('id', pointer.blob_id)
       .select('id')
     if (error) throw new APIError(error.message, 400, error)
-    return data?.length === 1
+    return data.length === 1
   }
 
   async deleteRawContent(blockContent: string): Promise<boolean> {
     const pointer = parsePointer(blockContent)
     const { data, error } = await this.blobs.from().delete().eq('id', pointer.blob_id).select('id')
     if (error) throw new APIError(error.message, 400, error)
-    return data?.length === 1
+    return data.length === 1
   }
 }

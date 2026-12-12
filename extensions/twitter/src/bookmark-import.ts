@@ -48,7 +48,7 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
     const pattern = `[{,][[:space:]]*"id"[[:space:]]*:[[:space:]]*"?(${group.join('|')})"?[[:space:]]*[,}]`
     let after = 0
     while (true) {
-      const { data } = await Block.dbApi
+      const { data: rows } = await Block.dbApi
         .from()
         .select('id,resolver,content,updated_at')
         .in('resolver', types)
@@ -58,7 +58,6 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
         .order('id', { ascending: true })
         .limit(pageSize)
         .throwOnError()
-      const rows = data ?? []
       for (const row of rows) {
         const legacy = row.resolver === TweetResolver.type
         const record = readRecord(row.content, legacy)
@@ -136,7 +135,7 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
   for (const group of batches([...fromIds])) {
     let after = 0
     while (true) {
-      const { data } = await Relation.dbApi
+      const { data: rows } = await Relation.dbApi
         .from()
         .select('id,from_,to_,content')
         .in('from_', group)
@@ -145,7 +144,6 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
         .order('id', { ascending: true })
         .limit(pageSize)
         .throwOnError()
-      const rows = data ?? []
       for (const row of rows) {
         if (row.from_ === null || row.to_ === null) continue
         const ref = readReference(row.content)
@@ -230,7 +228,7 @@ export async function importBookmarkBatch(
   for (const kind of kinds) {
     const missing = [...records[kind].values()].filter((record) => !roots[kind].has(record.id))
     for (const group of batches(missing)) {
-      const { data } = await Block.dbApi
+      const { data: rows } = await Block.dbApi
         .insert(
           group.map((record) => ({
             resolver: resolvers[kind],
@@ -240,7 +238,7 @@ export async function importBookmarkBatch(
         )
         .select('id,resolver,content,updated_at')
         .throwOnError()
-      for (const row of data ?? []) {
+      for (const row of rows) {
         const record = readRecord(row.content, false)
         if (record) roots[kind].set(record.id, { ...row, record })
       }

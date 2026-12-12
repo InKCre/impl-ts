@@ -10,7 +10,7 @@ export function useCollectionStatus() {
   const busy = ref(false)
   let timer: ReturnType<typeof setInterval> | undefined
   async function refresh() {
-    status.value = await collectionMessage<CollectionStatus>({ type: 'collection-status' })
+    status.value = await collectionMessage({ type: 'collection-status' })
   }
   async function action(work: () => Promise<unknown>, result = '') {
     if (busy.value) return
@@ -32,14 +32,12 @@ export function useCollectionStatus() {
     await refresh()
   }
   onMounted(() => {
-    void refresh().catch((failure: unknown) => {
-      error.value = String(failure)
-    })
-    timer = setInterval(() => {
+    const poll = () =>
       void refresh().catch((failure: unknown) => {
         error.value = String(failure)
       })
-    }, 3000)
+    poll()
+    timer = setInterval(poll, 3000)
   })
   onUnmounted(() => {
     if (timer) clearInterval(timer)

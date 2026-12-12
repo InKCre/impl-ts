@@ -105,28 +105,22 @@ export async function refreshCurrentWebPeer(): Promise<void> {
 }
 
 export function setupResolvers(): void {
-  MarkdownResolver.previewRenderer = ContentPreview
-  MarkdownResolver.solvedContentRenderer = ContentHtml
-  TextResolver.previewRenderer = ContentPreview
-  SourceResolver.previewRenderer = ContentPreview
-  AudioResolver.previewRenderer = ContentPreview
-  EpubResolver.previewRenderer = ContentPreview
-  FileResolver.previewRenderer = ContentPreview
-  ImageResolver.previewRenderer = ContentPreview
-  PdfResolver.previewRenderer = ContentPreview
-  VideoResolver.previewRenderer = ContentPreview
-  HtmlResolver.previewRenderer = ContentPreview
-  ZipResolver.previewRenderer = ContentPreview
-  TextResolver.solvedContentRenderer = ContentText
-  SourceResolver.solvedContentRenderer = ContentText
-  AudioResolver.solvedContentRenderer = ContentAudio
-  EpubResolver.solvedContentRenderer = ContentFile
-  FileResolver.solvedContentRenderer = ContentFile
-  ImageResolver.solvedContentRenderer = ContentImage
-  PdfResolver.solvedContentRenderer = ContentFile
-  VideoResolver.solvedContentRenderer = ContentVideo
-  HtmlResolver.solvedContentRenderer = ContentHtml
-  ZipResolver.solvedContentRenderer = ContentFile
+  for (const [resolver, renderer] of [
+    [TextResolver, ContentText],
+    [SourceResolver, ContentText],
+    [MarkdownResolver, ContentHtml],
+    [HtmlResolver, ContentHtml],
+    [ImageResolver, ContentImage],
+    [AudioResolver, ContentAudio],
+    [VideoResolver, ContentVideo],
+    [EpubResolver, ContentFile],
+    [PdfResolver, ContentFile],
+    [ZipResolver, ContentFile],
+    [FileResolver, ContentFile],
+  ] as const) {
+    resolver.previewRenderer = ContentPreview
+    resolver.solvedContentRenderer = renderer
+  }
   registerCoreResolvers()
 
   console.log('[Core] Resolver components registered')
@@ -343,7 +337,6 @@ async function stopWebPeerBackgroundRuntime(): Promise<void> {
   })
   if (webPeerRuntime !== null) return
   await shutdownTelemetry()
-  if (webPeerRuntime !== null) return
 }
 
 export async function stopWebPeerRuntime(): Promise<void> {
@@ -395,70 +388,25 @@ export async function startConfiguredWebPeerRuntime(): Promise<void> {
   }
 }
 
+function singleton(version: string, lib: () => object, requiredVersion: string | false = false) {
+  return { version, lib, shareConfig: { singleton: true, requiredVersion } }
+}
+
 export function initializeModuleFederation(): void {
+  const deps = packageJson.dependencies
   moduleFederation = createInstance({
     name: 'host',
     remotes: [],
     shared: {
-      '@inkcre/ui-web': {
-        version: packageJson.dependencies['@inkcre/ui-web'],
-        lib: () => InKCreUi,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: packageJson.dependencies['@inkcre/ui-web'],
-        },
-      },
-      zod: {
-        version: packageJson.dependencies.zod,
-        lib: () => Zod,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: packageJson.dependencies.zod,
-        },
-      },
-      vue: {
-        version: packageJson.dependencies.vue,
-        lib: () => Vue,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      pinia: {
-        version: packageJson.dependencies.pinia,
-        lib: () => Pinia,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      'vue-router': {
-        version: packageJson.dependencies['vue-router'],
-        lib: () => VueRouter,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      '@vueuse/core': {
-        version: packageJson.dependencies['@vueuse/core'],
-        lib: () => VueUse,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      '@inkcre/core': {
-        version: corePackageJson.version,
-        lib: () => InKCreCore,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
+      '@inkcre/ui-web': singleton(deps['@inkcre/ui-web'], () => InKCreUi, deps['@inkcre/ui-web']),
+      zod: singleton(deps.zod, () => Zod, deps.zod),
+      vue: singleton(deps.vue, () => Vue),
+      pinia: singleton(deps.pinia, () => Pinia),
+      'vue-router': singleton(deps['vue-router'], () => VueRouter),
+      '@vueuse/core': singleton(deps['@vueuse/core'], () => VueUse),
+      '@inkcre/core': singleton(corePackageJson.version, () => InKCreCore),
     },
   })
-
   console.log('[Core] Module Federation initialized')
 }
 

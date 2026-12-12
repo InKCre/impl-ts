@@ -37,7 +37,7 @@ const hasIssues = computed(() => {
   if (!diagnostics.value) return false
   const db = diagnostics.value.database
   return Object.values(db).some(
-    (c: any) => c && typeof c === 'object' && (c.status === 'error' || c.problems?.length)
+    (c) => c && typeof c === 'object' && (c.status === 'error' || c.problems?.length)
   )
 })
 

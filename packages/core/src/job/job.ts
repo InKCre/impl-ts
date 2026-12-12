@@ -31,9 +31,7 @@ export class JobType extends Z.class({
   }
 
   static async getAll(): Promise<JobType[]> {
-    return ((await this.dbApi.from().select().throwOnError()).data ?? []).map((item) =>
-      JobType.parse(item)
-    )
+    return (await this.dbApi.from().select().throwOnError()).data.map((item) => JobType.parse(item))
   }
 }
 
@@ -78,7 +76,7 @@ export class Job extends Z.class({
     if (options.type) query = query.eq('type', options.type)
     if (typeof options.status === 'string') query = query.eq('status', options.status)
     if (Array.isArray(options.status)) query = query.in('status', options.status)
-    return ((await query.throwOnError()).data ?? []).map((item) => Job.parse(item))
+    return (await query.throwOnError()).data.map((item) => Job.parse(item))
   }
 
   static async getBySource(source: number, limit = 20): Promise<Job[]> {
@@ -89,7 +87,7 @@ export class Job extends Z.class({
       .order('created_at', { ascending: false })
       .limit(limit)
       .throwOnError()
-    return (result.data ?? []).map((item) => Job.parse(item))
+    return result.data.map((item) => Job.parse(item))
   }
 
   static isTerminal(status: string): boolean {
