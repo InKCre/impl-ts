@@ -1,10 +1,6 @@
-import { bootstrapExtension } from '@inkcre/ext-dev-utils'
+import { previewExtension } from '@inkcre/ext-dev-utils'
 import '@inkcre/ui-web/styles'
-import App from './DevApp.vue'
-import extensionModule from './index'
+import extension from './index'
+import Preview from './DevHome.vue'
 
-void bootstrapExtension({
-  rootComponent: App,
-  extensionModule,
-  routes: [{ path: '/', component: () => import('./DevHome.vue') }],
-}).catch(() => console.error('Unable to start the GitHub extension playground.'))
+previewExtension('GitHub Extension', extension, Preview)

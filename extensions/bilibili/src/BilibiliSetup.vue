@@ -48,7 +48,6 @@ const notice = ref('')
 const unconfirmed = shallowRef<Write | null>(null)
 const writeBlocked = computed(() => !!busy.value || !!unconfirmed.value)
 const controller = new AbortController()
-const router = getInfoBaseRouter()
 const jobStatus: Record<Job['status'], string> = {
   pending: '等待领取',
   running: '采集中',
@@ -327,7 +326,7 @@ function openSaved() {
     }
     if (!mounted) return
     if (!root) throw new Error('尚未找到此采集源已保存的 B 站账号资料。')
-    router.push({ name: 'solved-content', block: root.id })
+    getInfoBaseRouter().push({ name: 'solved-content', block: root.id })
   })
 }
 
