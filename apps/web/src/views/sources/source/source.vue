@@ -24,13 +24,12 @@ import SourceForm from '@/components/source/sourceForm/sourceForm.vue'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
 import JobCard from '@/components/job/JobCard/JobCard.vue'
 import { humanizeCron } from '@/utils/cron'
-import { Cron, CronForm, Job, Source } from '@inkcre/core'
+import { Cron, Job, Source } from '@inkcre/core'
 import { usePageObjectTitle } from '@/composables/use-page-object-title'
 import { useJobCreator } from './use-job-creator'
 
-const defaultSchedule = '0 * * * *'
 type CronChange = { kind: 'run' | 'unschedule'; cron: Cron }
-type Change = { kind: 'save' | 'delete' | 'schedule' } | CronChange
+type Change = { kind: 'save' | 'delete' } | CronChange
 
 const route = useRoute()
 const router = useRouter()
@@ -81,53 +80,23 @@ usePageObjectTitle(
 
 const editor = useTemplateRef('editor')
 
-const {
-  jobKind,
-  jobConfig,
-  jobValidation,
-  jobError,
-  jobSaving,
-  newJobOpen,
-  canCreateJob,
-  onNewJob,
-  onCloseJob,
-  onCreateJob,
-} = useJobCreator({
-  sourceId,
-  jobs,
-  isBusy: () => busy.value,
-  onCreated: (job) => router.push(`/jobs/${job.id}`),
-})
-
 const pending = shallowRef<Change | null>(null)
 const activeCron = computed(() =>
   pending.value && 'cron' in pending.value ? pending.value.cron : null
 )
-const busy = computed(
-  () =>
-    sourceLoading.value ||
-    jobsLoading.value ||
-    cronsLoading.value ||
-    jobSaving.value ||
-    !!pending.value
+const blocked = computed(
+  () => sourceLoading.value || jobsLoading.value || cronsLoading.value || !!pending.value
 )
-const newCronOpen = ref(false)
-const cronSchedule = ref(defaultSchedule)
+const creator = useJobCreator({
+  sourceId,
+  jobs,
+  crons,
+  blocked,
+  onCreated: (job) => router.push(`/jobs/${job.id}`),
+})
+const busy = computed(() => blocked.value || creator.saving)
 const cronToDelete = shallowRef<Cron | null>(null)
 const cronError = ref('')
-const cronCreateError = ref('')
-
-function onNewCron() {
-  cronSchedule.value = defaultSchedule
-  cronCreateError.value = ''
-  newCronOpen.value = true
-}
-
-function onCloseCron() {
-  if (pending.value?.kind === 'schedule') return
-  if (cronSchedule.value !== defaultSchedule && !window.confirm(t('source.discardChanges'))) return
-  newCronOpen.value = false
-}
 
 function onRequestDeleteCron(cron: Cron) {
   if (busy.value) return
@@ -154,37 +123,13 @@ async function changeCron(action: CronChange) {
   }
 }
 
-async function onCreateCron() {
-  if (busy.value) return
-  pending.value = { kind: 'schedule' }
-  cronCreateError.value = ''
-  try {
-    const created = await new CronForm({
-      schedule: cronSchedule.value,
-      enabled: true,
-      job_type: 'core.source.collect.v1',
-      job_parameters: { source: sourceId.value },
-      job_timeout_seconds: null,
-    }).create()
-    crons.value = [...crons.value, created]
-    newCronOpen.value = false
-  } catch {
-    cronCreateError.value = t('source.scheduleFailed')
-  } finally {
-    pending.value = null
-  }
-}
-
 const tabIds = ['overview', 'config', 'schedules', 'jobs'] as const
 const activeTab = ref<(typeof tabIds)[number]>('overview')
 const sourceTabs = useTemplateRef('sourceTabs')
 const tabs = computed(() => tabIds.map((value) => ({ value, label: t(`source.tab.${value}`) })))
 
 function canLeave(): boolean {
-  const dirty =
-    Boolean(draft.value && editor.value?.isDirty) ||
-    (newJobOpen.value && jobConfig.value !== '{}') ||
-    (newCronOpen.value && cronSchedule.value !== defaultSchedule)
+  const dirty = (draft.value && editor.value?.isDirty) || creator.dirty
   return !busy.value && (!dirty || window.confirm(t('source.discardChanges')))
 }
 onBeforeRouteLeave(canLeave)
@@ -392,7 +337,7 @@ async function onDeleteSource() {
                 theme="subtle"
                 size="sm"
                 :disabled="busy"
-                @click="onNewCron"
+                @click="creator.open('schedule')"
               />
             </div>
             <InkLoading
@@ -452,7 +397,7 @@ async function onDeleteSource() {
                 theme="subtle"
                 size="sm"
                 :disabled="busy || !source.type"
-                @click="onNewJob"
+                @click="creator.open('job')"
               />
             </div>
             <InkLoading
@@ -493,59 +438,42 @@ async function onDeleteSource() {
     </InkDialog>
 
     <InkPopup
-      :open="newJobOpen"
-      :title="t('source.newJobTitle')"
-      @update:open="!$event && onCloseJob()"
+      :open="!!creator.draft"
+      :title="t(creator.draft?.kind === 'job' ? 'source.newJobTitle' : 'source.addSchedule')"
+      @update:open="!$event && creator.close()"
     >
-      <InkForm @submit="onCreateJob">
-        <p class="source-view__popup-description">{{ t('source.newJobDescription') }}</p>
-        <InkDropdown
-          v-model="jobKind"
-          :label="t('source.collectionIntent')"
-          :options="[
-            { value: 'ordinary', label: t('source.ordinary') },
-            { value: 'backfill', label: t('source.backfill') },
-          ]"
-        />
-        <SchemaConfigEditor
-          v-model="jobConfig"
-          :label="t('source.config')"
-          @validation="jobValidation = $event"
-        />
-        <p v-if="jobError" role="alert" class="text-feedback-error">{{ jobError }}</p>
-        <div class="source-view__popup-actions">
-          <InkButton :text="t('common.cancel')" theme="subtle" @click="onCloseJob" />
-          <InkButton
-            :text="t('source.createJob')"
-            theme="primary"
-            native-type="submit"
-            :is-loading="jobSaving"
-            :disabled="!canCreateJob || busy"
+      <InkForm v-if="creator.draft" @submit="creator.submit">
+        <template v-if="creator.draft.kind === 'job'">
+          <p class="source-view__popup-description">{{ t('source.newJobDescription') }}</p>
+          <InkDropdown
+            v-model="creator.draft.intent"
+            :label="t('source.collectionIntent')"
+            :options="[
+              { value: 'ordinary', label: t('source.ordinary') },
+              { value: 'backfill', label: t('source.backfill') },
+            ]"
           />
-        </div>
-      </InkForm>
-    </InkPopup>
-
-    <InkPopup
-      :open="newCronOpen"
-      :title="t('source.addSchedule')"
-      @update:open="!$event && onCloseCron()"
-    >
-      <InkForm @submit="onCreateCron">
+          <SchemaConfigEditor
+            v-model="creator.draft.config"
+            :label="t('source.config')"
+            @validation="creator.draft?.kind === 'job' && (creator.draft.validation = $event)"
+          />
+        </template>
         <InkInput
-          v-model="cronSchedule"
+          v-else
+          v-model="creator.draft.schedule"
           :label="t('source.cronSchedule')"
           placeholder="0 * * * *"
         />
-        <p v-if="cronCreateError" role="alert" class="text-feedback-error">{{ cronCreateError }}</p>
+        <p v-if="creator.error" role="alert" class="text-feedback-error">{{ creator.error }}</p>
         <div class="source-view__popup-actions">
-          <InkButton :text="t('common.cancel')" theme="subtle" @click="onCloseCron" />
+          <InkButton :text="t('common.cancel')" theme="subtle" @click="creator.close" />
           <InkButton
-            :text="t('source.addSchedule')"
+            :text="t(creator.draft.kind === 'job' ? 'source.createJob' : 'source.addSchedule')"
             theme="primary"
             native-type="submit"
-            :is-loading="pending?.kind === 'schedule'"
-            :disabled="busy"
+            :is-loading="creator.saving"
+            :disabled="!creator.canSubmit"
           />
         </div>
       </InkForm>
