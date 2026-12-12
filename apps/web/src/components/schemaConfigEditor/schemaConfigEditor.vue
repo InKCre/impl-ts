@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { parseConfig } from './parse-config'
 import {
   InkAutoForm,
   InkJsonEditor,
@@ -35,22 +36,11 @@ const formData = ref<Record<string, unknown>>({})
 const modeError = ref(false)
 let lastEmitted = ''
 
-function parseObject(text: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(text)
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
-
 watch(
   () => props.schema,
   () => {
     modeError.value = false
-    const object = parseObject(props.modelValue)
+    const object = parseConfig(props.modelValue)
     formData.value = object ?? {}
     mode.value = visualSchema.value && object ? 'visual' : 'json'
   },
@@ -60,7 +50,7 @@ watch(
   () => props.modelValue,
   (text) => {
     if (text === lastEmitted) return
-    const object = parseObject(text)
+    const object = parseConfig(text)
     if (object) formData.value = object
   }
 )
@@ -87,7 +77,7 @@ function onVisualValidation(result: FormValidation) {
 function selectMode(value: string) {
   if (value === mode.value) return
   if (value === 'visual') {
-    const object = parseObject(props.modelValue)
+    const object = parseConfig(props.modelValue)
     if (!visualSchema.value || !object) {
       modeError.value = true
       return

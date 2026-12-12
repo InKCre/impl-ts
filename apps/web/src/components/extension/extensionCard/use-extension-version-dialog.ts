@@ -1,19 +1,14 @@
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  configStore,
   ExtensionParticipationModel,
   listGitHubExtensionReleases,
   PeerOutcomeUnknown,
   type NativeDistribution,
   type Peer,
 } from '@inkcre/core'
-import {
-  preferredPublishedRelease,
-  RegistryReleaseError,
-  sortPublishedReleases,
-} from '@inkcre/extension-runtime-web'
-import { getExtensionHost, getExtensionRegistry, isCompatibleWithCurrentWebSdk } from '@/core'
+import { RegistryReleaseError, sortPublishedReleases } from '@inkcre/extension-runtime-web'
+import { captureExtensionHost, getExtensionRegistry, isCompatibleWithCurrentWebSdk } from '@/core'
 import { selectExtensionPeerVersion } from '@/extension-peer-control'
 import type { ExtensionCardData, useExtensionPeerRuntime } from './use-extension-peer-runtime'
 
@@ -46,10 +41,9 @@ export function useExtensionVersionDialog(options: {
 
   async function openVersion(peer: Peer): Promise<void> {
     selectedPeer.value = peer
-    versionError.value = ''
     versionModel.value = ''
     distributionModel.value =
-      data.participations.find((row) => row.peer_id === peer.id)?.distribution ??
+      runtime.pins.value.get(peer.id)?.distribution ??
       runtime.supportedFormats(peer)[0] ??
       'module_federation'
     versionOpen.value = true
@@ -60,7 +54,7 @@ export function useExtensionVersionDialog(options: {
     const request = ++versionRequest
     const distribution = distributionModel.value
     const peerId = selectedPeer.value?.id
-    const previous = data.participations.find((row) => row.peer_id === peerId)
+    const previous = peerId ? runtime.pins.value.get(peerId) : undefined
     const source = previous?.source_repository ?? null
     selectionSource.value = source
     versionLoading.value = true
@@ -87,34 +81,25 @@ export function useExtensionVersionDialog(options: {
       }
     }
     try {
-      if (source) {
-        const releases = (await listGitHubExtensionReleases(source)).filter(
-          (release) =>
-            release.name === data.extension.name &&
-            release.distribution === distribution &&
-            (peerId !== data.currentPeerId || isCompatibleWithCurrentWebSdk(release))
-        )
-        if (request !== versionRequest) return
-        versionOptions.value = releases.map(({ version }) => ({ label: version, value: version }))
-        const preferred =
-          releases.find(({ version }) => version === previous?.version) ??
-          releases.find(({ version }) => !version.includes('-')) ??
-          releases[0]
-        versionModel.value = preferred?.version ?? ''
-        return
-      }
-      const releases = await readPublished(distribution)
+      const releases = source
+        ? (await listGitHubExtensionReleases(source)).filter(
+            (release) =>
+              release.name === data.extension.name &&
+              release.distribution === distribution &&
+              (peerId !== data.currentPeerId || isCompatibleWithCurrentWebSdk(release))
+          )
+        : await readPublished(distribution)
       if (request !== versionRequest) return
-      versionOptions.value = releases.map((release) => ({
-        label: release.version,
-        value: release.version,
-      }))
+      const versions = releases.map(({ version }) => version)
+      versionOptions.value = versions.map((value) => ({ label: value, value }))
+      const pinned =
+        source || previous?.distribution === distribution ? previous?.version : undefined
       versionModel.value =
-        previous?.distribution === distribution &&
-        versionOptions.value.some((option) => option.value === previous.version)
-          ? previous!.version
-          : (preferredPublishedRelease(releases)?.version ?? '')
-      if (!releases.length) {
+        versions.find((version) => version === pinned) ??
+        versions.find((version) => !version.includes('-')) ??
+        versions[0] ??
+        ''
+      if (!source && !versions.length) {
         const other = distribution === 'python' ? 'module_federation' : 'python'
         if (runtime.publishedFormats.value[other] === undefined) await readPublished(other)
       }
@@ -133,18 +118,16 @@ export function useExtensionVersionDialog(options: {
     const version = versionModel.value
     const sourceRepository = selectionSource.value
     const name = data.extension.name
-    const meta = { ...configStore.metaConfig }
-    const host = getExtensionHost()
+    const { meta, isCurrent } = captureExtensionHost()
     const pickerRequest = versionRequest
     const ownsSelection = () =>
-      runtime.ownsConnection(meta) &&
-      getExtensionHost() === host &&
+      isCurrent() &&
       versionOpen.value &&
       versionRequest === pickerRequest &&
       selectedPeer.value?.id === peer.id &&
       distributionModel.value === distribution &&
       versionModel.value === version
-    const commandError = await runtime.perform(peer, () =>
+    const commandError = await runtime.perform(peer, (manager) =>
       selectExtensionPeerVersion({
         name: data.extension.name,
         nickname: data.extension.nickname ?? data.extension.name,
@@ -155,7 +138,7 @@ export function useExtensionVersionDialog(options: {
         peer,
         currentPeerId: data.currentPeerId,
         livePeerIds: data.livePeerIds,
-        manager: getExtensionHost(),
+        manager,
       })
     )
     if (!ownsSelection()) return

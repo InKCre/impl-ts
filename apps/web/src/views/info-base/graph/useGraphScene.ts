@@ -2,7 +2,6 @@ import { computed, onUnmounted, ref, shallowRef, watch, type ShallowRef } from '
 import { useI18n } from 'vue-i18n'
 import {
   CapabilityDelegationUnavailable,
-  configStore,
   UnknownResolverError,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
@@ -15,7 +14,7 @@ import {
   type Relation,
 } from '@inkcre/core'
 
-import { extensionHostRestoreState, getExtensionHost } from '@/core'
+import { captureExtensionHost, extensionHostRestoreState } from '@/core'
 import { blockNode, relationEdge, type BlockNode, type RelationEdge } from './graph-model'
 import { layoutNewNodes, type LayoutAlgorithm } from './graph-layouts'
 
@@ -253,14 +252,8 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     current: number
   ): Promise<void> {
     previewReady.value = false
-    const meta = { ...configStore.metaConfig }
-    const host = getExtensionHost()
-    const owns = () =>
-      current === generation &&
-      getExtensionHost() === host &&
-      configStore.metaConfig.INKCRE_PEER_ID === meta.INKCRE_PEER_ID &&
-      configStore.metaConfig.INKCRE_PGREST_URL === meta.INKCRE_PGREST_URL &&
-      configStore.metaConfig.INKCRE_JWT_SECRET === meta.INKCRE_JWT_SECRET
+    const { isCurrent } = captureExtensionHost()
+    const owns = () => current === generation && isCurrent()
     let index = 0
     async function worker(): Promise<void> {
       while (index < blocks.length) {

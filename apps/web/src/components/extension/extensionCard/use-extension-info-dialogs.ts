@@ -1,9 +1,12 @@
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useAsyncState } from '@vueuse/core'
+import { getExtensionRegistryOrigin } from '@/core'
+import { parseConfig } from '@/components/schemaConfigEditor/parse-config'
 import { useI18n } from 'vue-i18n'
 import {
   ExtensionModel,
-  ExtensionRegistryOriginResolver,
-  configStore,
+  type ExtensionParticipation,
+  type Peer,
   getGitHubExtensionDocumentation,
   getGitHubExtensionRelease,
 } from '@inkcre/core'
@@ -22,65 +25,43 @@ export function useExtensionInfoDialogs(options: {
   const { t } = useI18n()
   const { data, runtime, onUpdated } = options
 
-  const documentation = ref<ExtensionDocumentationLink[]>([])
   const docsOpen = ref(false)
-  const docsLoading = ref(false)
-  const docsError = ref('')
   const docsPeerName = ref('')
-  let documentationRequest = 0
-  onUnmounted(() => {
-    documentationRequest += 1
-  })
+  const {
+    state: documentation,
+    isLoading: docsLoading,
+    error: docsError,
+    executeImmediate: loadDocumentation,
+  } = useAsyncState(readDocumentation, [], { immediate: false, onError: () => undefined })
 
-  async function openDocumentation(peer: ExtensionCardData['peers'][number]): Promise<void> {
-    const pin = data.participations.find((row) => row.peer_id === peer.id)
-    if (!pin?.distribution) return
-    const request = ++documentationRequest
+  function openDocumentation(peer: Peer, pin: ExtensionParticipation): void {
     docsPeerName.value = `${peer.name} · ${runtime.distributionLabel(pin.distribution)} ${pin.version}`
     docsOpen.value = true
-    docsLoading.value = true
-    documentation.value = []
-    docsError.value = ''
-    if (pin.distribution !== 'python' && pin.distribution !== 'module_federation') {
-      docsError.value = t('extension.managedByPeer')
-      docsLoading.value = false
-      return
-    }
-    try {
-      if (pin.source_repository) {
-        const release = await getGitHubExtensionRelease(
-          pin.source_repository,
-          data.extension.name,
-          pin.distribution,
-          pin.version
-        )
-        const url = await getGitHubExtensionDocumentation(release)
-        if (request === documentationRequest && url)
-          documentation.value = [
-            {
-              entry_url: url,
-              scope: pin.distribution === 'python' ? 'python' : 'module-federation',
-            },
-          ]
-        return
-      }
-      const origin = await new ExtensionRegistryOriginResolver(
-        () => configStore.peerConfig.extension_registry_url
-      ).resolve()
-      const links =
+    void loadDocumentation(pin)
+  }
+
+  async function readDocumentation({
+    distribution,
+    source_repository,
+    version,
+  }: ExtensionParticipation): Promise<ExtensionDocumentationLink[]> {
+    if (distribution !== 'python' && distribution !== 'module_federation')
+      throw new Error(t('extension.managedByPeer'))
+    const name = data.extension.name
+    if (!source_repository) {
+      return (
         (await getExtensionDocumentation(
-          origin,
-          data.extension.name,
-          pin.version,
-          pin.distribution
+          await getExtensionRegistryOrigin(),
+          name,
+          version,
+          distribution
         )) ?? []
-      if (request === documentationRequest) documentation.value = links
-    } catch (error) {
-      if (request === documentationRequest)
-        docsError.value = error instanceof Error ? error.message : String(error)
-    } finally {
-      if (request === documentationRequest) docsLoading.value = false
+      )
     }
+    const release = await getGitHubExtensionRelease(source_repository, name, distribution, version)
+    const url = await getGitHubExtensionDocumentation(release)
+    if (!url) return []
+    return [{ entry_url: url, scope: distribution === 'python' ? 'python' : 'module-federation' }]
   }
 
   const configOpen = ref(false)
@@ -99,9 +80,7 @@ export function useExtensionInfoDialogs(options: {
       }))
   )
   const configSchema = computed(
-    () =>
-      data.participations.find((row) => row.peer_id === schemaPeerId.value)?.config_schema ??
-      undefined
+    () => runtime.pins.value.get(schemaPeerId.value)?.config_schema ?? undefined
   )
   const canSaveConfig = computed(
     () =>
@@ -123,12 +102,11 @@ export function useExtensionInfoDialogs(options: {
     if (configSaving.value || !canSaveConfig.value) return
     configSaving.value = true
     try {
-      const config: unknown = JSON.parse(configModel.value)
-      if (!config || typeof config !== 'object' || Array.isArray(config))
-        throw new Error(t('common.invalidConfig'))
+      const config = parseConfig(configModel.value)
+      if (!config) throw new Error(t('common.invalidConfig'))
       const shared = await ExtensionModel.get(data.extension.name)
       if (!shared) throw new Error('Extension no longer exists.')
-      onUpdated(await shared.updateConfig(config as Record<string, unknown>))
+      onUpdated(await shared.updateConfig(config))
       configOpen.value = false
     } catch (error) {
       configError.value = error instanceof Error ? error.message : String(error)
@@ -141,7 +119,9 @@ export function useExtensionInfoDialogs(options: {
     documentation,
     docsOpen,
     docsLoading,
-    docsError,
+    docsError: computed(() =>
+      docsError.value instanceof Error ? docsError.value.message : docsError.value
+    ),
     docsPeerName,
     openDocumentation,
     configOpen,

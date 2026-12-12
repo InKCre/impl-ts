@@ -16,14 +16,13 @@ const runtime = useExtensionPeerRuntime({
   onParticipationChanged: () => emit('participationChanged'),
 })
 const {
-  statuses,
+  pins,
   errors,
   busyPeer,
   refreshing,
   publishedFormats,
   knownPublishedFormats,
   setupContribution,
-  setupOpen,
   setupComponent,
   rows,
   refreshCard,
@@ -118,7 +117,7 @@ const {
               : t('extension.notInstalled')
           }}
         </p>
-        <p v-if="pin" class="extension-card__hint">{{ statusText(peer.id) }}</p>
+        <p v-if="pin" class="extension-card__hint">{{ statusText(pin, status) }}</p>
         <p v-else-if="noPublishedDistributionForPeer(peer)" class="extension-card__hint">
           {{ t('extension.unavailableOnPeer') }}
         </p>
@@ -166,7 +165,7 @@ const {
           :text="t('extension.documentation')"
           size="sm"
           theme="subtle"
-          @click="openDocumentation(peer)"
+          @click="openDocumentation(peer, pin)"
         />
         <InkButton
           v-if="pin && !pin.enabled && !status?.running"
@@ -203,7 +202,7 @@ const {
       v-model="versionOpen"
       :title="
         t(
-          participations.some((row) => row.peer_id === selectedPeer?.id)
+          selectedPeer && pins.has(selectedPeer.id)
             ? 'extension.changeVersionTitle'
             : selectedPeer && noPublishedDistributionForPeer(selectedPeer)
               ? 'extension.unavailableOnPeer'
@@ -306,7 +305,7 @@ const {
       /></template>
     </InkDialog>
     <InkDialog
-      v-model="setupOpen"
+      :model-value="!!setupComponent"
       :title="t('extension.setupTitle', { name: extension.nickname ?? extension.name })"
       :show-confirm="false"
       :show-cancel="false"

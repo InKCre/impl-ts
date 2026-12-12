@@ -90,15 +90,11 @@ export const WEB_PEER_IDENTITY = {
 export const currentWebPeer = Vue.shallowRef<Pick<Peer, 'id' | 'name'> | null>(null)
 
 export async function refreshCurrentWebPeer(): Promise<void> {
-  const peerId = configStore.metaConfig.INKCRE_PEER_ID
-  const origin = configStore.metaConfig.INKCRE_PGREST_URL
+  const meta = { ...configStore.metaConfig }
   currentWebPeer.value = null
   try {
     const peer = await Peer.getSelf()
-    if (
-      peerId === configStore.metaConfig.INKCRE_PEER_ID &&
-      origin === configStore.metaConfig.INKCRE_PGREST_URL
-    ) {
+    if (sameConnection(meta, configStore.metaConfig)) {
       currentWebPeer.value = { id: peer.id, name: peer.name }
     }
   } catch {}
@@ -127,7 +123,7 @@ export function setupResolvers(): void {
 }
 
 type AppExtensionModule = WebExtensionModule & ExtensionModule
-type AppExtensionManager = ExtensionManager<AppExtensionModule>
+export type AppExtensionManager = ExtensionManager<AppExtensionModule>
 
 let extensionHost: AppExtensionManager | null = null
 let extensionHostStartup: Promise<void> | null = null
@@ -260,13 +256,26 @@ export async function adoptWebPeerRuntime(runtime: WebPeerRuntime): Promise<void
   await applyWebPeerParticipation(runtime, { ...configStore.metaConfig })
 }
 
-function prepareLocalExtensionHost(meta: MetaConfig): void {
-  if (
-    extensionHostConnection?.INKCRE_PEER_ID !== meta.INKCRE_PEER_ID ||
-    extensionHostConnection?.INKCRE_PGREST_URL !== meta.INKCRE_PGREST_URL ||
-    extensionHostConnection?.INKCRE_JWT_SECRET !== meta.INKCRE_JWT_SECRET
+function sameConnection(left: MetaConfig | null, right: MetaConfig): boolean {
+  return (
+    left?.INKCRE_PEER_ID === right.INKCRE_PEER_ID &&
+    left.INKCRE_PGREST_URL === right.INKCRE_PGREST_URL &&
+    left.INKCRE_JWT_SECRET === right.INKCRE_JWT_SECRET
   )
-    initializeExtensionHost()
+}
+
+export function captureExtensionHost() {
+  const host = getExtensionHost()
+  const meta = { ...configStore.metaConfig }
+  return {
+    host,
+    meta,
+    isCurrent: () => extensionHost === host && sameConnection(meta, configStore.metaConfig),
+  }
+}
+
+function prepareLocalExtensionHost(meta: MetaConfig): void {
+  if (!sameConnection(extensionHostConnection, meta)) initializeExtensionHost()
   extensionHostConnectionReady.value = true
 }
 
@@ -275,15 +284,9 @@ async function applyWebPeerParticipation(runtime: WebPeerRuntime, meta: MetaConf
   prepareLocalExtensionHost(meta)
   if (meta.peer_lease_renew_interval_seconds === 0) {
     webPeerConnectionState.value = 'connecting'
-    await JobManager.stopWorker()
-    if (!ownsWebPeerConnection(runtime, meta)) return
-    await webPeerTelemetryInitialization?.catch(() => {
-      console.error('[Core] Optional telemetry initialization failed during shutdown.')
-    })
-    if (!ownsWebPeerConnection(runtime, meta)) return
-    await shutdownTelemetry()
-    if (!ownsWebPeerConnection(runtime, meta)) return
-    webPeerConnectionState.value = 'disabled'
+    const ownsConnection = () => ownsWebPeerConnection(runtime, meta)
+    await stopWorkerAndTelemetry(ownsConnection)
+    if (ownsConnection()) webPeerConnectionState.value = 'disabled'
     return
   }
   webPeerConnectionState.value = 'ready'
@@ -303,9 +306,7 @@ function ownsWebPeerConnection(runtime: WebPeerRuntime, meta: MetaConfig): boole
   const current = configStore.metaConfig
   return (
     webPeerRuntime === runtime &&
-    current.INKCRE_PEER_ID === meta.INKCRE_PEER_ID &&
-    current.INKCRE_PGREST_URL === meta.INKCRE_PGREST_URL &&
-    current.INKCRE_JWT_SECRET === meta.INKCRE_JWT_SECRET &&
+    sameConnection(current, meta) &&
     current.peer_lease_renew_interval_seconds === meta.peer_lease_renew_interval_seconds
   )
 }
@@ -313,7 +314,6 @@ function ownsWebPeerConnection(runtime: WebPeerRuntime, meta: MetaConfig): boole
 async function finishWebPeerConnection(runtime: WebPeerRuntime, meta: MetaConfig): Promise<void> {
   try {
     await runtime.start()
-    if (!ownsWebPeerConnection(runtime, meta)) return
     await applyWebPeerParticipation(runtime, meta)
   } catch (error) {
     if (webPeerRuntime !== runtime) return
@@ -330,13 +330,16 @@ async function stopWebPeerBackgroundRuntime(): Promise<void> {
   webPeerRuntime?.stop()
   webPeerRuntime = null
   webPeerConnectionState.value = 'idle'
+  await stopWorkerAndTelemetry(() => webPeerRuntime === null)
+}
+
+async function stopWorkerAndTelemetry(stillCurrent: () => boolean): Promise<void> {
   await JobManager.stopWorker()
-  if (webPeerRuntime !== null) return
+  if (!stillCurrent()) return
   await webPeerTelemetryInitialization?.catch(() => {
     console.error('[Core] Optional telemetry initialization failed during shutdown.')
   })
-  if (webPeerRuntime !== null) return
-  await shutdownTelemetry()
+  if (stillCurrent()) await shutdownTelemetry()
 }
 
 export async function stopWebPeerRuntime(): Promise<void> {
@@ -354,12 +357,7 @@ export async function stopWebPeerRuntime(): Promise<void> {
 }
 
 export async function prepareWebPeerConfigurationChange(next: MetaConfig): Promise<void> {
-  const current = configStore.metaConfig
-  const sameConnection =
-    next.INKCRE_PGREST_URL === current.INKCRE_PGREST_URL &&
-    next.INKCRE_PEER_ID === current.INKCRE_PEER_ID &&
-    next.INKCRE_JWT_SECRET === current.INKCRE_JWT_SECRET
-  if (!sameConnection) await stopWebPeerRuntime()
+  if (!sameConnection(next, configStore.metaConfig)) await stopWebPeerRuntime()
   else if (next.peer_lease_renew_interval_seconds === 0) await stopWebPeerBackgroundRuntime()
 }
 
@@ -417,35 +415,11 @@ export function shouldLoadPeerConfigAtBootstrap(pathname: string): boolean {
 export async function initializeCore(options: { loadPeerConfig?: boolean } = {}): Promise<void> {
   await configStore.initializeMeta(localStorageAdapter)
   await configStore.saveMeta()
-  let preparedMeta: MetaConfig | null = null
-  const requirePeerConnection = options.loadPeerConfig ?? true
-  if (
-    requirePeerConnection &&
-    configStore.metaConfig.INKCRE_PGREST_URL &&
-    configStore.metaConfig.INKCRE_JWT_SECRET
-  ) {
-    const meta = { ...configStore.metaConfig }
-    const candidate = WebPeerRuntime.forConnection(meta, WEB_PEER_IDENTITY)
-    webPeerRuntime = candidate
-    webPeerConnectionState.value = 'connecting'
-    try {
-      const peer = await candidate.prepare()
-      if (!ownsWebPeerConnection(candidate, meta)) return
-      configStore.peerConfig = PeerConfigSchema.parse(peer.config)
-      currentWebPeer.value = { id: peer.id, name: peer.name }
-      preparedMeta = meta
-      void finishWebPeerConnection(candidate, meta)
-    } catch (error) {
-      candidate.stop()
-      if (webPeerRuntime === candidate) webPeerConnectionState.value = 'failed'
-      throw error
-    }
-  }
   PeerManager.setupBuiltinOutbounds()
   setupResolvers()
   initializeModuleFederation()
   initializeExtensionHost()
-  if (preparedMeta) prepareLocalExtensionHost(preparedMeta)
+  if (options.loadPeerConfig !== false) await startConfiguredWebPeerRuntime()
   console.log('[Core] Initialization complete')
 }
 

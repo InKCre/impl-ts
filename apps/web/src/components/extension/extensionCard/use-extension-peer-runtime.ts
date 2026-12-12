@@ -11,7 +11,6 @@ import {
 import { useI18n } from 'vue-i18n'
 import { toast } from '@/components/toast/toast'
 import {
-  configStore,
   ExtensionParticipationModel,
   type ExtensionParticipation,
   type ExtensionRuntimeStatus,
@@ -23,7 +22,8 @@ import { manageExtensionOnPeer } from '@inkcre/extension-runtime-web'
 import {
   extensionHostRestoreState,
   extensionHostConnectionReady,
-  getExtensionHost,
+  type AppExtensionManager,
+  captureExtensionHost,
   getExtensionSetupContribution,
   startExtensionHost,
 } from '@/core'
@@ -59,11 +59,12 @@ export function useExtensionPeerRuntime(options: {
     (['python', 'module_federation'] as const).filter((format) => publishedFormats.value[format])
   )
 
+  const pins = computed(() => new Map(data.participations.map((pin) => [pin.peer_id, pin])))
   const rows = computed(() =>
     data.peers.map((peer) => ({
       peer,
-      pin: data.participations.find((row) => row.peer_id === peer.id),
-      status: statuses.value[peer.id],
+      pin: pins.value.get(peer.id),
+      status: statuses.value[peer.id] ?? null,
     }))
   )
 
@@ -74,20 +75,6 @@ export function useExtensionPeerRuntime(options: {
     runtimeRequest += 1
   })
 
-  function ownsConnection(meta: {
-    INKCRE_PGREST_URL: string
-    INKCRE_PEER_ID: string
-    INKCRE_JWT_SECRET: string
-  }): boolean {
-    const current = configStore.metaConfig
-    return (
-      active &&
-      meta.INKCRE_PGREST_URL === current.INKCRE_PGREST_URL &&
-      meta.INKCRE_PEER_ID === current.INKCRE_PEER_ID &&
-      meta.INKCRE_JWT_SECRET === current.INKCRE_JWT_SECRET
-    )
-  }
-
   async function refreshCard(): Promise<void> {
     publishedFormats.value = {}
     await refreshRuntime()
@@ -96,10 +83,8 @@ export function useExtensionPeerRuntime(options: {
   async function refreshRuntime(): Promise<void> {
     const request = ++runtimeRequest
     refreshing.value = true
-    const meta = { ...configStore.metaConfig }
-    const host = getExtensionHost()
-    const ownsRefresh = () =>
-      request === runtimeRequest && ownsConnection(meta) && getExtensionHost() === host
+    const { host, isCurrent } = captureExtensionHost()
+    const ownsRefresh = () => request === runtimeRequest && isCurrent()
     try {
       if (extensionHostConnectionReady.value && extensionHostRestoreState.value !== 'failed') {
         await startExtensionHost().catch(() => {})
@@ -137,19 +122,21 @@ export function useExtensionPeerRuntime(options: {
     return peer.id === data.currentPeerId && extensionHostRestoreState.value === 'restoring'
   }
 
-  async function perform(peer: Peer, operation: () => Promise<unknown>): Promise<Error | null> {
+  async function perform(
+    peer: Peer,
+    operation: (host: AppExtensionManager) => Promise<unknown>
+  ): Promise<Error | null> {
     if (busyPeer.value) return null
     busyPeer.value = peer.id
     runtimeRequest += 1
     delete errors.value[peer.id]
     let operationError: Error | null = null
-    const meta = { ...configStore.metaConfig }
-    const host = getExtensionHost()
-    const ownsOperation = () => ownsConnection(meta) && getExtensionHost() === host
+    const { host, isCurrent } = captureExtensionHost()
+    const ownsOperation = () => active && isCurrent()
     try {
       if (currentHostRestoring(peer)) await startExtensionHost().catch(() => {})
       if (!ownsOperation()) return null
-      await operation()
+      await operation(host)
     } catch (error) {
       operationError = error instanceof Error ? error : new Error(String(error))
     } finally {
@@ -166,22 +153,21 @@ export function useExtensionPeerRuntime(options: {
 
   async function togglePeer(peer: Peer, enabled: boolean): Promise<void> {
     if (!enabled && peer.id === data.currentPeerId) await closeSetup()
-    await perform(peer, () =>
+    await perform(peer, (manager) =>
       setExtensionPeerEnabled({
         name: data.extension.name,
         peer,
         currentPeerId: data.currentPeerId,
         livePeerIds: data.livePeerIds,
         enabled,
-        manager: getExtensionHost(),
+        manager,
       })
     )
   }
 
   async function removePeer(peer: Peer): Promise<void> {
-    const error = await perform(peer, async () => {
-      if (peer.id === data.currentPeerId)
-        return getExtensionHost().uninstall(data.extension.name, peer.id)
+    const error = await perform(peer, async (manager) => {
+      if (peer.id === data.currentPeerId) return manager.uninstall(data.extension.name, peer.id)
       if (extensionPeerControlMode(peer, data.currentPeerId, data.livePeerIds) === 'remote-host') {
         await manageExtensionOnPeer(peer.id, {
           action: 'unselect',
@@ -195,16 +181,13 @@ export function useExtensionPeerRuntime(options: {
     if (!error) toast.success(t('extension.uninstallSuccess'))
   }
 
-  const setupOpen = ref(false)
   const setupComponent = shallowRef<Component | null>(null)
 
   function openSetup(): void {
     setupComponent.value = setupContribution.value?.component ?? null
-    setupOpen.value = Boolean(setupComponent.value)
   }
 
   async function closeSetup(): Promise<void> {
-    setupOpen.value = false
     setupComponent.value = null
     await nextTick()
   }
@@ -223,13 +206,11 @@ export function useExtensionPeerRuntime(options: {
     if (peer.id === data.currentPeerId) return ['module_federation']
     const observed = formats.value[peer.id]
     if (observed?.length) return observed
-    const previous = data.participations.find((row) => row.peer_id === peer.id)
+    const previous = pins.value.get(peer.id)
     return previous?.distribution ? [previous.distribution] : []
   }
 
-  function statusText(peerId: string): string {
-    const pin = data.participations.find((row) => row.peer_id === peerId)
-    const status = statuses.value[peerId]
+  function statusText(pin: ExtensionParticipation, status: ExtensionRuntimeStatus | null): string {
     if (status?.restart_required)
       return [
         status.loaded_version
@@ -241,9 +222,9 @@ export function useExtensionPeerRuntime(options: {
         .join(' · ')
     if (status?.running && status.loaded_version)
       return t('extension.runningVersion', { version: status.loaded_version })
-    if (pin?.distribution === null) return t('extension.needsVersionSelection')
+    if (pin.distribution === null) return t('extension.needsVersionSelection')
     if (!status) return t('extension.runtimeUnknown')
-    if (status?.error) return t('extension.startFailed')
+    if (status.error) return t('extension.startFailed')
     return t('extension.notRunning')
   }
 
@@ -261,20 +242,16 @@ export function useExtensionPeerRuntime(options: {
   onMounted(refreshRuntime)
 
   return {
-    statuses,
-    formats,
+    pins,
     errors,
     busyPeer,
     refreshing,
     publishedFormats,
     knownPublishedFormats,
     setupContribution,
-    setupOpen,
     setupComponent,
     rows,
-    ownsConnection,
     refreshCard,
-    refreshRuntime,
     currentHostRestoring,
     perform,
     togglePeer,
