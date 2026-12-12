@@ -4,7 +4,7 @@ import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
 import type { SourceCardProps } from './sourceCard'
-import { Job, JobManager, JobStatus } from '@inkcre/core'
+import { Job, JobManager } from '@inkcre/core'
 import { useAsyncState } from '@vueuse/core'
 
 const props = defineProps<SourceCardProps>()
@@ -18,23 +18,11 @@ const {
 } = useAsyncState(() => Job.getBySource(props.source.id), [], {
   onError: () => undefined,
 })
-const openJob = computed(() =>
-  jobs.value.find((job) => job.status === JobStatus.PENDING || job.status === JobStatus.RUNNING)
-)
-
-const lastJob = computed(() => {
-  if (!jobs.value.length) return null
-  return jobs.value[0]
-})
-
-const lastJobStatus = computed(() => lastJob.value?.status || null)
-
-const hasRunningJob = computed(() => !!openJob.value)
+const openJob = computed(() => jobs.value.find((job) => !job.isTerminal))
+const lastJob = computed(() => jobs.value[0])
 
 const running = ref(false)
 const runError = ref('')
-
-const sourceTypeFull = computed(() => props.source.type)
 
 async function onRunNow() {
   if (running.value) return
@@ -62,13 +50,13 @@ async function onRunNow() {
         source.nickname || t('source.unnamed')
       }}</RouterLink>
       <div class="source-card__metadata">
-        <code class="source-card__type">{{ sourceTypeFull }}</code>
+        <code class="source-card__type">{{ source.type }}</code>
         <span class="source-card__id">#{{ source.id }}</span>
       </div>
       <div v-if="lastJob" class="source-card__last-job">
         <span
           class="source-card__status-dot"
-          :class="`source-card__status-dot--${lastJobStatus?.toLowerCase()}`"
+          :class="`source-card__status-dot--${lastJob.status.toLowerCase()}`"
         />
         <span class="source-card__last-job-time">{{ lastJob.created_at?.toLocaleString() }}</span>
       </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { useAsyncState } from '@vueuse/core'
 import {
   RouterLink,
   onBeforeRouteLeave,
@@ -23,48 +24,53 @@ import SourceForm from '@/components/source/sourceForm/sourceForm.vue'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
 import JobCard from '@/components/job/JobCard/JobCard.vue'
 import { humanizeCron } from '@/utils/cron'
-import { Source } from '@inkcre/core'
+import { Cron, CronForm, Job, Source } from '@inkcre/core'
 import { usePageObjectTitle } from '@/composables/use-page-object-title'
-import { useSourceDetail } from './use-source-detail'
 import { useJobCreator } from './use-job-creator'
-import { useCronManager } from './use-cron-manager'
 
-type TabId = 'overview' | 'config' | 'schedules' | 'jobs'
+const defaultSchedule = '0 * * * *'
+type CronChange = { kind: 'run' | 'unschedule'; cron: Cron }
+type Change = { kind: 'save' | 'delete' | 'schedule' } | CronChange
 
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const sourceId = computed(() => Number(route.params.id))
 
+function useSourceQuery<T>(read: () => Promise<T>, initial: T) {
+  const query = useAsyncState(read, initial, { onError: () => undefined })
+  watch(sourceId, () => void query.executeImmediate())
+  return query
+}
+
 const {
-  source,
-  draft,
-  sourceLoading,
-  sourceLoadError,
-  sourceSaving,
-  sourceError,
-  sourceSaved,
-  deleteOpen,
-  sourceDeleting,
-  deleteError,
-  jobs,
-  jobsLoading,
-  jobsError,
-  crons,
-  cronsLoading,
-  cronsError,
-  loadSource,
-  loadJobs,
-  loadCrons,
-  sourceTypeFull,
-  lastJob,
-  lastJobStatus,
-  lastJobTime,
-  cronCount,
-  enabledCronCount,
-  jobCount,
-  runningJob,
-} = useSourceDetail(sourceId)
+  state: source,
+  isLoading: sourceLoading,
+  error: sourceLoadError,
+  executeImmediate: loadSource,
+} = useSourceQuery(() => Source.get(sourceId.value), null)
+const {
+  state: jobs,
+  isLoading: jobsLoading,
+  error: jobsError,
+  executeImmediate: loadJobs,
+} = useSourceQuery(() => Job.getBySource(sourceId.value), [])
+const {
+  state: crons,
+  isLoading: cronsLoading,
+  error: cronsError,
+  executeImmediate: loadCrons,
+} = useSourceQuery(() => Cron.getBySource(sourceId.value), [])
+const draft = ref<Source | null>(null)
+const sourceFeedback = ref<'saved' | 'failed' | null>(null)
+watch(source, (value) => {
+  draft.value = value && Source.parse(value)
+})
+const deleteOpen = ref(false)
+const deleteError = ref('')
+const lastJob = computed(() => jobs.value[0])
+const runningJob = computed(() => jobs.value.find((job) => !job.isTerminal))
+const enabledCronCount = computed(() => crons.value.filter((cron) => cron.enabled).length)
 
 usePageObjectTitle(
   computed(() =>
@@ -92,76 +98,108 @@ const {
   onCreated: (job) => router.push(`/jobs/${job.id}`),
 })
 
-const {
-  cronSchedule,
-  cronCreateError,
-  cronSaving,
-  cronAction,
-  newCronOpen,
-  cronToDelete,
-  cronError,
-  onNewCron,
-  onCloseCron,
-  onCreateCron,
-  onRunCron,
-  onRequestDeleteCron,
-  onDeleteCron,
-} = useCronManager({ sourceId, crons, isBusy: () => busy.value })
-
+const pending = shallowRef<Change | null>(null)
+const activeCron = computed(() =>
+  pending.value && 'cron' in pending.value ? pending.value.cron : null
+)
 const busy = computed(
   () =>
     sourceLoading.value ||
-    sourceSaving.value ||
-    sourceDeleting.value ||
     jobsLoading.value ||
     cronsLoading.value ||
     jobSaving.value ||
-    cronSaving.value ||
-    Boolean(cronAction.value)
+    !!pending.value
 )
+const newCronOpen = ref(false)
+const cronSchedule = ref(defaultSchedule)
+const cronToDelete = shallowRef<Cron | null>(null)
+const cronError = ref('')
+const cronCreateError = ref('')
 
-const activeTab = ref<TabId>('overview')
-const tabs = computed(() => [
-  { value: 'overview' as TabId, label: t('source.tab.overview') },
-  { value: 'config' as TabId, label: t('source.tab.config') },
-  { value: 'schedules' as TabId, label: t('source.tab.schedules') },
-  { value: 'jobs' as TabId, label: t('source.tab.jobs') },
-])
-
-const baseId = `source-tabs-${Math.random().toString(36).substr(2, 9)}`
-function getTabId(value: string): string {
-  return `${baseId}-tab-${value}`
+function onNewCron() {
+  cronSchedule.value = defaultSchedule
+  cronCreateError.value = ''
+  newCronOpen.value = true
 }
 
-function setTab(tab: string) {
-  activeTab.value = tab as TabId
+function onCloseCron() {
+  if (pending.value?.kind === 'schedule') return
+  if (cronSchedule.value !== defaultSchedule && !window.confirm(t('source.discardChanges'))) return
+  newCronOpen.value = false
 }
+
+function onRequestDeleteCron(cron: Cron) {
+  if (busy.value) return
+  cronError.value = ''
+  cronToDelete.value = cron
+}
+
+async function changeCron(action: CronChange) {
+  if (busy.value) return
+  pending.value = action
+  cronError.value = ''
+  const { cron } = action
+  try {
+    if (action.kind === 'run') await cron.runNow()
+    else {
+      await cron.delete()
+      crons.value = crons.value.filter((item) => item.id !== cron.id)
+      cronToDelete.value = null
+    }
+  } catch {
+    cronError.value = t(action.kind === 'run' ? 'source.runFailed' : 'source.deleteFailed')
+  } finally {
+    pending.value = null
+  }
+}
+
+async function onCreateCron() {
+  if (busy.value) return
+  pending.value = { kind: 'schedule' }
+  cronCreateError.value = ''
+  try {
+    const created = await new CronForm({
+      schedule: cronSchedule.value,
+      enabled: true,
+      job_type: 'core.source.collect.v1',
+      job_parameters: { source: sourceId.value },
+      job_timeout_seconds: null,
+    }).create()
+    crons.value = [...crons.value, created]
+    newCronOpen.value = false
+  } catch {
+    cronCreateError.value = t('source.scheduleFailed')
+  } finally {
+    pending.value = null
+  }
+}
+
+const tabIds = ['overview', 'config', 'schedules', 'jobs'] as const
+const activeTab = ref<(typeof tabIds)[number]>('overview')
+const sourceTabs = useTemplateRef('sourceTabs')
+const tabs = computed(() => tabIds.map((value) => ({ value, label: t(`source.tab.${value}`) })))
 
 function canLeave(): boolean {
   const dirty =
     Boolean(draft.value && editor.value?.isDirty) ||
     (newJobOpen.value && jobConfig.value !== '{}') ||
-    (newCronOpen.value && cronSchedule.value !== '0 * * * *')
+    (newCronOpen.value && cronSchedule.value !== defaultSchedule)
   return !busy.value && (!dirty || window.confirm(t('source.discardChanges')))
 }
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate((to) => to.params.id === route.params.id || canLeave())
 
 async function onSaveSource() {
-  if (busy.value || !draft.value || !editor.value) return
-  if (!editor.value.canSave) return
-  sourceSaving.value = true
-  sourceError.value = ''
-  sourceSaved.value = false
+  if (busy.value || !draft.value || !editor.value?.canSave) return
+  pending.value = { kind: 'save' }
+  sourceFeedback.value = null
   try {
-    const saved = await Source.parse({ ...draft.value, config: editor.value.readConfig() }).save()
-    if (source.value) source.value = Source.parse(saved)
-    draft.value = Source.parse(saved)
-    sourceSaved.value = true
+    source.value = await Source.parse({ ...draft.value, config: editor.value.readConfig() }).save()
+    sourceFeedback.value = 'saved'
   } catch {
-    sourceError.value = t('common.saveFailed')
+    sourceFeedback.value = 'failed'
   } finally {
-    sourceSaving.value = false
+    pending.value = null
   }
 }
 
@@ -173,7 +211,7 @@ function onRequestDeleteSource() {
 
 async function onDeleteSource() {
   if (busy.value || !source.value) return
-  sourceDeleting.value = true
+  pending.value = { kind: 'delete' }
   deleteError.value = ''
   try {
     await source.value.delete()
@@ -181,7 +219,7 @@ async function onDeleteSource() {
     deleteError.value = t('source.deleteFailed')
     return
   } finally {
-    sourceDeleting.value = false
+    pending.value = null
   }
   deleteOpen.value = false
   draft.value = null
@@ -212,28 +250,27 @@ async function onDeleteSource() {
       <header class="source-view__header">
         <h1>{{ source.nickname || t('source.unnamed') }}</h1>
         <div class="source-view__metadata">
-          <code class="source-view__type">{{ sourceTypeFull }}</code>
+          <code class="source-view__type">{{ source.type }}</code>
           <span class="source-view__id">#{{ source.id }}</span>
         </div>
       </header>
 
       <InkTabs
-        ref="tabsRef"
+        ref="sourceTabs"
         v-model="activeTab"
         :tabs="tabs"
         :label="t('source.tab.overview')"
         class="source-view__tabs"
-        @update:model-value="setTab"
       />
 
       <div class="source-view__tab-content">
         <section
-          v-if="activeTab === 'overview'"
+          :id="sourceTabs?.getPanelId(activeTab)"
           class="source-view__tab-panel"
           role="tabpanel"
-          :aria-labelledby="getTabId('overview')"
+          :aria-labelledby="sourceTabs?.getTabId(activeTab)"
         >
-          <div class="source-view__overview-grid">
+          <div v-if="activeTab === 'overview'" class="source-view__overview-grid">
             <div class="source-view__overview-card">
               <h3>{{ t('source.info') }}</h3>
               <dl class="source-view__overview-list">
@@ -244,7 +281,7 @@ async function onDeleteSource() {
                 <div>
                   <dt>{{ t('source.type') }}</dt>
                   <dd>
-                    <code>{{ sourceTypeFull }}</code>
+                    <code>{{ source.type }}</code>
                   </dd>
                 </div>
                 <div>
@@ -268,11 +305,13 @@ async function onDeleteSource() {
                 <div class="source-view__last-job-status">
                   <span
                     class="source-view__status-dot"
-                    :class="`source-view__status-dot--${lastJobStatus?.toLowerCase()}`"
+                    :class="`source-view__status-dot--${lastJob.status.toLowerCase()}`"
                   />
-                  <span>{{ lastJobStatus }}</span>
+                  <span>{{ lastJob.status }}</span>
                 </div>
-                <div class="source-view__last-job-time">{{ lastJobTime?.toLocaleString() }}</div>
+                <div class="source-view__last-job-time">
+                  {{ lastJob.created_at.toLocaleString() }}
+                </div>
                 <RouterLink :to="`/jobs/${lastJob.id}`" class="source-view__last-job-link">
                   {{ t('source.view') }} →
                 </RouterLink>
@@ -283,7 +322,7 @@ async function onDeleteSource() {
             <div class="source-view__overview-card">
               <h3>{{ t('source.tab.schedules') }}</h3>
               <div class="source-view__stat-row">
-                <span class="source-view__stat-value">{{ cronCount }}</span>
+                <span class="source-view__stat-value">{{ crons.length }}</span>
                 <span class="source-view__stat-label">{{ t('source.schedules') }}</span>
               </div>
               <div class="source-view__stat-row">
@@ -299,7 +338,7 @@ async function onDeleteSource() {
             <div class="source-view__overview-card">
               <h3>{{ t('source.tab.jobs') }}</h3>
               <div class="source-view__stat-row">
-                <span class="source-view__stat-value">{{ jobCount }}</span>
+                <span class="source-view__stat-value">{{ jobs.length }}</span>
                 <span class="source-view__stat-label">{{ t('source.jobs') }}</span>
               </div>
               <div v-if="runningJob" class="source-view__running-job">
@@ -309,19 +348,14 @@ async function onDeleteSource() {
               </div>
             </div>
           </div>
-        </section>
 
-        <section
-          v-if="activeTab === 'config'"
-          class="source-view__tab-panel"
-          role="tabpanel"
-          :aria-labelledby="getTabId('config')"
-        >
-          <div class="source-view__config-section">
+          <div v-if="activeTab === 'config'" class="source-view__config-section">
             <h2>{{ t('source.editConfig') }}</h2>
             <SourceForm ref="editor" :model-value="draft" :disabled="busy" @submit="onSaveSource">
-              <p v-if="sourceError" role="alert" class="text-feedback-error">{{ sourceError }}</p>
-              <p v-else-if="sourceSaved && !editor?.isDirty" role="status">
+              <p v-if="sourceFeedback === 'failed'" role="alert" class="text-feedback-error">
+                {{ t('common.saveFailed') }}
+              </p>
+              <p v-else-if="sourceFeedback === 'saved' && !editor?.isDirty" role="status">
                 {{ t('source.saved') }}
               </p>
               <div class="source-view__actions">
@@ -336,21 +370,16 @@ async function onDeleteSource() {
                   :text="t('common.save')"
                   theme="primary"
                   native-type="submit"
-                  :is-loading="sourceSaving"
-                  :disabled="!editor?.canSave || !editor?.isDirty || (busy && !sourceSaving)"
+                  :is-loading="pending?.kind === 'save'"
+                  :disabled="
+                    !editor?.canSave || !editor?.isDirty || (busy && pending?.kind !== 'save')
+                  "
                 />
               </div>
             </SourceForm>
           </div>
-        </section>
 
-        <section
-          v-if="activeTab === 'schedules'"
-          class="source-view__tab-panel"
-          role="tabpanel"
-          :aria-labelledby="getTabId('schedules')"
-        >
-          <div class="source-view__schedules-section">
+          <div v-if="activeTab === 'schedules'" class="source-view__schedules-section">
             <div class="source-view__section-header">
               <h2>{{ t('source.schedules') }}</h2>
               <InkButton
@@ -391,9 +420,9 @@ async function onDeleteSource() {
                     :text="t('source.runNow')"
                     theme="subtle"
                     size="sm"
-                    :is-loading="cronAction?.id === cron.id && cronAction.kind === 'run'"
-                    :disabled="busy && cronAction?.id !== cron.id"
-                    @click="onRunCron(cron)"
+                    :is-loading="pending?.kind === 'run' && activeCron?.id === cron.id"
+                    :disabled="busy && activeCron?.id !== cron.id"
+                    @click="changeCron({ kind: 'run', cron })"
                   />
                   <InkButton
                     :text="t('source.delete')"
@@ -409,22 +438,15 @@ async function onDeleteSource() {
               {{ cronError }}
             </p>
           </div>
-        </section>
 
-        <section
-          v-if="activeTab === 'jobs'"
-          class="source-view__tab-panel"
-          role="tabpanel"
-          :aria-labelledby="getTabId('jobs')"
-        >
-          <div class="source-view__jobs-section">
+          <div v-if="activeTab === 'jobs'" class="source-view__jobs-section">
             <div class="source-view__section-header">
               <h2>{{ t('source.jobs') }}</h2>
               <InkButton
                 :text="t('source.newJob')"
                 theme="subtle"
                 size="sm"
-                :disabled="busy || !sourceTypeFull"
+                :disabled="busy || !source.type"
                 @click="onNewJob"
               />
             </div>
@@ -458,7 +480,7 @@ async function onDeleteSource() {
       :title="t('source.deleteConfirmTitle')"
       :confirm-text="t('source.delete')"
       :cancel-text="t('common.cancel')"
-      :is-loading="sourceDeleting"
+      :is-loading="pending?.kind === 'delete'"
       @confirm="onDeleteSource"
     >
       <p>{{ t('source.deleteConfirmMessage') }}</p>
@@ -499,7 +521,11 @@ async function onDeleteSource() {
       </InkForm>
     </InkPopup>
 
-    <InkPopup v-model:open="newCronOpen" :title="t('source.addSchedule')" @close="onCloseCron">
+    <InkPopup
+      :open="newCronOpen"
+      :title="t('source.addSchedule')"
+      @update:open="!$event && onCloseCron()"
+    >
       <InkForm @submit="onCreateCron">
         <InkInput
           v-model="cronSchedule"
@@ -513,7 +539,7 @@ async function onDeleteSource() {
             :text="t('source.addSchedule')"
             theme="primary"
             native-type="submit"
-            :is-loading="cronSaving"
+            :is-loading="pending?.kind === 'schedule'"
             :disabled="busy"
           />
         </div>
@@ -523,9 +549,10 @@ async function onDeleteSource() {
     <InkDialog
       :model-value="cronToDelete !== null"
       :title="t('source.deleteSchedule')"
+      :is-loading="pending?.kind === 'unschedule'"
       :confirm-text="t('source.delete')"
       :cancel-text="t('common.cancel')"
-      @confirm="onDeleteCron"
+      @confirm="cronToDelete && changeCron({ kind: 'unschedule', cron: cronToDelete })"
       @update:model-value="cronToDelete = null"
     >
       <p>{{ t('source.deleteScheduleMessage') }}</p>
