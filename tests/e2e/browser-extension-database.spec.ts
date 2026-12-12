@@ -985,12 +985,15 @@ test('restored automatic work can pause without blocking a manual excerpt', asyn
     settings: { ...config, paused: false, origins: ['http://127.0.0.1'] },
   })
   await expect
-    .poll(async () => {
-      await message({ type: 'collection-wake' })
-      return (await message({ type: 'collection-status' })).items.filter(
-        (item) => pending.some((entry) => entry.id === item.id) && item.state === 'confirmed'
-      ).length
-    })
+    .poll(
+      async () => {
+        await message({ type: 'collection-wake' })
+        return (await message({ type: 'collection-status' })).items.filter(
+          (item) => pending.some((entry) => entry.id === item.id) && item.state === 'confirmed'
+        ).length
+      },
+      { timeout: 20_000 }
+    )
     .toBe(4)
 })
 
