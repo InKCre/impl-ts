@@ -92,8 +92,8 @@ void test('short pages follow has_more, unavailable placeholders preserve unknow
   assert.equal(value.items[1]!.membership.availability, 'unavailable')
   assert.equal(value.items[1]!.membership.page_number, 2)
   assert.equal(value.items[1]!.membership.position_in_page, 1)
-  const record = favoriteGraph(account, value).records.find((entry) => entry.key === 'video:12')!
-  assert.equal(Object.hasOwn(record.content, 'title'), false)
+  const record = favoriteGraph(account, value).records.get('video:12')!
+  assert.equal(Object.hasOwn(record.record, 'title'), false)
   assert.throws(() => page([], true), /分页为空/)
   assert.throws(
     () => parseFavoritePage({ code: -101, message: '账号未登录' }, account.mid, '900123', 1),
@@ -105,28 +105,27 @@ void test('short pages follow has_more, unavailable placeholders preserve unknow
   )
 })
 
-void test('a shared video has one identity and separate stable membership records in each folder', () => {
-  const sharedUploader = favoriteGraph(account, page([11, 12], false))
-  assert.equal(sharedUploader.records.length, 7)
-  assert.equal(
-    new Set(sharedUploader.records.map((entry) => entry.key)).size,
-    sharedUploader.records.length
+void test('a page merges known fields per video and retains each uploader only once', () => {
+  const graph = favoriteGraph(account, page([11, 12], false))
+  assert.equal(graph.records.size, 5)
+  assert.equal(graph.memberships.size, 2)
+  assert.equal(graph.owner, 'user:1001')
+  assert.equal(graph.folder, 'folder:900123')
+  assert.deepEqual(graph.authors, [
+    { video: 'video:11', user: 'user:2002' },
+    { video: 'video:12', user: 'user:2002' },
+  ])
+  const repeated = favoriteGraph(
+    account,
+    page([11, 11], false, 1, {
+      medias: [media(11), media(11, { title: '已失效视频', attr: 1 })],
+    })
   )
-  const first = favoriteGraph(account, page([11], false))
-  const secondPage = { ...page([11], false), folder: { ...page([11], false).folder, id: '900124' } }
-  const second = favoriteGraph(account, secondPage)
-  assert.equal(
-    first.records.find((entry) => entry.resolver.endsWith('.video.v1'))!.key,
-    second.records.find((entry) => entry.resolver.endsWith('.video.v1'))!.key
-  )
-  assert.notEqual(
-    first.records.find((entry) => entry.resolver.endsWith('.membership.v1'))!.key,
-    second.records.find((entry) => entry.resolver.endsWith('.membership.v1'))!.key
-  )
-  assert.deepEqual(
-    first.relations.map((entry) => entry.content),
-    ['owns', 'contains', 'item', 'author']
-  )
+  assert.equal(repeated.authors.length, 1)
+  assert.equal(repeated.memberships.get('video:11')?.availability, 'unavailable')
+  const video = repeated.records.get('video:11')
+  assert.ok(video?.kind === 'video')
+  assert.equal(video.record.title, '视频 11')
 })
 
 void test('optional malformed uploader and time do not discard an identified video', () => {

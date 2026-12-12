@@ -242,6 +242,29 @@ void test('ordinary pretty-printed JSON from another Peer is reused and repeat c
   savedGraph(database, value)
 })
 
+void test('two folders share a video and keep separate membership links on replay', async (context) => {
+  const database = new Database()
+  attach(context, database)
+  const value = source()
+  database.rows.sources.push(structuredClone(value) as unknown as Row)
+  for (const id of ['900123', '900124', '900123', '900124']) {
+    const graph = favoriteGraph(account, { ...page(), folder: { id } })
+    await new BilibiliRepository().reconcilePage(value, graph, next(value))
+  }
+  const links = (content: string) =>
+    database.rows.relations.filter((row) => row.content === content)
+  assert.equal(links('owns').length, 2)
+  assert.equal(links('author').length, 1)
+  assert.equal(links('contains').length, 2)
+  assert.equal(new Set(links('contains').map((row) => row.from_)).size, 2)
+  assert.equal(new Set(links('contains').map((row) => row.to_)).size, 2)
+  assert.deepEqual(
+    links('contains').map((row) => row.to_),
+    links('item').map((row) => row.from_)
+  )
+  assert.equal(new Set(links('item').map((row) => row.to_)).size, 1)
+})
+
 void test('an existing membership for another video is never reused', async (context) => {
   const database = new Database()
   attach(context, database)

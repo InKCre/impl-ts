@@ -1,50 +1,55 @@
-import { resolverTypes, type User } from './schema.ts'
 import type { FavoritePage } from './normalize.ts'
+import {
+  NativeIdSchema,
+  resolverTypes,
+  type BilibiliRecord,
+  type Membership,
+  type User,
+} from './schema.ts'
 
-export interface GraphRecord {
-  key: string
-  resolver: string
-  content: Record<string, unknown>
-}
-export interface GraphRelation {
-  from_key: string
-  to_key: string
-  content: string
-}
-export interface SourceGraphBatch {
-  records: GraphRecord[]
-  relations: GraphRelation[]
+type FavoriteRecord = Exclude<BilibiliRecord, { kind: 'membership' }>
+
+const identities = new Map<string, [FavoriteRecord['kind'], string]>([
+  [resolverTypes.user, ['user', 'mid']],
+  [resolverTypes.folder, ['folder', 'id']],
+  [resolverTypes.video, ['video', 'aid']],
+])
+
+export function nativeKey(resolver: string, content: Record<string, unknown>): string | null {
+  const identity = identities.get(resolver)
+  if (!identity) return null
+  const [kind, field] = identity
+  const id = NativeIdSchema.safeParse(content[field])
+  return id.success ? `${kind}:${id.data}` : null
 }
 
-function knownFields(value: object): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined))
+function merge<T extends object>(current: T, previous?: object): T {
+  const fields = { ...current }
+  for (const key in fields) if (fields[key] === undefined) delete fields[key]
+  return { ...previous, ...fields }
 }
 
-export function favoriteGraph(account: User, page: FavoritePage): SourceGraphBatch {
-  const records = new Map<string, GraphRecord>()
-  const relations = new Map<string, GraphRelation>()
-  function record(key: string, resolver: string, value: object) {
-    const existing = records.get(key)
-    records.set(key, { key, resolver, content: { ...existing?.content, ...knownFields(value) } })
+export function favoriteGraph(account: User, page: FavoritePage) {
+  const records = new Map<string, FavoriteRecord>()
+  const memberships = new Map<string, Membership>()
+  const authors = new Map<string, { video: string; user: string }>()
+  function add(value: FavoriteRecord) {
+    const key = nativeKey(resolverTypes[value.kind], value.record)
+    if (!key) throw new Error('B 站对象缺少可确认的原生身份。')
+    value.record = merge(value.record, records.get(key)?.record)
+    records.set(key, value)
+    return key
   }
-  function relate(from_key: string, to_key: string, content: string) {
-    relations.set(JSON.stringify([from_key, to_key, content]), { from_key, to_key, content })
-  }
-  record(`user:${account.mid}`, resolverTypes.user, account)
-  record(`user:${page.owner.mid}`, resolverTypes.user, page.owner)
-  record(`folder:${page.folder.id}`, resolverTypes.folder, page.folder)
-  relate(`user:${account.mid}`, `folder:${page.folder.id}`, 'owns')
+  const owner = add({ kind: 'user', record: account })
+  add({ kind: 'user', record: page.owner })
+  const folder = add({ kind: 'folder', record: page.folder })
   for (const item of page.items) {
-    const video = `video:${item.video.aid}`
-    const membership = `membership:${page.folder.id}:${item.video.aid}`
-    record(video, resolverTypes.video, item.video)
-    record(membership, resolverTypes.membership, item.membership)
-    relate(`folder:${page.folder.id}`, membership, 'contains')
-    relate(membership, video, 'item')
+    const video = add({ kind: 'video', record: item.video })
+    memberships.set(video, merge(item.membership, memberships.get(video)))
     if (item.uploader) {
-      record(`user:${item.uploader.mid}`, resolverTypes.user, item.uploader)
-      relate(video, `user:${item.uploader.mid}`, 'author')
+      const user = add({ kind: 'user', record: item.uploader })
+      authors.set(`${video}:${user}`, { video, user })
     }
   }
-  return { records: [...records.values()], relations: [...relations.values()] }
+  return { records, owner, folder, memberships, authors: [...authors.values()] }
 }
