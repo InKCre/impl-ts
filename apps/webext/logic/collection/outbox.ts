@@ -4,7 +4,7 @@ import {
   allowsAutomatic,
   connection,
   type OutboxItem,
-  importState,
+  importRequestActive,
   outbox,
   outboxItem,
   settings,
@@ -24,9 +24,18 @@ function priority(item: OutboxItem) {
   return item.automatic ? 2 : item.importId ? 1 : 0
 }
 
-export async function retryBlocked(item: OutboxItem | undefined) {
+export async function retryBlocked(
+  item: OutboxItem | undefined,
+  scope: 'single' | 'resume' = 'single'
+) {
   // A previous attempt may already have written part of the material.
-  if (item?.state === 'blocked') await updateOutbox({ ...item, state: 'sending', error: undefined })
+  if (item?.state === 'blocked')
+    await updateOutbox({
+      ...item,
+      state: 'sending',
+      manualRetry: scope === 'single' && item.importId ? true : undefined,
+      error: undefined,
+    })
 }
 
 export async function deliverBatch(attempted: Set<string>): Promise<number> {
@@ -44,7 +53,12 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
         if (!allowsAutomatic(await settings(), item.url)) return false
         if (!(await hasSitePermission(item.url))) return false
       }
-      if (item.importId && (await importState(item.importId)) !== 'running') return false
+      if (
+        item.importId &&
+        !item.manualRetry &&
+        !(await importRequestActive(item.importId, item.id))
+      )
+        return false
       if (item.state === 'pending') await updateOutbox({ ...item, state: 'sending' })
       return true
     })
@@ -53,7 +67,7 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
     attempted.add(item.id)
     try {
       const target = await connection(item.connectionId)
-      const { command, error: _error, ...entry } = item
+      const { command, error: _error, manualRetry: _retry, ...entry } = item
       const receipt = await materialClient(target).submit(command)
       if (receipt.request_id !== item.id || receipt.mode !== command.mode)
         throw new Error('提交回执与本机请求不匹配。')
@@ -68,6 +82,7 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
         updateOutbox({
           ...item,
           state: blocked ? 'blocked' : 'sending',
+          manualRetry: blocked ? undefined : item.manualRetry,
           error: error instanceof Error ? error.message : String(error),
         })
       )

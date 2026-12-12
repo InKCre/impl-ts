@@ -43,6 +43,7 @@ export const OutboxItemSchema = z
     Entry.extend({
       state: z.enum(['pending', 'sending', 'blocked']),
       command: SubmitMaterialSchema,
+      manualRetry: z.literal(true).optional(),
       error: z.string().optional(),
     }),
     Entry.extend({
@@ -163,8 +164,10 @@ export async function updateOutbox(item: OutboxItem): Promise<void> {
 export const ImportStatus = z.object({
   state: z.enum(['preview', 'running', 'paused', 'completed']),
 })
-export async function importState(id: string) {
-  return ImportStatus.optional().parse(await readLocal('imports', id))?.state
+const ImportRequest = ImportStatus.extend({ requestId: z.uuid().optional() }).optional()
+export async function importRequestActive(id: string, requestId: string) {
+  const run = ImportRequest.parse(await readLocal('imports', id))
+  return run?.state === 'running' && run.requestId === requestId
 }
 export function allowsAutomatic(config: CollectionSettings, url: string): boolean {
   const origin = new URL(url).origin

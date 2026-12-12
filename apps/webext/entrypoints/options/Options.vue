@@ -150,12 +150,8 @@ async function controlImport(
   run: CollectionStatus['imports'][number],
   command: 'start' | 'pause' | 'resume' | 'retry'
 ) {
-  if (
-    command !== 'pause' &&
-    run.fetchContent &&
-    run.origins.length &&
-    !(await requestSites(run.origins))
-  )
+  const origins = command === 'retry' ? run.retryOrigins : run.origins
+  if (command !== 'pause' && run.fetchContent && origins.length && !(await requestSites(origins)))
     throw new Error('未取得原站访问权限。也可以重新预览并选择只导入记录。')
   await collectionMessage({ type: 'collection-control-import', id: run.id, action: command })
 }

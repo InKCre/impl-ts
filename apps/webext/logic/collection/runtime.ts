@@ -174,6 +174,7 @@ export async function collectionStatus() {
     failures: failures.slice(0, 20),
     sample: remaining.slice(0, 50),
     origins: [...new Set(remaining.map((item) => new URL(item.url).origin))],
+    retryOrigins: [...new Set(failures.map(({ item }) => new URL(item.url).origin))],
   }))
   const raw = await readLegacyValue('tasks')
   let legacyTasks: { id: string; state: string; text: string; url: string }[] = []
@@ -285,12 +286,7 @@ const pageHandlers = {
   },
   async 'collection-retry'(message: Payload) {
     const id = z.uuid().parse(message.id)
-    await coordinate(async () => {
-      const item = await outboxItem(id)
-      if (item?.state !== 'blocked') return
-      if (item.importId) await changeImport(item.importId, 'resume')
-      else await retryBlocked(item)
-    })
+    await coordinate(async () => retryBlocked(await outboxItem(id)))
     void wakeWork()
   },
   'collection-preview-import'(message: Payload) {
