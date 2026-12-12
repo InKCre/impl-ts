@@ -1,5 +1,5 @@
-import { readFile, readdir } from 'node:fs/promises'
-import { repoRoot, filesUnder, readJson, exists } from './contract-files.mjs'
+import { readFile } from 'node:fs/promises'
+import { repoRoot, extensionPackages, filesUnder, readJson, exists } from './contract-files.mjs'
 import { inspectBrowserRuntimeSource } from './browser-runtime-contract.mjs'
 
 const jsonOutput = process.argv.includes('--json')
@@ -78,7 +78,7 @@ for (const path of [
   }
 }
 
-const extensions = await readdir(`${repoRoot}/extensions`, { withFileTypes: true })
+const extensions = await extensionPackages()
 const sourceRoots = [
   'packages/core/src',
   'packages/ext-dev-utils/src',
@@ -86,9 +86,7 @@ const sourceRoots = [
   'apps/webext/components',
   'apps/webext/entrypoints',
   'apps/webext/logic',
-  ...extensions
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-    .map((entry) => `extensions/${entry.name}/src`),
+  ...extensions.map(({ directory }) => `extensions/${directory}/src`),
 ]
 for (const path of (await Promise.all(sourceRoots.map(filesUnder))).flat()) {
   if (!/\.(?:js|mjs|ts|tsx|vue)$/.test(path) || /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(path))
@@ -238,7 +236,7 @@ for (const path of ['apps/web/vite.config.ts', 'extensions/remote.ts']) {
     'createUiSourceAliases',
     'isPathInside',
     'uiSourceDedupe',
-    ...(path.startsWith('apps/') ? ['searchForWorkspaceRoot'] : []),
+    'searchForWorkspaceRoot',
   ]) {
     if (!config.includes(required)) {
       errors.push(`${path} is missing UI source contract "${required}"`)
@@ -249,12 +247,12 @@ for (const path of ['apps/web/vite.config.ts', 'extensions/remote.ts']) {
   }
 }
 
-for (const name of ['bilibili', 'github', 'mail', 'twitter']) {
+for (const { directory: name } of extensions) {
   const path = `extensions/${name}/vite.config.ts`
   const config = await readFile(`${repoRoot}/${path}`, 'utf8')
   if (config.includes('/Volumes/') || config.includes('/Users/'))
     errors.push(`${path} must not persist a machine-specific UI source path`)
-  if (!config.includes('componentStyles(') || !config.includes('searchForWorkspaceRoot('))
+  if (!config.includes("from '../remote'") || !config.includes('export default remote('))
     errors.push(`${path} must use the shared UI source configuration`)
 }
 

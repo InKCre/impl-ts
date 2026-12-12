@@ -179,7 +179,7 @@ async function loadInstallRelease(): Promise<void> {
     install.value = { phase: 'loading', release }
     await peersReady
     if (request !== releaseRequest) return
-    const supportsWeb = !('repository' in result) || isCompatibleWithCurrentWebSdk(result)
+    const supportsWeb = isCompatibleWithCurrentWebSdk(result)
     const options = await Promise.all(
       availablePeers.value.map(async (peer) => {
         if (peer.id === currentPeerId && !supportsWeb) return null

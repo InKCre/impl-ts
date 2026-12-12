@@ -17,6 +17,21 @@ export async function readJson(path) {
   return JSON.parse(await readFile(join(repoRoot, path), 'utf8'))
 }
 
+export async function extensionPackages(workspace = repoRoot) {
+  const extensions = join(workspace, 'extensions')
+  const packages = []
+  for (const entry of await readdir(extensions, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    try {
+      const file = join(extensions, entry.name, 'package.json')
+      packages.push({ directory: entry.name, manifest: JSON.parse(await readFile(file, 'utf8')) })
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+  return packages
+}
+
 export async function filesUnder(directory) {
   const entries = await readdir(join(repoRoot, directory), { recursive: true, withFileTypes: true })
   return entries

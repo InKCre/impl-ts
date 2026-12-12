@@ -1,7 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { access, readFile, readdir, realpath } from 'node:fs/promises'
+import { access, readFile, realpath } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
-import { repoRoot, exists, filesUnder, readJson, hasCoreEntry } from './contract-files.mjs'
+import {
+  repoRoot,
+  exists,
+  filesUnder,
+  readJson,
+  extensionPackages,
+  hasCoreEntry,
+} from './contract-files.mjs'
 import { checkBrowserSources, checkBrowserBuild } from './browser-runtime-contract.mjs'
 import { inspectNativeModuleFederation } from './verify-native-extension-distribution.mjs'
 
@@ -29,41 +36,26 @@ await Promise.all(
     'apps/webext/.output/chrome-mv3/content-scripts/collection.js',
     'apps/webext/.output/chrome-mv3/options.html',
     'apps/webext/.output/chrome-mv3/popup.html',
-    'extensions/github/dist/web/remoteEntry.js',
-    'extensions/bilibili/dist/web/remoteEntry.js',
-    'extensions/caldav/dist/web/remoteEntry.js',
-    'extensions/local-files/dist/web/remoteEntry.js',
-    'extensions/mail/dist/web/remoteEntry.js',
-    'extensions/memos/dist/web/remoteEntry.js',
-    'extensions/twitter/dist/web/remoteEntry.js',
   ].map((path) => requireFile(`${repoRoot}/${path}`))
 )
 
-for (const entry of await readdir(`${repoRoot}/extensions`, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue
-  const directory = `${repoRoot}/extensions/${entry.name}`
-  let metadata
-  try {
-    metadata = await readJson(`extensions/${entry.name}/package.json`)
-  } catch (error) {
-    if (error.code === 'ENOENT') continue
-    throw error
-  }
-  if (!metadata.inkcre?.module_federation) continue
+for (const { directory: name, manifest } of await extensionPackages()) {
+  const directory = `${repoRoot}/extensions/${name}`
+  await requireFile(`${directory}/dist/web/remoteEntry.js`)
   try {
     await inspectNativeModuleFederation({
       packagePath: `${directory}/package.json`,
       corePackagePath: `${coreRoot}/package.json`,
       artifactDirectory: `${directory}/dist/web`,
     })
-    if (entry.name === 'twitter') {
-      const manifest = await readJson(`extensions/${entry.name}/dist/web/mf-manifest.json`)
-      if (!manifest.shared?.some((shared) => shared.name === '@inkcre/ui-web')) {
+    if (name === 'twitter') {
+      const federation = await readJson(`extensions/${name}/dist/web/mf-manifest.json`)
+      if (!federation.shared?.some((shared) => shared.name === '@inkcre/ui-web')) {
         errors.push('Twitter UI components must share @inkcre/ui-web with the Host')
       }
     }
   } catch (error) {
-    errors.push(`${metadata.name} native distribution inspection failed: ${error.message}`)
+    errors.push(`${manifest.name} native distribution inspection failed: ${error.message}`)
   }
 }
 

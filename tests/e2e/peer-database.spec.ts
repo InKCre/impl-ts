@@ -804,25 +804,37 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const peerIds = [crypto.randomUUID(), crypto.randomUUID()]
   const browserId = '00000000-0000-4000-8000-000000000001'
-  await page.route(
-    '**/v2/extensions/e2e/handoff/distributions/module_federation/releases/1.0.0',
-    (route) =>
-      route.fulfill({
-        headers: { 'Access-Control-Allow-Origin': '*' },
-        json: {
-          name: extensionName,
-          nickname: 'Handoff check',
-          version: '1.0.0',
-          distribution: 'module_federation',
-          state: 'published',
-          python: null,
-          module_federation: {
-            host_sdk: '@inkcre/core',
-            host_sdk_version: '>=0.2.0 <1.0.0',
-            manifest_url: '/extensions/e2e/handoff/1.0.0/module-federation/mf-manifest.json',
-          },
-        },
-      })
+  const release = (version: string, range = '>=0.2.0, <1.0.0') => ({
+    name: extensionName,
+    nickname: 'Handoff check',
+    version,
+    distribution: 'module_federation',
+    state: 'published',
+    python: null,
+    module_federation: {
+      host_sdk: '@inkcre/core',
+      host_sdk_version: range,
+      manifest_url: `/extensions/e2e/handoff/${version}/module-federation/mf-manifest.json`,
+    },
+  })
+  const catalog = '**/v2/extensions/e2e/handoff/distributions/module_federation'
+  const releases = [
+    release('1.0.0'),
+    release('2.0.0'),
+    release('2.1.0-beta.1'),
+    release('3.0.0', '>=99.0.0'),
+  ]
+  await page.route(catalog + '/releases/1.0.0', (route) =>
+    route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: releases[0],
+    })
+  )
+  await page.route(catalog, (route) =>
+    route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { name: extensionName, nickname: 'Handoff check', releases },
+    })
   )
   const readPins = async () => {
     const response = await fetch(`${endpoint}&select=installations`, { headers })
@@ -859,6 +871,16 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
         source_repository: null,
       },
     })
+    await page.getByRole('button', { name: 'Change Version', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Change Exact Extension Version' })
+    const version = picker.getByRole('combobox', { name: 'Version' })
+    await expect(version).toHaveText('1.0.0')
+    await version.click()
+    await expect(page.getByText('3.0.0', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('2.1.0-beta.1', { exact: true })).toBeVisible()
+    await page.getByText('2.0.0 (recommended)', { exact: true }).click()
+    await picker.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect((await readPins())[browserId].version).toBe('1.0.0')
     const seeded = await fetch(endpoint, {
       method: 'PATCH',
       headers,

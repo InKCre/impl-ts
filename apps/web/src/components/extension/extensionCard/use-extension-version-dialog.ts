@@ -85,22 +85,25 @@ export function useExtensionVersionDialog(options: {
       const releases = source
         ? (await listGitHubExtensionReleases(source)).filter(
             (release) =>
-              release.name === data.extension.name &&
-              release.distribution === distribution &&
-              (peerId !== data.currentPeerId || isCompatibleWithCurrentWebSdk(release))
+              release.name === data.extension.name && release.distribution === distribution
           )
         : await readPublished(distribution)
       if (request !== versionRequest) return
-      const versions = releases.map(({ version }) => version)
-      versionOptions.value = versions.map((value) => ({ label: value, value }))
-      const pinned =
-        source || previous?.distribution === distribution ? previous?.version : undefined
+      const local = peerId === data.currentPeerId
+      const choices = local ? releases.filter(isCompatibleWithCurrentWebSdk) : releases
+      const versions = choices.map(({ version }) => version)
+      const stable = versions.find((version) => !version.includes('-'))
+      versionOptions.value = versions.map((value) => ({
+        value,
+        label:
+          local && value === stable ? t('extension.recommendedVersion', { version: value }) : value,
+      }))
+      const pinned = previous?.distribution === distribution ? previous.version : undefined
       versionModel.value =
-        versions.find((version) => version === pinned) ??
-        versions.find((version) => !version.includes('-')) ??
-        versions[0] ??
-        ''
-      if (!source && !versions.length) {
+        versions.find((version) => version === pinned) ?? stable ?? versions[0] ?? ''
+      if (releases.length && !versions.length)
+        versionError.value = t('extension.noCompatibleVersion')
+      if (!source && !releases.length) {
         const other = distribution === 'python' ? 'module_federation' : 'python'
         if (runtime.publishedFormats[other] === undefined) await readPublished(other)
       }

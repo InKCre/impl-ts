@@ -8,7 +8,7 @@ import {
   ExtensionRegistryOriginResolver,
   DEFAULT_EXTENSION_REGISTRY_ORIGIN,
   getGitHubExtensionRelease,
-  supportsGitHubExtensionSdk,
+  type GitHubExtensionRelease,
   localStorageAdapter,
   registerCoreResolvers,
   TextResolver,
@@ -30,12 +30,14 @@ import {
   type ExtensionModule,
   type ExtensionSetupContribution,
 } from '@inkcre/core'
+import { satisfies } from 'semver'
 import { createInstance } from '@module-federation/runtime'
 import {
   ExtensionManager,
   RegistryReleaseReader,
   HostSdkCompatibilityError,
   type WebExtensionModule,
+  type ReleaseRecord,
 } from '@inkcre/extension-runtime-web'
 import * as InKCreCore from '@inkcre/core'
 import * as InKCreUi from '@inkcre/ui-web'
@@ -234,9 +236,13 @@ export function getExtensionRegistry(): RegistryReleaseReader {
 }
 
 export function isCompatibleWithCurrentWebSdk(
-  release: Parameters<typeof supportsGitHubExtensionSdk>[0]
+  release: GitHubExtensionRelease | ReleaseRecord
 ): boolean {
-  return supportsGitHubExtensionSdk(release, '@inkcre/core', corePackageJson.version)
+  const target = 'descriptor' in release ? release.descriptor : release.module_federation
+  return (
+    target?.host_sdk === '@inkcre/core' &&
+    satisfies(corePackageJson.version, target.host_sdk_version.replace(/,/g, ' '))
+  )
 }
 
 export function getExtensionRegistryOrigin(): Promise<string> {
