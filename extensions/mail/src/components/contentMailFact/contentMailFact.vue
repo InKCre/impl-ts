@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import type { MailFact } from '../../schema'
 import type { SolvedContentRendererProps } from '@inkcre/core'
 
-const props = defineProps<SolvedContentRendererProps<Record<string, unknown>>>()
-const title = computed(
-  () => props.solvedContent.address || props.solvedContent.name || 'Mail record'
-)
+const props = defineProps<SolvedContentRendererProps<MailFact> & { preview?: boolean }>()
+const title = computed(() => {
+  const fact = props.solvedContent
+  return ('address' in fact ? fact.address : fact.name) || 'Mail record'
+})
 const details = computed(() =>
   Object.entries(props.solvedContent).filter(
     ([key, value]) =>
@@ -18,10 +20,12 @@ const details = computed(() =>
 </script>
 
 <template>
-  <article class="mail-fact">
+  <article :class="preview ? 'mail-fact-preview' : 'mail-fact'">
     <strong>{{ title }}</strong>
-    <p v-if="solvedContent.description">{{ solvedContent.description }}</p>
-    <dl v-if="details.length">
+    <p v-if="'description' in solvedContent && solvedContent.description">
+      {{ solvedContent.description }}
+    </p>
+    <dl v-if="!preview && details.length">
       <template v-for="[name, value] in details" :key="name">
         <dt>{{ name.replace(/_/g, ' ') }}</dt>
         <dd>{{ Array.isArray(value) ? value.join(', ') : value }}</dd>
@@ -31,7 +35,8 @@ const details = computed(() =>
 </template>
 
 <style scoped lang="scss">
-.mail-fact {
+.mail-fact,
+.mail-fact-preview {
   display: grid;
   gap: sys-var(space, sm);
   min-width: 0;
@@ -59,6 +64,19 @@ const details = computed(() =>
   dd {
     margin: 0;
     @include apply-font(body-md);
+  }
+}
+.mail-fact-preview {
+  strong,
+  p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  p {
+    -webkit-line-clamp: 3;
+    @include apply-font(body-sm);
   }
 }
 </style>

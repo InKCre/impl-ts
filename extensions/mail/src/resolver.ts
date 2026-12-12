@@ -40,7 +40,7 @@ import {
   ComponentRelationSchema,
   ContainsRelationSchema,
   EmbeddedReferenceRelationSchema,
-  ParticipantRelationSchema,
+  OutgoingRelationSchema,
   parseJson,
   type CanonicalEmailAddress,
   type CanonicalMailFlag,
@@ -75,14 +75,20 @@ function parseRelation(content: string): unknown {
   }
 }
 
-async function relatedBlocks(relations: Relation[], focal: number): Promise<Map<number, Block>> {
-  const refs = new Set(
-    relations.map((relation) => (relation.from_ === focal ? relation.to_ : relation.from_))
-  )
-  const blocks = await Promise.all([...refs].map((ref) => Block.find(ref)))
-  return new Map(
-    blocks.filter((block): block is Block => block !== null).map((block) => [block.id, block])
-  )
+async function blocksById(ids: Iterable<number>): Promise<Map<number, Block>> {
+  const refs = [...new Set(ids)]
+  const blocks = new Map<number, Block>()
+  // Bound the size of PostgREST's id=in.(...) URL even for long publication histories.
+  const batchSize = 100
+  for (let start = 0; start < refs.length; start += batchSize) {
+    const batch = await Block.getMany(refs.slice(start, start + batchSize))
+    for (const block of batch) blocks.set(block.id, block)
+  }
+  return blocks
+}
+
+function emailRecord(block: Block) {
+  return { block, solvedContent: CanonicalEmailSchema.parse(parseJson(block.content)) }
 }
 
 async function emailRecallTarget(
@@ -153,7 +159,9 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
     const root = CanonicalEmailSchema.parse(parseJson(await this.getRawContent(options)))
     const relations = await this.getRelations({ refresh: options.refresh })
-    const blocks = await relatedBlocks(relations, this.block.id)
+    const blocks = await blocksById(
+      relations.map((r) => (r.from_ === this.block.id ? r.to_ : r.from_))
+    )
     const result: SolvedEmail = {
       root,
       bodies: [],
@@ -173,45 +181,25 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       if (!related) continue
 
       if (outgoing) {
-        const component = ComponentRelationSchema.safeParse(parseRelation(relation.content))
-        if (component.success && component.data.role === 'body') {
+        const data = OutgoingRelationSchema.safeParse(parseRelation(relation.content)).data
+        if (data?.role === 'body') {
           if (!HTML_BODIES.has(related.resolver) && !TEXT_BODIES.has(related.resolver)) continue
-          result.bodies.push({
-            ...(await solveBlock<string>(related, options)),
-            relation: component.data,
-          })
-          continue
-        }
-        if (component.success && component.data.role !== 'body') {
+          result.bodies.push({ ...(await solveBlock<string>(related, options)), relation: data })
+        } else if (data && 'part_id' in data) {
           if (related.resolver !== MailMimePartResolver.type) continue
           result.mimeParts.push({
             ...(await solveBlock<SolvedMimePart>(related, options)),
-            relation: component.data,
+            relation: data,
           })
-          continue
-        }
-
-        const participant = ParticipantRelationSchema.safeParse(parseRelation(relation.content))
-        if (participant.success && related.resolver === EmailAddressResolver.type) {
+        } else if (data && related.resolver === EmailAddressResolver.type) {
           result.participants.push({
-            relation: participant.data,
+            relation: data,
             address: await solveBlock<CanonicalEmailAddress>(related, options),
           })
-          continue
-        }
-        if (related.resolver === EmailResolver.type && relation.content.startsWith('parent:')) {
-          result.parents.push({
-            block: related,
-            solvedContent: CanonicalEmailSchema.parse(parseJson(related.content)),
-          })
-        } else if (
-          related.resolver === EmailResolver.type &&
-          relation.content.startsWith('reference:')
-        ) {
-          result.references.push({
-            block: related,
-            solvedContent: CanonicalEmailSchema.parse(parseJson(related.content)),
-          })
+        } else if (related.resolver === EmailResolver.type) {
+          if (relation.content.startsWith('parent:')) result.parents.push(emailRecord(related))
+          if (relation.content.startsWith('reference:'))
+            result.references.push(emailRecord(related))
         }
         continue
       }
@@ -296,16 +284,13 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
           ids.add(relation.to_)
       }
     }
-    const emails = await Promise.all([...ids].map((id) => Block.find(id)))
-    return {
-      root,
-      emails: emails
-        .filter((block): block is Block => block !== null && block.resolver === EmailResolver.type)
-        .map((block) => ({
-          block,
-          solvedContent: CanonicalEmailSchema.parse(parseJson(block.content)),
-        })),
+    const blocks = await blocksById(ids)
+    const emails: SolvedMailingList['emails'] = []
+    for (const id of ids) {
+      const block = blocks.get(id)
+      if (block?.resolver === EmailResolver.type) emails.push(emailRecord(block))
     }
+    return { root, emails }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
@@ -351,6 +336,8 @@ export class NewsletterTextResolver extends Resolver<string, string> {
 }
 
 abstract class JsonMailResolver<Content> extends Resolver<string, Content> {
+  static readonly previewRenderer = markRaw(ContentMailFactPreview)
+  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   abstract readonly schema: { parse(value: unknown): Content }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<Content> {
@@ -364,22 +351,16 @@ abstract class JsonMailResolver<Content> extends Resolver<string, Content> {
 
 export class MailboxResolver extends JsonMailResolver<CanonicalMailbox> {
   static readonly type = 'extensions.mail.mailbox.v1'
-  static readonly previewRenderer = markRaw(ContentMailFactPreview)
-  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   readonly schema = CanonicalMailboxSchema
 }
 
 export class EmailAddressResolver extends JsonMailResolver<CanonicalEmailAddress> {
   static readonly type = 'extensions.mail.email_address.v1'
-  static readonly previewRenderer = markRaw(ContentMailFactPreview)
-  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   readonly schema = CanonicalEmailAddressSchema
 }
 
 export class MailFlagResolver extends JsonMailResolver<CanonicalMailFlag> {
   static readonly type = 'extensions.mail.flag.v1'
-  static readonly previewRenderer = markRaw(ContentMailFactPreview)
-  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   readonly schema = CanonicalMailFlagSchema
 }
 

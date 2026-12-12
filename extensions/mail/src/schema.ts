@@ -31,6 +31,8 @@ export const CanonicalMailFlagSchema = z.strictObject({
 })
 export type CanonicalMailFlag = z.infer<typeof CanonicalMailFlagSchema>
 
+export type MailFact = CanonicalMailbox | CanonicalEmailAddress | CanonicalMailFlag
+
 export const CanonicalMimePartSchema = z.strictObject({
   media_type: z.string(),
   charset: z.string().nullable().default(null),
@@ -56,6 +58,11 @@ export const ParticipantRelationSchema = z.strictObject({
   display_name: z.string().nullable().default(null),
 })
 export type ParticipantRelation = z.infer<typeof ParticipantRelationSchema>
+
+export const OutgoingRelationSchema = z.discriminatedUnion('role', [
+  ComponentRelationSchema,
+  ParticipantRelationSchema,
+])
 
 export const ContainsRelationSchema = z.strictObject({
   type: z.literal('contains'),
