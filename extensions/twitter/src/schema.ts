@@ -6,15 +6,12 @@ export const IdSchema = z.string().regex(/^[1-9]\d*$/)
 export type Id = z.infer<typeof IdSchema>
 
 export const InstantSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
-export type Instant = z.infer<typeof InstantSchema>
 
 export const RangeSchema = z
   .tuple([count, count])
   .refine(([start, end]) => end >= start, 'range end before start')
-export type Range = z.infer<typeof RangeSchema>
 
 export const RectSchema = z.tuple([count, count, count, count])
-export type Rect = z.infer<typeof RectSchema>
 
 export const EntitySchema = z.discriminatedUnion('type', [
   strictObject({ type: z.literal('url'), range: RangeSchema, expanded: z.string() }),
@@ -34,7 +31,6 @@ export const TextStyleSchema = strictObject({
   range: RangeSchema,
   styles: z.array(z.string()).min(1),
 })
-export type TextStyle = z.infer<typeof TextStyleSchema>
 
 export const RichTextSchema = strictObject({
   text: z.string(),
@@ -54,8 +50,6 @@ const userCounters = <T extends z.ZodType>(value: T) =>
   })
 export const UserCountsSchema = userCounters(count)
 export const UserCountsObservedAtSchema = userCounters(z.iso.datetime())
-export type UserCounts = z.infer<typeof UserCountsSchema>
-export type UserCountsObservedAt = z.infer<typeof UserCountsObservedAtSchema>
 
 export const AffiliationSchema = strictObject({
   name: z.string(),
@@ -64,7 +58,6 @@ export const AffiliationSchema = strictObject({
   kind: z.string().optional(),
   ownerId: IdSchema.optional(),
 })
-export type Affiliation = z.infer<typeof AffiliationSchema>
 
 export const UserSchema = strictObject({
   id: IdSchema,
@@ -102,7 +95,6 @@ export const VideoVariantSchema = strictObject({
   type: z.string(),
   bitrate: count.optional(),
 })
-export type VideoVariant = z.infer<typeof VideoVariantSchema>
 
 export const MediaSchema = strictObject({
   id: IdSchema,
@@ -137,7 +129,6 @@ export const PollSchema = strictObject({
   final: z.boolean().optional(),
   updatedAt: InstantSchema.optional(),
 })
-export type Poll = z.infer<typeof PollSchema>
 
 export const CardSchema = strictObject({
   type: z.string(),
@@ -199,7 +190,6 @@ export const PlaceSchema = strictObject({
   type: z.string().optional(),
   bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
 })
-export type Place = z.infer<typeof PlaceSchema>
 
 export const TombstoneSchema = z.string().min(1)
 
@@ -214,8 +204,6 @@ const postCounters = <T extends z.ZodType>(value: T) =>
   })
 export const PostCountsSchema = postCounters(count)
 export const PostCountsObservedAtSchema = postCounters(z.iso.datetime())
-export type PostCounts = z.infer<typeof PostCountsSchema>
-export type PostCountsObservedAt = z.infer<typeof PostCountsObservedAtSchema>
 
 export const PostSchema = strictObject({
   id: IdSchema,
@@ -281,7 +269,6 @@ export const TweetSchema = z.object({
 export type Tweet = z.infer<typeof TweetSchema>
 export const RELATION_ATTACHMENT_PHOTO = 'attachment:photo'
 export const RELATION_ATTACHMENT_VIDEO = 'attachment:video'
-export const RELATION_ENTITIES_URL = 'entities:url'
 
 export const referenceSchema = 'extensions.twitter.reference.v1'
 const ReferenceBaseSchema = { schema: z.literal(referenceSchema) }
