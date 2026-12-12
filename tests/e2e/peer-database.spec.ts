@@ -831,10 +831,22 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     return body[0]?.installations ?? {}
   }
   try {
+    await page.route(
+      '**/peers?select=*&order=name.asc',
+      async (route) => {
+        await expect(page).toHaveTitle(/Handoff check v1\.0\.0/)
+        const response = await route.fetch()
+        const peers: { id: string; name: string }[] = await response.json()
+        for (const peer of peers) if (peer.id === browserId) peer.name = 'Delayed browser'
+        await route.fulfill({ response, json: peers })
+      },
+      { times: 1 }
+    )
     await page.goto(
       '/extensions?install=e2e%2Fhandoff&distribution=module_federation&version=1.0.0'
     )
     await expect(page.getByRole('heading', { name: 'Handoff check' })).toBeVisible()
+    await expect(page.getByText('Delayed browser', { exact: true })).toBeVisible()
     expect(await readPins()).toEqual({})
     await page.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(page).toHaveURL(/\/extensions$/)

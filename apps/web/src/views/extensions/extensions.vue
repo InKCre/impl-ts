@@ -4,6 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkSkeleton, InkPlaceholder, InkDropdown } from '@inkcre/ui-web'
 import { toast } from '@/components/toast/toast'
+import { useListRefresh } from '@/composables/use-list-refresh'
 import { usePageObjectTitle } from '@/composables/use-page-object-title'
 import {
   configStore,
@@ -43,17 +44,11 @@ const installPeerOptions = computed(() =>
 const installDistribution = computed<'python' | 'module_federation'>(() =>
   route.query.distribution === 'python' ? 'python' : 'module_federation'
 )
-const peersLoading = ref(false)
-const extensionsLoading = ref(false)
-const extensionError = ref<string | null>(null)
-const peerError = ref<string | null>(null)
 const browseUrl = ref<string | null>(null)
 const browseError = ref<string | null>(null)
 const showRepositories = ref(false)
 
-function formatErrorMessage(error: unknown, fallbackKey: string): string {
-  const message = error instanceof Error ? error.message : String(error)
-
+function formatErrorMessage(message: string, fallbackKey: string): string {
   if (message.includes('<!doctype') || message.includes('<html') || message.length > 200) {
     return t(fallbackKey)
   }
@@ -110,29 +105,25 @@ const availablePeers = computed(() =>
     : [currentPeerFallback, ...peers.value]
 )
 
-async function refreshPeers(): Promise<void> {
-  if (peersLoading.value) return
-  peersLoading.value = true
-  peerError.value = null
-  try {
-    const [allPeers, livePeers] = await Promise.all([Peer.list(), PeerManager.listLive()])
-    peers.value = allPeers
-    livePeerIds.value = new Set(livePeers.map((peer) => peer.id))
-  } catch (error) {
-    peerError.value = formatErrorMessage(error, 'extension.peerListUnavailable')
-  } finally {
-    peersLoading.value = false
-  }
-}
+const {
+  refresh: refreshPeers,
+  loading: peersLoading,
+  error: peerFailure,
+} = useListRefresh(async () => {
+  const [all, live] = await Promise.all([Peer.list(), PeerManager.listLive()])
+  peers.value = all
+  livePeerIds.value = new Set(live.map((peer) => peer.id))
+})
+const peerError = computed(() =>
+  formatErrorMessage(peerFailure.value, 'extension.peerListUnavailable')
+)
 
-async function refreshExtensions(): Promise<void> {
-  if (extensionsLoading.value) return
-  extensionsLoading.value = true
-  extensionError.value = null
-  const maxRetries = 3
-  let lastError: Error | null = null
-
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
+const {
+  refresh: refreshExtensions,
+  loading: extensionsLoading,
+  error: extensionFailure,
+} = useListRefresh(async () => {
+  for (let attempt = 1; ; attempt++) {
     try {
       const [shared, selections] = await Promise.all([
         getExtensionHost().list(),
@@ -140,26 +131,16 @@ async function refreshExtensions(): Promise<void> {
       ])
       extensions.value = shared
       participations.value = selections
-      lastError = null
-      break
+      return
     } catch (error) {
-      lastError = error instanceof Error ? error : new Error(String(error))
-
-      if (lastError.message.includes('prepared statement') && attempt < maxRetries - 1) {
-        await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)))
-        continue
-      }
-
-      break
+      if (attempt >= 3 || !String(error).includes('prepared statement')) throw error
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt))
     }
   }
-
-  if (lastError) {
-    extensionError.value = formatErrorMessage(lastError, 'extension.errorDescription')
-  }
-
-  extensionsLoading.value = false
-}
+})
+const extensionError = computed(() =>
+  formatErrorMessage(extensionFailure.value, 'extension.errorDescription')
+)
 
 function refreshAll(): void {
   void refreshExtensions()
@@ -175,7 +156,10 @@ async function loadBrowseUrl(): Promise<void> {
     browseUrl.value = url.href
   } catch (error) {
     browseUrl.value = null
-    browseError.value = formatErrorMessage(error, 'extension.registryUnavailable')
+    browseError.value = formatErrorMessage(
+      error instanceof Error ? error.message : String(error),
+      'extension.registryUnavailable'
+    )
   }
 }
 
@@ -200,6 +184,7 @@ async function loadInstallRelease(): Promise<void> {
     return
   }
   installLoading.value = true
+  const peerList = refreshPeers()
   try {
     let repoRelease: GitHubExtensionRelease | undefined
     let release: InstallRelease
@@ -215,7 +200,7 @@ async function loadInstallRelease(): Promise<void> {
     }
     if (request === releaseRequest) {
       installRelease.value = release
-      await refreshPeers()
+      await peerList
       const observations = await Promise.all(
         availablePeers.value.map(async (peer) => {
           if (
