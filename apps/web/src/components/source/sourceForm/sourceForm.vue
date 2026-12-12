@@ -10,11 +10,10 @@ import {
   type JsonEditorValidation,
 } from '@inkcre/ui-web'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
-import { sourceFormProps } from './sourceForm'
-import { SourceType } from '@inkcre/core'
+import { SourceType, type Source, type SourceForm } from '@inkcre/core'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps(sourceFormProps)
+const props = defineProps<{ disabled?: boolean; modelValue: Source | SourceForm }>()
 const { t } = useI18n()
 const {
   state: sourceTypes,

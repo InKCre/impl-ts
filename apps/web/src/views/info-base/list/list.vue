@@ -29,7 +29,7 @@ import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/Bloc
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
-import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
+import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
 import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 
 const { t } = useI18n()
@@ -261,7 +261,8 @@ function refresh(): void {
             @click="openSemantic(item.match)"
           >
             <strong>{{ item.match.type }}:{{ item.match.entity.id }}</strong>
-            <PreviewRenderer
+            <ContentRenderer
+              preview
               v-if="item.resolver"
               :resolver="item.resolver"
               :solved-content="item.solvedContent"

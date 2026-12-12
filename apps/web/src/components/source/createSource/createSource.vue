@@ -3,11 +3,10 @@ import { ref, useTemplateRef } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { InkButton, InkPopup } from '@inkcre/ui-web'
 import sourceForm from '../sourceForm/sourceForm.vue'
-import { createSourceEmits } from './createSource'
-import { SourceForm } from '@inkcre/core'
+import { type Source, SourceForm } from '@inkcre/core'
 import { useI18n } from 'vue-i18n'
 
-const emit = defineEmits(createSourceEmits)
+const emit = defineEmits<{ create: [source: Source] }>()
 const { t } = useI18n()
 const editor = useTemplateRef('editor')
 const open = ref(false)
@@ -18,7 +17,9 @@ function canDiscard() {
   return !saving.value && (!editor.value?.isDirty || window.confirm(t('source.discardChanges')))
 }
 function onClose() {
-  if (!canDiscard()) return
+  if (canDiscard()) reset()
+}
+function reset() {
   open.value = false
   form.value = SourceForm.parse({ type: '', nickname: '' })
   error.value = ''
@@ -32,8 +33,7 @@ async function onCreate() {
     const candidate = SourceForm.parse({ ...form.value, config: editor.value.readConfig() })
     const created = await candidate.create()
     emit('create', created)
-    open.value = false
-    form.value = SourceForm.parse({ type: '', nickname: '' })
+    reset()
   } catch {
     error.value = t('source.createFailed')
   } finally {

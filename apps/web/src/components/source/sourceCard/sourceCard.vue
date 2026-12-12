@@ -3,11 +3,10 @@ import { computed, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
-import type { SourceCardProps } from './sourceCard'
-import { Job, JobManager } from '@inkcre/core'
+import { Job, JobManager, type Source } from '@inkcre/core'
 import { useAsyncState } from '@vueuse/core'
 
-const props = defineProps<SourceCardProps>()
+const props = defineProps<{ source: Source }>()
 const { t } = useI18n()
 const router = useRouter()
 const {

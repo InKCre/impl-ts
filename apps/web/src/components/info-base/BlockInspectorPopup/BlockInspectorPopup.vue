@@ -4,20 +4,22 @@ import { useInspector } from '../use-inspector'
 import { useI18n } from 'vue-i18n'
 import dayjs from 'dayjs'
 import { InkButton, InkSkeleton, InkPopup } from '@inkcre/ui-web'
-import { Block, getInfoBaseRouter, OrganizationManager, PeerOutcomeUnknown } from '@inkcre/core'
+import {
+  Block,
+  type BlockRef,
+  getInfoBaseRouter,
+  OrganizationManager,
+  PeerOutcomeUnknown,
+} from '@inkcre/core'
 
-import type { BlockInspectorPopupProps } from './BlockInspectorPopup'
-import { blockInspectorPopupEmits } from './BlockInspectorPopup'
-
-const props = defineProps<BlockInspectorPopupProps>()
-const emit = defineEmits(blockInspectorPopupEmits)
+const props = defineProps<{ block: BlockRef }>()
+const emit = defineEmits<{ ruminated: [] }>()
 const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
 const { state, retry } = useInspector(() => props.block, Block)
-const isRuminating = ref(false)
-const ruminationOutcome = ref<'success' | 'error' | 'outcome-unknown' | null>(null)
+const rumination = ref<'idle' | 'pending' | 'success' | 'error' | 'outcome-unknown'>('idle')
 
 function close(): void {
   void router.back()
@@ -33,16 +35,13 @@ function viewSolvedContent(): void {
 }
 
 async function ruminate(): Promise<void> {
-  isRuminating.value = true
-  ruminationOutcome.value = null
+  rumination.value = 'pending'
   try {
     await OrganizationManager.ruminate(props.block)
-    ruminationOutcome.value = 'success'
+    rumination.value = 'success'
     emit('ruminated')
   } catch (cause) {
-    ruminationOutcome.value = cause instanceof PeerOutcomeUnknown ? 'outcome-unknown' : 'error'
-  } finally {
-    isRuminating.value = false
+    rumination.value = cause instanceof PeerOutcomeUnknown ? 'outcome-unknown' : 'error'
   }
 }
 </script>
@@ -119,11 +118,14 @@ async function ruminate(): Promise<void> {
           />
           <InkButton
             :text="t('infoBase.blockInspector.ruminate')"
-            :is-loading="isRuminating"
+            :is-loading="rumination === 'pending'"
             @click="ruminate"
           />
-          <p v-if="ruminationOutcome" :role="ruminationOutcome === 'success' ? 'status' : 'alert'">
-            {{ t(`infoBase.blockInspector.rumination.${ruminationOutcome}`) }}
+          <p
+            v-if="rumination !== 'idle' && rumination !== 'pending'"
+            :role="rumination === 'success' ? 'status' : 'alert'"
+          >
+            {{ t(`infoBase.blockInspector.rumination.${rumination}`) }}
           </p>
         </div>
       </div>

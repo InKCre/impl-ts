@@ -2,11 +2,9 @@
 import { useInspector } from '../use-inspector'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkSkeleton, InkPopup } from '@inkcre/ui-web'
-import { getInfoBaseRouter, Relation } from '@inkcre/core'
+import { getInfoBaseRouter, Relation, type RelationRef } from '@inkcre/core'
 
-import type { RelationInspectorPopupProps } from './RelationInspectorPopup'
-
-const props = defineProps<RelationInspectorPopupProps>()
+const props = defineProps<{ relation: RelationRef }>()
 const router = getInfoBaseRouter()
 const { t } = useI18n()
 const { state, retry } = useInspector(() => props.relation, Relation)

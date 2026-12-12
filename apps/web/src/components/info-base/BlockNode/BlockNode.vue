@@ -1,13 +1,12 @@
 <script setup lang="ts">
-import { Handle, Position } from '@vue-flow/core'
+import type { BlockNodeData } from '@/views/info-base/graph/graph-model'
+import { Handle, Position, type NodeProps } from '@vue-flow/core'
 import { InkLoading } from '@inkcre/ui-web'
 import { useI18n } from 'vue-i18n'
-import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
-import type { BlockNodeProps } from './BlockNode'
-import { blockNodeEmits } from './BlockNode'
+import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
 
-const props = defineProps<BlockNodeProps>()
-const emit = defineEmits(blockNodeEmits)
+const props = defineProps<NodeProps<BlockNodeData> & { selected?: boolean; focusing?: boolean }>()
+const emit = defineEmits<{ focus: [block: number]; inspect: [block: number] }>()
 const { t } = useI18n()
 const focus = () => emit('focus', props.data.block.id)
 </script>
@@ -50,7 +49,8 @@ const focus = () => emit('focus', props.data.block.id)
       @keydown.space.prevent="focus"
     >
       <InkLoading v-if="data.previewStatus === 'loading'" />
-      <PreviewRenderer
+      <ContentRenderer
+        preview
         v-else-if="data.previewStatus === 'success'"
         :resolver="data.resolver"
         :solved-content="data.solvedContent"

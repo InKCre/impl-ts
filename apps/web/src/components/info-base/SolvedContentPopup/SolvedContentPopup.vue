@@ -13,11 +13,10 @@ import {
 } from '@inkcre/core'
 
 import { extensionHostRestoreState } from '@/core'
-import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
+import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
 import type { Inspection } from '../use-inspector'
-import type { SolvedContentPopupProps } from './SolvedContentPopup'
 
-const props = defineProps<SolvedContentPopupProps>()
+const props = defineProps<{ block: BlockRef }>()
 const { t } = useI18n()
 const router = getInfoBaseRouter()
 
@@ -154,7 +153,7 @@ function onOpenChange(value: boolean): void {
         {{ state.error.message }}
       </div>
       <template v-else>
-        <SolvedContentRenderer
+        <ContentRenderer
           class="solved-content-popup__content"
           :resolver="state.item.resolver"
           :solved-content="state.item.content"
