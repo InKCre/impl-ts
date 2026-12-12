@@ -1,3 +1,4 @@
+import { computed, onUnmounted, ref, shallowRef } from 'vue'
 import * as core from '@inkcre/core'
 import {
   manageExtensionOnPeer,
@@ -86,4 +87,44 @@ export async function readPeerConnection(capability: string, peerId: string) {
   )
     throw new ConnectionError(502)
   return { server_url: url.href, username: body.username }
+}
+
+type Issue = { kind: 'retry' | 'blocked'; error: string }
+type Connection<T> = { kind: 'idle' | 'read' | 'prepare' } | Issue | { kind: 'ready'; details: T }
+
+export function useConnectionSetup<T>(
+  read: () => Promise<T | null>,
+  failure: (cause: unknown) => string
+) {
+  const phase = shallowRef<Connection<T>>({ kind: 'idle' })
+  const reveal = ref(false)
+  const notice = ref('')
+  const busy = computed(() => phase.value.kind === 'read' || phase.value.kind === 'prepare')
+  const blocked = computed(() => phase.value.kind === 'blocked')
+  onUnmounted(() => {
+    phase.value = { kind: 'idle' }
+  })
+
+  async function run(kind: 'read' | 'prepare', update?: () => Promise<Issue | void>) {
+    if (busy.value || (kind === 'prepare' && blocked.value)) return
+    const pending = { kind }
+    phase.value = pending
+    reveal.value = false
+    notice.value = ''
+    const issue = await update?.()
+    if (phase.value !== pending) return
+    if (issue) {
+      phase.value = issue
+      return
+    }
+    try {
+      const details = await read()
+      if (phase.value === pending)
+        phase.value = details ? { kind: 'ready', details } : { kind: 'idle' }
+    } catch (cause) {
+      if (phase.value === pending) phase.value = { kind: 'retry', error: failure(cause) }
+    }
+  }
+
+  return { phase, reveal, notice, busy, blocked, run }
 }

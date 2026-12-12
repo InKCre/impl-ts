@@ -2,7 +2,11 @@
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { InkButton, InkDropdown, InkForm, InkInput } from '@inkcre/ui-web'
 import { ExtensionModel, PeerOutcomeUnknown } from '@inkcre/core'
-import { ConnectionError, type PythonCandidate } from '@inkcre/ext-dev-utils/python-setup'
+import {
+  ConnectionError,
+  useConnectionSetup,
+  type PythonCandidate,
+} from '@inkcre/ext-dev-utils/python-setup'
 import { extensionName, prepareConnection, readCandidates, readConnection } from './setup'
 import { RegistryConfigurationError, runtimeState, savedPassword } from './setup-state'
 import { useText } from './locale'
@@ -12,25 +16,14 @@ const tr = useText()
 const candidates = shallowRef<PythonCandidate[]>([])
 const selected = ref('')
 const password = ref<string | null>(null)
-const connection = shallowRef<{ server_url: string; username: string } | null>(null)
-const busy = ref<'read' | 'prepare' | null>(null)
-const loaded = ref(false)
-const reveal = ref(false)
-const requiresRefresh = ref(false)
 const unavailable = ref(0)
-const error = ref('')
-const notice = ref('')
-let mounted = true
-let generation = 0
+const loaded = ref(false)
 onUnmounted(() => {
-  mounted = false
-  generation++
   password.value = null
 })
 
 const candidate = computed(() => candidates.value.find((value) => value.peer.id === selected.value))
 const state = computed(() => runtimeState(candidate.value?.status))
-const ready = computed(() => state.value === 'ready' && !!connection.value && !!password.value)
 const stateLabel = computed(
   () =>
     ({
@@ -56,117 +49,84 @@ function connectionFailure(cause: unknown) {
       )
 }
 
-async function loadConnection(epoch: number) {
-  connection.value = null
+const { phase, busy, blocked, reveal, notice, run } = useConnectionSetup(async () => {
   const target = candidate.value
-  if (!target || !password.value || state.value !== 'ready') return
-  try {
-    const value = await readConnection(target.peer.id)
-    if (mounted && epoch === generation) connection.value = value
-  } catch (cause) {
-    if (mounted && epoch === generation) error.value = connectionFailure(cause)
-  }
-}
+  if (!target || !password.value || state.value !== 'ready') return null
+  return { password: password.value, ...(await readConnection(target.peer.id)) }
+}, connectionFailure)
 
-async function refresh() {
-  if (busy.value) return
-  const epoch = ++generation
-  busy.value = 'read'
-  error.value = ''
-  notice.value = ''
-  reveal.value = false
-  connection.value = null
-  try {
-    const [current, extension] = await Promise.all([
-      readCandidates(),
-      ExtensionModel.get(extensionName),
-    ])
-    if (!mounted || epoch !== generation) return
-    if (!extension) throw new Error('CalDAV is not installed.')
-    password.value = savedPassword(extension)
-    candidates.value = current.candidates
-    unavailable.value = current.unavailable
-    if (!selected.value && current.candidates.length === 1)
-      selected.value = current.candidates[0]!.peer.id
-    loaded.value = true
-    if (candidate.value) requiresRefresh.value = false
-    await loadConnection(epoch)
-  } catch {
-    if (mounted && epoch === generation) {
+function refresh() {
+  const pending = blocked.value
+  return run('read', async () => {
+    try {
+      const [current, extension] = await Promise.all([
+        readCandidates(),
+        ExtensionModel.get(extensionName),
+      ])
+      if (!extension) throw new Error('CalDAV is not installed.')
+      password.value = savedPassword(extension)
+      candidates.value = current.candidates
+      unavailable.value = current.unavailable
+      if (!selected.value && current.candidates.length === 1)
+        selected.value = current.candidates[0]!.peer.id
+      loaded.value = true
+      if (pending && !candidate.value) return { kind: 'blocked', error: '' }
+    } catch {
       loaded.value = false
-      error.value = tr(
-        'Unable to read setup. Check the instance connection and refresh.',
-        '无法读取配置，请检查实例连接后刷新。'
-      )
+      return {
+        kind: pending ? 'blocked' : 'retry',
+        error: tr(
+          'Unable to read setup. Check the instance connection and refresh.',
+          '无法读取配置，请检查实例连接后刷新。'
+        ),
+      }
     }
-  } finally {
-    if (mounted && epoch === generation) busy.value = null
-  }
+  })
 }
 
-async function changePeer() {
-  const epoch = ++generation
-  reveal.value = false
-  error.value = ''
-  notice.value = ''
-  busy.value = 'read'
-  try {
-    await loadConnection(epoch)
-  } finally {
-    if (mounted && epoch === generation) busy.value = null
-  }
-}
-
-async function prepare() {
-  if (busy.value || !candidate.value || requiresRefresh.value) return
-  const epoch = ++generation
-  const target = candidate.value.peer
-  busy.value = 'prepare'
-  error.value = ''
-  notice.value = ''
-  connection.value = null
-  reveal.value = false
-  try {
-    const status = await prepareConnection(target)
-    const extension = await ExtensionModel.get(extensionName)
-    if (!mounted || epoch !== generation) return
-    candidates.value = candidates.value.map((value) =>
-      value.peer.id === target.id ? { ...value, status } : value
-    )
-    password.value = extension ? savedPassword(extension) : null
-    if (state.value === 'waiting') {
-      notice.value = tr(
-        'Installation or restart is in progress. Refresh its status before continuing.',
-        '此 Peer 正在安装或重启。请刷新状态，完成后继续准备连接。'
+function prepare() {
+  const target = candidate.value?.peer
+  if (!target || state.value === 'failed' || state.value === 'waiting') return
+  return run('prepare', async () => {
+    try {
+      const status = await prepareConnection(target)
+      const extension = await ExtensionModel.get(extensionName)
+      candidates.value = candidates.value.map((value) =>
+        value.peer.id === target.id ? { ...value, status } : value
       )
-    } else if (state.value !== 'ready') {
-      notice.value = tr(
-        'The request completed, but the service is not running yet. Refresh to check its status.',
-        '请求已完成，但服务尚未运行。请刷新查看实际状态。'
-      )
+      password.value = extension ? savedPassword(extension) : null
+      if (state.value === 'waiting') {
+        notice.value = tr(
+          'Installation or restart is in progress. Refresh its status before continuing.',
+          '此 Peer 正在安装或重启。请刷新状态，完成后继续准备连接。'
+        )
+      } else if (state.value !== 'ready') {
+        notice.value = tr(
+          'The request completed, but the service is not running yet. Refresh to check its status.',
+          '请求已完成，但服务尚未运行。请刷新查看实际状态。'
+        )
+      }
+    } catch (cause) {
+      return {
+        kind: 'blocked',
+        error:
+          cause instanceof RegistryConfigurationError
+            ? tr(
+                'This Peer’s extension Registry is not configured for discovery. Set its Registry URL in Peers → Edit Config, then refresh.',
+                '无法确定此 Peer 使用的扩展 Registry。请在 Peer → 编辑配置中填写该 Peer 的 Registry 地址，再刷新。'
+              )
+            : cause instanceof PeerOutcomeUnknown
+              ? tr(
+                  'The request outcome is unknown. Refresh this Peer before continuing; the request will not be repeated automatically.',
+                  '请求结果未知。请先刷新此 Peer 的状态；不会自动重复发送请求。'
+                )
+              : tr(
+                  'Connection preparation did not finish. Saved settings are preserved. Refresh this Peer before retrying.',
+                  '连接准备未完成，已保存的设置仍保留。请刷新此 Peer 后重试。'
+                ),
+      }
     }
-    await loadConnection(epoch)
-  } catch (cause) {
-    if (!mounted || epoch !== generation) return
-    requiresRefresh.value = true
-    error.value =
-      cause instanceof RegistryConfigurationError
-        ? tr(
-            'This Peer’s extension Registry is not configured for discovery. Set its Registry URL in Peers → Edit Config, then refresh.',
-            '无法确定此 Peer 使用的扩展 Registry。请在 Peer → 编辑配置中填写该 Peer 的 Registry 地址，再刷新。'
-          )
-        : cause instanceof PeerOutcomeUnknown
-          ? tr(
-              'The request outcome is unknown. Refresh this Peer before continuing; the request will not be repeated automatically.',
-              '请求结果未知。请先刷新此 Peer 的状态；不会自动重复发送请求。'
-            )
-          : tr(
-              'Connection preparation did not finish. Saved settings are preserved. Refresh this Peer before retrying.',
-              '连接准备未完成，已保存的设置仍保留。请刷新此 Peer 后重试。'
-            )
-  } finally {
-    if (mounted && epoch === generation) busy.value = null
-  }
+  })
 }
 
 async function copy(value: string) {
@@ -184,7 +144,7 @@ onMounted(refresh)
 </script>
 
 <template>
-  <section class="dav-setup" :aria-busy="!!busy">
+  <section class="dav-setup" :aria-busy="busy">
     <p>
       {{
         tr(
@@ -193,7 +153,7 @@ onMounted(refresh)
         )
       }}
     </p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
+    <p v-if="'error' in phase && phase.error" role="alert" class="error">{{ phase.error }}</p>
     <p v-if="unavailable" class="muted">
       {{
         tr(
@@ -209,8 +169,8 @@ onMounted(refresh)
           v-model="selected"
           :options="options"
           :label="tr('CalDAV service Peer', 'CalDAV 服务 Peer')"
-          :disabled="!!busy || requiresRefresh"
-          @change="changePeer"
+          :disabled="busy || blocked"
+          @change="run('read')"
         />
         <p v-if="candidate?.status?.version" class="muted">
           Python {{ candidate.status.version }} · {{ stateLabel }}
@@ -223,7 +183,7 @@ onMounted(refresh)
             )
           }}
         </p>
-        <template v-if="!ready">
+        <template v-if="phase.kind !== 'ready'">
           <p>
             {{
               tr(
@@ -236,13 +196,11 @@ onMounted(refresh)
             native-type="submit"
             theme="primary"
             :text="tr('Prepare connection', '准备连接')"
-            :disabled="
-              !candidate || !!busy || state === 'waiting' || state === 'failed' || requiresRefresh
-            "
-            :is-loading="busy === 'prepare'"
+            :disabled="!candidate || busy || state === 'waiting' || state === 'failed' || blocked"
+            :is-loading="phase.kind === 'prepare'"
           />
         </template>
-        <template v-else-if="connection">
+        <template v-else>
           <h3>{{ tr('2. Add a DAVx⁵ account', '2. 添加 DAVx⁵ 账户') }}</h3>
           <p role="status">
             {{
@@ -253,18 +211,23 @@ onMounted(refresh)
             }}
           </p>
           <InkInput
-            :model-value="connection.server_url"
+            :model-value="phase.details.server_url"
             :label="tr('Server URL', '服务地址')"
             readonly
           />
           <InkButton
             :text="tr('Copy server URL', '复制服务地址')"
-            @click="copy(connection.server_url)"
+            @click="copy(phase.details.server_url)"
           />
-          <InkInput :model-value="connection.username" :label="tr('Username', '用户名')" readonly />
           <InkInput
-            :model-value="password"
+            :model-value="phase.details.username"
+            :label="tr('Username', '用户名')"
+            readonly
+          />
+          <InkInput
+            :model-value="phase.details.password"
             :label="tr('DAV password', 'DAV 专用密码')"
+            :show-password-toggle="false"
             :native-type="reveal ? 'text' : 'password'"
             readonly
             autocomplete="off"
@@ -275,7 +238,10 @@ onMounted(refresh)
               :aria-pressed="reveal"
               @click="reveal = !reveal"
             />
-            <InkButton :text="tr('Copy password', '复制密码')" @click="copy(password!)" />
+            <InkButton
+              :text="tr('Copy password', '复制密码')"
+              @click="copy(phase.details.password)"
+            />
           </div>
           <p class="muted">
             {{
@@ -320,11 +286,11 @@ onMounted(refresh)
     <div class="actions">
       <InkButton
         :text="tr('Refresh status', '刷新状态')"
-        :is-loading="busy === 'read'"
-        :disabled="!!busy"
+        :is-loading="phase.kind === 'read'"
+        :disabled="busy"
         @click="refresh"
       />
-      <InkButton :text="tr('Close', '关闭')" :disabled="!!busy" @click="emit('close')" />
+      <InkButton :text="tr('Close', '关闭')" :disabled="busy" @click="emit('close')" />
     </div>
   </section>
 </template>

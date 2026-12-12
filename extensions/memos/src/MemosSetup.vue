@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, inject, onMounted, ref, shallowRef, watch } from 'vue'
 import { InkButton, InkDropdown, InkForm, InkInput, INK_I18N_KEY } from '@inkcre/ui-web'
 import {
   ExtensionModel,
@@ -7,10 +7,13 @@ import {
   configStore,
   type ExtensionParticipation,
   PeerOutcomeUnknown,
-  type InstalledExtension,
   type Peer,
 } from '@inkcre/core'
-import { ConnectionError, readPeerConnection } from '@inkcre/ext-dev-utils/python-setup'
+import {
+  ConnectionError,
+  readPeerConnection,
+  useConnectionSetup,
+} from '@inkcre/ext-dev-utils/python-setup'
 import { manageExtensionOnPeer } from '@inkcre/extension-runtime-web'
 import {
   extensionName,
@@ -25,168 +28,130 @@ const emit = defineEmits<{ close: [] }>()
 const i18n = inject(INK_I18N_KEY, undefined)
 const zh = computed(() => i18n?.locale.value.startsWith('zh') ?? false)
 const tr = (en: string, cn: string) => (zh.value ? cn : en)
-const extension = shallowRef<InstalledExtension | null>(null)
-const peers = shallowRef<Peer[]>([])
+const peers = shallowRef<Peer[] | null>(null)
 const selected = ref('')
-const draft = ref('')
-const address = ref('')
-const busy = ref(false)
-const loaded = ref(false)
-const requiresRefresh = ref(false)
-const reveal = ref(false)
-const error = ref('')
-const notice = ref('')
-const helpUrl = ref<string | null>(null)
-const helpStatus = ref<'loading' | 'available' | 'missing' | 'unavailable'>('loading')
-let mounted = true
-onUnmounted(() => {
-  mounted = false
-})
-
-const peer = computed(() => peers.value.find((candidate) => candidate.id === selected.value))
-const savedToken = computed(() => (extension.value ? personalAccessToken(extension.value) : null))
-const participations = ref<ExtensionParticipation[]>([])
+let draft = ''
+const savedToken = ref<string | null>(null)
+const participations = shallowRef<ExtensionParticipation[]>([])
+const peer = computed(() => peers.value?.find((candidate) => candidate.id === selected.value))
 const enabled = computed(() =>
   participations.value.some((row) => row.peer_id === selected.value && row.enabled)
 )
-const localSelection = computed(() =>
-  participations.value.find((row) => row.peer_id === configStore.metaConfig.INKCRE_PEER_ID)
-)
-const ready = computed(() => loaded.value && address.value && savedToken.value && enabled.value)
 const options = computed(() =>
-  peers.value.map((candidate) => ({
+  (peers.value ?? []).map((candidate) => ({
     label: `${candidate.name} · ${candidate.application_version ? `v${candidate.application_version}` : tr('version unknown', '版本未知')}`,
     value: candidate.id,
   }))
 )
 
-async function loadHelp(selection: ExtensionParticipation) {
-  helpUrl.value = null
-  helpStatus.value = 'loading'
+type Help = { kind: 'available'; url: string } | { kind: 'loading' | 'missing' | 'unavailable' }
+const help = shallowRef<Help>({ kind: 'loading' })
+watch(participations, async (rows, _, onCleanup) => {
+  const selection = rows.find((row) => row.peer_id === configStore.metaConfig.INKCRE_PEER_ID)
+  help.value = { kind: selection ? 'loading' : 'missing' }
+  if (!selection) return
+  let current = true
+  onCleanup(() => {
+    current = false
+  })
   try {
     const url = await readHelpUrl(selection)
-    if (!mounted || localSelection.value !== selection) return
-    helpUrl.value = url
-    helpStatus.value = url ? 'available' : 'missing'
+    if (current) help.value = url ? { kind: 'available', url } : { kind: 'missing' }
   } catch {
-    if (mounted && localSelection.value === selection) helpStatus.value = 'unavailable'
+    if (current) help.value = { kind: 'unavailable' }
   }
+})
+
+async function readParticipation() {
+  participations.value = (await ExtensionParticipationModel.list()).filter(
+    (row) => row.name === extensionName
+  )
 }
 
-async function loadAddress() {
-  address.value = ''
-  if (!peer.value || !savedToken.value || !enabled.value) return
-  try {
-    address.value = (await readPeerConnection('memos.connection.v1', peer.value.id)).server_url
-  } catch (cause) {
-    error.value =
-      cause instanceof ConnectionError && cause.status === 409
-        ? tr(
-            'PAT saved and Memos enabled. Set this Core’s Public HTTP Base URL in Peers → Edit Config, then refresh.',
-            'PAT 已保存，Memos 已启用。请在 Peer → 编辑配置中设置此 Core 的公共 HTTP 基址，再刷新。'
-          )
-        : tr(
-            'PAT saved and Memos enabled, but its address is unavailable. Check Core and refresh.',
-            'PAT 已保存，Memos 已启用，但暂时无法读取服务地址。请检查 Core 后刷新。'
-          )
-  }
-}
-
-async function refresh() {
-  if (busy.value) return
-  busy.value = true
-  error.value = ''
-  notice.value = ''
-  address.value = ''
-  reveal.value = false
-  try {
-    const current = await readSetup()
-    if (!mounted) return
-    extension.value = current.extension
-    participations.value = (await ExtensionParticipationModel.list()).filter(
-      (row) => row.name === extensionName
-    )
-    if (localSelection.value) void loadHelp(localSelection.value)
-    else helpStatus.value = 'missing'
-    peers.value = current.peers
-    if (!selected.value && current.peers.length === 1) selected.value = current.peers[0]!.id
-    loaded.value = true
-    requiresRefresh.value = false
-    await loadAddress()
-  } catch {
-    loaded.value = false
-    error.value = tr(
-      'Unable to read the current setup. Check your instance connection and refresh.',
-      '无法读取当前配置。请检查实例连接并刷新。'
-    )
-  } finally {
-    busy.value = false
-  }
-}
-
-async function selectPeer() {
-  reveal.value = false
-  error.value = ''
-  notice.value = ''
-  busy.value = true
-  try {
-    await loadAddress()
-  } finally {
-    busy.value = false
-  }
-}
-
-async function prepare() {
-  if (busy.value || !loaded.value || !peer.value || requiresRefresh.value) return
-  const target = peer.value.id
-  busy.value = true
-  error.value = ''
-  notice.value = ''
-  address.value = ''
-  let phase: 'read' | 'save' | 'enable' = 'read'
-  try {
-    const current = await ExtensionModel.get(extensionName)
-    if (!current) throw new Error('Memos is no longer installed.')
-    extension.value = current
-    await ensureMemosParticipation(target)
-    if (!personalAccessToken(current)) {
-      phase = 'save'
-      draft.value ||= generateToken()
-      await manageExtensionOnPeer(target, {
-        action: 'patch_config',
-        extension: extensionName,
-        patch: { personal_access_token: draft.value },
-      })
+const { phase, busy, blocked, reveal, notice, run } = useConnectionSetup(
+  async () => {
+    if (!peer.value || !savedToken.value || !enabled.value) return null
+    const { server_url } = await readPeerConnection('memos.connection.v1', peer.value.id)
+    return { address: server_url, token: savedToken.value }
+  },
+  (cause) =>
+    cause instanceof ConnectionError && cause.status === 409
+      ? tr(
+          'PAT saved and Memos enabled. Set this Core’s Public HTTP Base URL in Peers → Edit Config, then refresh.',
+          'PAT 已保存，Memos 已启用。请在 Peer → 编辑配置中设置此 Core 的公共 HTTP 基址，再刷新。'
+        )
+      : tr(
+          'PAT saved and Memos enabled, but its address is unavailable. Check Core and refresh.',
+          'PAT 已保存，Memos 已启用，但暂时无法读取服务地址。请检查 Core 后刷新。'
+        )
+)
+function refresh() {
+  return run('read', async () => {
+    try {
+      const current = await readSetup()
+      await readParticipation()
+      savedToken.value = personalAccessToken(current.extension)
+      peers.value = current.peers
+      if (!selected.value && current.peers.length === 1) selected.value = current.peers[0]!.id
+    } catch {
+      peers.value = null
+      return {
+        kind: 'retry',
+        error: tr(
+          'Unable to read the current setup. Check your instance connection and refresh.',
+          '无法读取当前配置。请检查实例连接并刷新。'
+        ),
+      }
     }
-    phase = 'enable'
-    if (!enabled.value) {
-      await manageExtensionOnPeer(target, {
-        action: 'enable',
-        extension: extensionName,
-      })
-    }
-    extension.value = await ExtensionModel.get(extensionName)
-    participations.value = (await ExtensionParticipationModel.list()).filter(
-      (row) => row.name === extensionName
-    )
-    draft.value = ''
-    await loadAddress()
-  } catch (cause) {
-    if (cause instanceof PeerOutcomeUnknown) {
-      requiresRefresh.value = true
-      error.value =
-        phase === 'enable'
-          ? tr(
-              'PAT saved. Enablement outcome is unknown; refresh before continuing.',
-              'PAT 已保存，启用结果未知；请先刷新再继续。'
-            )
-          : tr(
-              'Save outcome is unknown; refresh before continuing.',
-              '保存结果未知；请先刷新再继续。'
-            )
-    } else {
-      error.value =
-        phase === 'enable'
+  })
+}
+
+function prepare() {
+  const target = peer.value?.id
+  if (!target) return
+  return run('prepare', async () => {
+    let enabling = false
+    try {
+      const current = await ExtensionModel.get(extensionName)
+      if (!current) throw new Error('Memos is no longer installed.')
+      await ensureMemosParticipation(target)
+      if (!personalAccessToken(current)) {
+        draft ||= generateToken()
+        await manageExtensionOnPeer(target, {
+          action: 'patch_config',
+          extension: extensionName,
+          patch: { personal_access_token: draft },
+        })
+      }
+      enabling = true
+      if (!enabled.value) {
+        await manageExtensionOnPeer(target, {
+          action: 'enable',
+          extension: extensionName,
+        })
+      }
+      const saved = await ExtensionModel.get(extensionName)
+      savedToken.value = saved && personalAccessToken(saved)
+      await readParticipation()
+      draft = ''
+    } catch (cause) {
+      if (cause instanceof PeerOutcomeUnknown) {
+        return {
+          kind: 'blocked',
+          error: enabling
+            ? tr(
+                'PAT saved. Enablement outcome is unknown; refresh before continuing.',
+                'PAT 已保存，启用结果未知；请先刷新再继续。'
+              )
+            : tr(
+                'Save outcome is unknown; refresh before continuing.',
+                '保存结果未知；请先刷新再继续。'
+              ),
+        }
+      }
+      return {
+        kind: 'retry',
+        error: enabling
           ? tr(
               'PAT saved, but Memos could not be enabled. Check Core, then try again.',
               'PAT 已保存，但 Memos 未能启用。请检查 Core 后重试。'
@@ -194,11 +159,10 @@ async function prepare() {
           : tr(
               'Connection preparation failed. Check Core and try again.',
               '连接准备失败，请检查 Core 后重试。'
-            )
+            ),
+      }
     }
-  } finally {
-    busy.value = false
-  }
+  })
 }
 
 async function copy(value: string, kind: 'url' | 'pat') {
@@ -227,8 +191,10 @@ onMounted(refresh)
         tr('Connect a Memos-compatible app to this instance.', '将兼容 Memos 的 App 连接到此实例。')
       }}
     </p>
-    <p v-if="error" role="alert" class="memos-setup__error">{{ error }}</p>
-    <template v-if="loaded">
+    <p v-if="'error' in phase && phase.error" role="alert" class="memos-setup__error">
+      {{ phase.error }}
+    </p>
+    <template v-if="peers">
       <p v-if="!peers.length" role="status">
         {{
           tr(
@@ -243,9 +209,9 @@ onMounted(refresh)
           v-model="selected"
           :options="options"
           :label="tr('Core providing Memos', '提供 Memos 服务的 Core')"
-          :disabled="busy || requiresRefresh"
+          :disabled="busy || blocked"
           required
-          @change="selectPeer"
+          @change="run('read')"
         />
         <p v-else>
           Core: {{ peer.name }} ·
@@ -256,20 +222,24 @@ onMounted(refresh)
           }}
         </p>
         <InkButton
-          v-if="!ready"
+          v-if="phase.kind !== 'ready'"
           native-type="submit"
           theme="primary"
           :text="tr('Prepare connection', '准备连接')"
-          :disabled="!peer || requiresRefresh"
+          :disabled="!peer || blocked"
           :is-loading="busy"
         />
         <template v-else>
           <h3>{{ tr('Connection details are ready', '连接信息已准备好') }}</h3>
-          <InkInput :model-value="address" label="Server URL" readonly />
-          <InkButton :text="tr('Copy server URL', '复制服务地址')" @click="copy(address, 'url')" />
+          <InkInput :model-value="phase.details.address" label="Server URL" readonly />
+          <InkButton
+            :text="tr('Copy server URL', '复制服务地址')"
+            @click="copy(phase.details.address, 'url')"
+          />
           <InkInput
-            :model-value="savedToken"
+            :model-value="phase.details.token"
             label="Personal Access Token"
+            :show-password-toggle="false"
             :native-type="reveal ? 'text' : 'password'"
             readonly
             autocomplete="off"
@@ -280,7 +250,10 @@ onMounted(refresh)
               :aria-pressed="reveal"
               @click="reveal = !reveal"
             />
-            <InkButton :text="tr('Copy PAT', '复制 PAT')" @click="copy(savedToken!, 'pat')" />
+            <InkButton
+              :text="tr('Copy PAT', '复制 PAT')"
+              @click="copy(phase.details.token, 'pat')"
+            />
           </div>
           <p>
             {{
@@ -294,13 +267,17 @@ onMounted(refresh)
       </InkForm>
     </template>
     <p v-if="notice" role="status">{{ notice }}</p>
-    <a v-if="helpUrl" :href="helpUrl" target="_blank" rel="noopener noreferrer">{{
-      tr('Memos connection help', 'Memos 连接帮助')
-    }}</a>
-    <p v-else-if="helpStatus === 'missing'">
+    <a
+      v-if="help.kind === 'available'"
+      :href="help.url"
+      target="_blank"
+      rel="noopener noreferrer"
+      >{{ tr('Memos connection help', 'Memos 连接帮助') }}</a
+    >
+    <p v-else-if="help.kind === 'missing'">
       {{ tr('No connection guide for this version.', '此版本尚无连接指南。') }}
     </p>
-    <p v-else-if="helpStatus === 'unavailable'">
+    <p v-else-if="help.kind === 'unavailable'">
       {{ tr('Connection help is temporarily unavailable.', '连接帮助暂时不可用。') }}
     </p>
     <div class="memos-setup__actions">
