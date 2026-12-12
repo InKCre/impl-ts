@@ -34,7 +34,15 @@ void test('a contact reads its photo from the writable member in the Block', asy
     id: 100,
     storage: null,
     resolver: ContactResolver.type,
-    content: JSON.stringify({ href: 'contact.vcf', remainder: contact.remainder }),
+    content: JSON.stringify({
+      href: 'contact.vcf',
+      remainder: contact.remainder,
+      nextcloud: {
+        collection_path: '/addressbook/',
+        collection_url: 'https://dav.example.invalid/addressbook/',
+        href: 'contact.vcf',
+      },
+    }),
   })
   const relation = {
     from_: root.id,

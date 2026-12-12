@@ -1,11 +1,6 @@
 import { Block, Relation } from '@inkcre/core'
 import type { BookmarkExport } from './bookmark-export'
-import {
-  ArchiveMediaResolver,
-  ArchivePostResolver,
-  ArchiveUserResolver,
-  TweetResolver,
-} from './resolver'
+import { ArchiveMediaResolver, ArchivePostResolver, ArchiveUserResolver } from './resolver'
 import {
   IdSchema,
   referenceSchema as schema,
@@ -15,6 +10,8 @@ import {
   type PostReference,
 } from './schema'
 
+// Keep an old root's identity on reimport, even when this distribution cannot render it.
+const legacyPost = 'extensions.twitter.tweet.v1'
 const resolvers = {
   posts: ArchivePostResolver.type,
   users: ArchiveUserResolver.type,
@@ -70,7 +67,7 @@ function readRecord(content: string, legacy: boolean): NativeRecord | undefined 
 }
 
 async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
-  const types = kind === 'posts' ? [resolvers.posts, TweetResolver.type] : [resolvers[kind]]
+  const types = kind === 'posts' ? [resolvers.posts, legacyPost] : [resolvers[kind]]
   for (const group of batches(ids)) {
     const wanted = new Set(group)
     const pattern = `[{,][[:space:]]*"id"[[:space:]]*:[[:space:]]*"?(${group.join('|')})"?[[:space:]]*[,}]`
@@ -87,11 +84,11 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
         .throwOnError()
     for await (const rows of pages(query)) {
       for (const row of rows) {
-        const legacy = row.resolver === TweetResolver.type
+        const legacy = row.resolver === legacyPost
         const record = readRecord(row.content, legacy)
         if (!record || !wanted.has(record.id)) continue
         const previous = roots.get(record.id)
-        if (!previous || (!legacy && previous.resolver === TweetResolver.type)) {
+        if (!previous || (!legacy && previous.resolver === legacyPost)) {
           roots.set(record.id, { ...row, record })
         }
       }
@@ -202,7 +199,7 @@ export async function importBookmarkBatch(
   for (const kind of kinds) {
     for (const [id, incoming] of records[kind]) {
       const root = roots[kind].get(id)
-      if (!root || root.resolver === TweetResolver.type) continue
+      if (!root || root.resolver === legacyPost) continue
       const record = supplement(root.record, incoming)
       records[kind].set(id, record)
       if (record !== root.record) updates.push({ root, content: JSON.stringify(record) })

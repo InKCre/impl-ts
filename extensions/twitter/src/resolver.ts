@@ -3,7 +3,6 @@ import { markRaw } from 'vue'
 import {
   Block,
   Resolver,
-  ResolverCache,
   HttpStorage,
   ImageResolver,
   Storage,
@@ -14,8 +13,6 @@ import {
   type VideoSolvedContent,
 } from '@inkcre/core'
 import {
-  TweetSchema,
-  type Tweet,
   MediaRecordSchema,
   PostRecordSchema,
   PostReferenceSchema,
@@ -26,11 +23,7 @@ import {
   type PostReference,
   type Media,
   type UserRecord,
-  RELATION_ATTACHMENT_PHOTO,
-  RELATION_ATTACHMENT_VIDEO,
 } from './schema'
-import ContentTweet from './components/contentTweet/contentTweet.vue'
-import ContentTweetPreview from './components/contentTweet/contentTweetPreview.vue'
 import ArchivePostContent from './components/contentTweet/archivePostContent.vue'
 import ArchivePostPreview from './components/contentTweet/archivePostPreview.vue'
 import ArchiveUserContent from './components/contentTweet/archiveUserContent.vue'
@@ -83,51 +76,6 @@ function postIndexText(post: Post): string {
   ]
     .filter(Boolean)
     .join('\n')
-}
-
-export class TweetResolver extends Resolver<string, Tweet> {
-  static readonly type = 'extensions.twitter.tweet.v1'
-  static readonly previewRenderer = markRaw(ContentTweetPreview)
-  static readonly solvedContentRenderer = markRaw(ContentTweet)
-
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<Tweet> {
-    const tweet = TweetSchema.parse(JSON.parse(await this.getRawContent(options)))
-    if (tweet.attachments?.length) return tweet
-
-    const relations = await this.getRelations({
-      includeOut: true,
-      includeIn: false,
-      refresh: options.refresh,
-    })
-    const attachments: string[] = []
-    for (const relation of relations) {
-      if (
-        ![RELATION_ATTACHMENT_PHOTO, RELATION_ATTACHMENT_VIDEO].some((prefix) =>
-          relation.content.startsWith(prefix)
-        )
-      )
-        continue
-      try {
-        const resolver = await ResolverCache.getResolver(await Block.get(relation.to_))
-        const content = await resolver.getSolvedContent(options)
-        if (
-          content &&
-          typeof content === 'object' &&
-          'objectUrl' in content &&
-          typeof content.objectUrl === 'string'
-        )
-          attachments.push(content.objectUrl)
-      } catch (error) {
-        console.warn(`[TweetResolver] Failed to resolve attachment relation ${relation.id}:`, error)
-      }
-    }
-    if (attachments.length) tweet.attachments = attachments
-    return tweet
-  }
-
-  async getText(options: ProjectionOptions = {}): Promise<string> {
-    return (await this.getSolvedContent(options)).text
-  }
 }
 
 export class ArchivePostResolver extends Resolver<string, ArchivePostContentModel> {

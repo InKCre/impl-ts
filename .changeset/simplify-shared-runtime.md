@@ -5,14 +5,16 @@
 '@inkcre/webext': patch
 '@inkcre/web-collection': patch
 '@inkcre/ext-bilibili': patch
-'@inkcre/ext-caldav': patch
+'@inkcre/ext-caldav': minor
 '@inkcre/ext-github': patch
-'@inkcre/ext-local-files': patch
+'@inkcre/ext-local-files': minor
 '@inkcre/ext-mail': patch
 '@inkcre/ext-memos': patch
-'@inkcre/ext-twitter': patch
+'@inkcre/ext-twitter': minor
 ---
 
 合并二进制内容解析、图路径查询与扩展构建中的重复逻辑。Twitter、Memos 和 CalDAV 共用 Python 版本选择流程，CalDAV 的连接准备和界面使用同一套运行状态判断。B 站收藏按视频直接关联收藏条目，保留跨收藏夹的独立记录。Twitter 和 B 站各自复用导入分页逻辑。Web 启动和设置页共用 Peer 连接流程。修复扩展安装页在 Peer 列表返回较慢时遗漏可选目标的问题。收紧任务准入和网页采集的状态类型，保留旧版采集队列的读取和重试。采集源详情页切换标签时保留未保存的配置，保存时提交编辑后的 JSON。修复联合开发模式下扩展资源路径错误导致清单和脚本返回 HTML 的问题。
 
 浏览器扩展保存设置后只刷新一次，导入时按请求读取队列记录。Web 的列表和图谱共用路由与内容渲染入口，图谱增量展开时保留已有节点位置。邮件按批读取关联记录，保留刊物顺序。B 站采集取消结果不明时仍按原任务核对。
+
+Twitter 旧推文、CalDAV 旧日历、联系人和集合、本地文件的 v1 阅读入口已退役，同时移除 Twitter 的旧 ContentTweet 远程组件。若信息库仍含这些旧记录，请先保留原版扩展完成迁移。Twitter 当前的用户、媒体、引用和书签导入仍可用。

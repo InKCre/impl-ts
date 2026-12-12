@@ -30,7 +30,7 @@ setInfoBaseRouter({
 const resolver = computed(() => markRaw(resolverFor(selected.value)))
 const solved = computed(() => solvedFor(selected.value))
 const nodes = ref(
-  [100, 104, 105, 108].map((id, index) => ({
+  [100, 104, 105, 109].map((id, index) => ({
     id: String(id),
     type: 'block',
     position: { x: 50 + (index % 2) * 380, y: 40 + Math.floor(index / 2) * 350 },

@@ -2,7 +2,7 @@ import ICAL from 'ical.js'
 import { z } from 'zod'
 
 export const propertyPrefix = 'caldav:property:'
-export const graphContentSchema = z.object({ href: z.string(), remainder: z.string() }).strict()
+export const graphContentSchema = z.object({ href: z.string(), remainder: z.string() })
 export const propertyLinkSchema = z
   .object({
     component: z.tuple([z.string(), z.string(), z.string()]).nullable(),

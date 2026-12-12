@@ -38,17 +38,12 @@ interface Producer {
   devDependencies: { '@inkcre/ui-web': string }
 }
 
-export function remote(
-  name: string,
-  root: string,
-  pkg: Producer,
-  exposes: Record<string, string> = {}
-) {
+export function remote(name: string, root: string, pkg: Producer) {
   return {
     name,
     filename: 'remoteEntry.js',
     manifest: true,
-    exposes: { '.': path.resolve(root, 'src/index.ts'), ...exposes },
+    exposes: { '.': path.resolve(root, 'src/index.ts') },
     shared: mfShared(
       pkg.inkcre.module_federation.host_sdk_version,
       pkg.devDependencies['@inkcre/ui-web']

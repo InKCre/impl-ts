@@ -257,19 +257,6 @@ export const PostSchema = strictObject({
 })
 export type Post = z.infer<typeof PostSchema>
 
-export const TweetSchema = z.object({
-  id: z.number(),
-  user_id: z.string().nullable().optional(),
-  conversation_id: z.number().nullable().optional(),
-  quote: z.number().nullable().optional(),
-  text: z.string(),
-  attachments: z.array(z.string()).optional(),
-  links: z.array(z.string()).optional(),
-})
-export type Tweet = z.infer<typeof TweetSchema>
-export const RELATION_ATTACHMENT_PHOTO = 'attachment:photo'
-export const RELATION_ATTACHMENT_VIDEO = 'attachment:video'
-
 export const referenceSchema = 'extensions.twitter.reference.v1'
 const ReferenceBaseSchema = { schema: z.literal(referenceSchema) }
 export const PostReferenceSchema = z.discriminatedUnion('type', [
