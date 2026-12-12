@@ -265,8 +265,9 @@ void test('two folders share a video and keep separate membership links on repla
   assert.equal(new Set(links('item').map((row) => row.to_)).size, 1)
 })
 
-void test('an existing membership for another video is never reused', async (context) => {
+void test('replay finds the right membership beyond a short first page', async (context) => {
   const database = new Database()
+  database.pageLimit = 1
   attach(context, database)
   const value = source()
   database.rows.sources.push(structuredClone(value) as unknown as Row)
@@ -283,6 +284,8 @@ void test('an existing membership for another video is never reused', async (con
     { id: 2, from_: 12, to_: 11, content: 'item' }
   )
   await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
+  await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
+  assert.equal(database.rows.relations.filter((row) => row.content === 'contains').length, 2)
   const currentVideo = database.rows.blocks.find(
     (row) => row.resolver === resolverTypes.video && JSON.parse(String(row.content)).aid === '11'
   )!

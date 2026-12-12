@@ -6,7 +6,14 @@ import {
   ArchiveUserResolver,
   TweetResolver,
 } from './resolver'
-import { IdSchema, PostReferenceSchema, PostSchema, type Id, type PostReference } from './schema'
+import {
+  IdSchema,
+  referenceSchema as schema,
+  PostReferenceSchema,
+  PostSchema,
+  type Id,
+  type PostReference,
+} from './schema'
 
 const resolvers = {
   posts: ArchivePostResolver.type,
@@ -14,7 +21,6 @@ const resolvers = {
   media: ArchiveMediaResolver.type,
 }
 const kinds = ['posts', 'users', 'media'] as const
-const referenceSchema = 'extensions.twitter.reference.v1'
 const batchSize = 100
 const pageSize = 200
 const storedPostSchema = PostSchema.loose()
@@ -24,21 +30,43 @@ type NativeRecord = Record<string, unknown> & { id: Id }
 type Root = { id: number; resolver: string; updated_at: string | null; record: NativeRecord }
 type Reference = { kind: Kind; id: Id; content: PostReference }
 
+function byKind<T>(create: () => T) {
+  return { posts: create(), users: create(), media: create() }
+}
+
 function* batches<T>(values: readonly T[]) {
   for (let start = 0; start < values.length; start += batchSize) {
     yield values.slice(start, start + batchSize)
   }
 }
 
-function readRecord(content: string, legacy: boolean): NativeRecord | undefined {
+async function* pages<Row extends { id: number }>(
+  read: (after: number) => PromiseLike<{ data: Row[] }>
+) {
+  let after = 0
+  while (true) {
+    const { data } = await read(after)
+    yield data
+    if (data.length < pageSize) return
+    after = data[data.length - 1]!.id
+  }
+}
+
+function readJson(text: string): unknown {
   try {
-    const json = legacy ? content.replace(/("id"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"') : content
-    const value: unknown = JSON.parse(json)
-    if (value && typeof value === 'object' && 'id' in value) {
-      const id = IdSchema.safeParse(value.id).data
-      if (id) return { ...value, id }
-    }
-  } catch {}
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function readRecord(content: string, legacy: boolean): NativeRecord | undefined {
+  const json = legacy ? content.replace(/("id"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"') : content
+  const value = readJson(json)
+  if (value && typeof value === 'object' && 'id' in value) {
+    const id = IdSchema.safeParse(value.id).data
+    if (id) return { ...value, id }
+  }
 }
 
 async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
@@ -46,9 +74,8 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
   for (const group of batches(ids)) {
     const wanted = new Set(group)
     const pattern = `[{,][[:space:]]*"id"[[:space:]]*:[[:space:]]*"?(${group.join('|')})"?[[:space:]]*[,}]`
-    let after = 0
-    while (true) {
-      const { data: rows } = await Block.dbApi
+    const query = (after: number) =>
+      Block.dbApi
         .from()
         .select('id,resolver,content,updated_at')
         .in('resolver', types)
@@ -58,6 +85,7 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
         .order('id', { ascending: true })
         .limit(pageSize)
         .throwOnError()
+    for await (const rows of pages(query)) {
       for (const row of rows) {
         const legacy = row.resolver === TweetResolver.type
         const record = readRecord(row.content, legacy)
@@ -67,8 +95,6 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
           roots.set(record.id, { ...row, record })
         }
       }
-      if (rows.length < pageSize) break
-      after = rows[rows.length - 1]!.id
     }
   }
 }
@@ -85,7 +111,6 @@ function supplement(previous: NativeRecord, incoming: NativeRecord): NativeRecor
 function references(record: NativeRecord): Reference[] {
   const post = storedPostSchema.safeParse(record).data
   if (!post) return []
-  const schema = referenceSchema
   const links: Reference[] = [
     { kind: 'users', id: post.authorId, content: { schema, type: 'author' } },
   ]
@@ -108,14 +133,6 @@ function referenceKey(from: number, to: number, ref: PostReference): string {
   return JSON.stringify([from, to, ref.type, ref.type === 'media' ? ref.position : null])
 }
 
-function readReference(content: string): PostReference | undefined {
-  try {
-    return PostReferenceSchema.safeParse(JSON.parse(content)).data
-  } catch {
-    return undefined
-  }
-}
-
 async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Map<Id, Root>>) {
   const desired = new Map<string, { from_: number; to_: number; content: string }>()
   const fromIds = new Set<number>()
@@ -133,24 +150,22 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
   }
 
   for (const group of batches([...fromIds])) {
-    let after = 0
-    while (true) {
-      const { data: rows } = await Relation.dbApi
+    const query = (after: number) =>
+      Relation.dbApi
         .from()
         .select('id,from_,to_,content')
         .in('from_', group)
-        .like('content', `%${referenceSchema}%`)
+        .like('content', `%${schema}%`)
         .gt('id', after)
         .order('id', { ascending: true })
         .limit(pageSize)
         .throwOnError()
+    for await (const rows of pages(query)) {
       for (const row of rows) {
         if (row.from_ === null || row.to_ === null) continue
-        const ref = readReference(row.content)
+        const ref = PostReferenceSchema.safeParse(readJson(row.content)).data
         if (ref) desired.delete(referenceKey(row.from_, row.to_, ref))
       }
-      if (rows.length < pageSize) break
-      after = rows[rows.length - 1]!.id
     }
   }
   for (const group of batches([...desired.values()])) {
@@ -161,16 +176,8 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
 export async function importBookmarkBatch(
   batch: Pick<BookmarkExport, 'posts' | 'users' | 'media'>
 ): Promise<void> {
-  const records: Record<Kind, Map<Id, NativeRecord>> = {
-    posts: new Map(),
-    users: new Map(),
-    media: new Map(),
-  }
-  const roots: Record<Kind, Map<Id, Root>> = {
-    posts: new Map(),
-    users: new Map(),
-    media: new Map(),
-  }
+  const records = byKind(() => new Map<Id, NativeRecord>())
+  const roots = byKind(() => new Map<Id, Root>())
   for (const kind of kinds) {
     for (const record of batch[kind]) {
       const known = Object.fromEntries(
@@ -180,8 +187,7 @@ export async function importBookmarkBatch(
     }
   }
 
-  const postIds = [...records.posts.keys()]
-  const pendingLookups = { posts: new Set<Id>(), users: new Set<Id>(), media: new Set<Id>() }
+  const pendingLookups = byKind(() => new Set<Id>())
   for (const post of records.posts.values()) {
     for (const { kind, id } of references(post)) pendingLookups[kind].add(id)
   }
@@ -203,16 +209,13 @@ export async function importBookmarkBatch(
     }
   }
 
-  const posts = new Map<Id, Reference[]>()
-  const retained = { posts: new Set<Id>(), users: new Set<Id>(), media: new Set<Id>() }
-  for (const id of postIds) {
-    const refs = references(records.posts.get(id)!)
-    posts.set(id, refs)
-    for (const ref of refs) {
-      if (!pendingLookups[ref.kind].has(ref.id) && !records[ref.kind].has(ref.id)) {
-        retained[ref.kind].add(ref.id)
-      }
-      if (!records[ref.kind].has(ref.id)) records[ref.kind].set(ref.id, { id: ref.id })
+  const posts = new Map(Array.from(records.posts, ([id, post]) => [id, references(post)] as const))
+  const retained = byKind(() => new Set<Id>())
+  for (const refs of posts.values()) {
+    for (const { kind, id } of refs) {
+      if (records[kind].has(id)) continue
+      if (!pendingLookups[kind].has(id)) retained[kind].add(id)
+      records[kind].set(id, { id })
     }
   }
   await Promise.all(kinds.map((kind) => findRoots(kind, [...retained[kind]], roots[kind])))

@@ -1,8 +1,4 @@
-import { z } from 'zod'
-
-function strictObject<T extends z.ZodRawShape>(shape: T) {
-  return z.strictObject(shape)
-}
+import { strictObject, z } from 'zod'
 
 const count = z.number().int().nonnegative()
 
@@ -298,8 +294,8 @@ export const RELATION_ATTACHMENT_PHOTO = 'attachment:photo'
 export const RELATION_ATTACHMENT_VIDEO = 'attachment:video'
 export const RELATION_ENTITIES_URL = 'entities:url'
 
-const REFERENCE_SCHEMA = 'extensions.twitter.reference.v1'
-const ReferenceBaseSchema = { schema: z.literal(REFERENCE_SCHEMA) }
+export const referenceSchema = 'extensions.twitter.reference.v1'
+const ReferenceBaseSchema = { schema: z.literal(referenceSchema) }
 export const PostReferenceSchema = z.discriminatedUnion('type', [
   strictObject({ ...ReferenceBaseSchema, type: z.literal('author') }),
   strictObject({
