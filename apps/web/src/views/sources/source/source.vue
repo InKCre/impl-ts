@@ -456,7 +456,7 @@ async function onDeleteSource() {
           <SchemaConfigEditor
             v-model="creator.draft.config"
             :label="t('source.config')"
-            @validation="creator.draft?.kind === 'job' && (creator.draft.validation = $event)"
+            @validated="creator.draft?.kind === 'job' && (creator.draft.validated = $event)"
           />
         </template>
         <InkInput

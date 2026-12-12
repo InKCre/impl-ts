@@ -7,8 +7,6 @@ import {
   InkJsonEditor,
   InkTabs,
   canRenderJsonSchema,
-  type FormValidation,
-  type JsonEditorValidation,
   type JSONSchema,
 } from '@inkcre/ui-web'
 
@@ -21,7 +19,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
-  validation: [result: JsonEditorValidation]
+  validated: [text: string | undefined]
 }>()
 const { t } = useI18n()
 const visualSchema = computed<JSONSchema | null>(() =>
@@ -48,14 +46,6 @@ function updateJson(text: string) {
   modeError.value = false
   emit('update:modelValue', text)
 }
-function onVisualValidation(result: FormValidation) {
-  emit('validation', {
-    text: props.modelValue,
-    status: result.status,
-    valid: result.valid,
-    messages: [...result.rootErrors, ...Object.values(result.errors).flat()],
-  })
-}
 function selectMode(value: string) {
   if (value === mode.value) return
   if (value === 'visual' && !formData.value) {
@@ -63,7 +53,7 @@ function selectMode(value: string) {
     return
   }
   modeError.value = false
-  emit('validation', { text: props.modelValue, status: 'pending', valid: false, messages: [] })
+  emit('validated', undefined)
   mode.value = value === 'visual' ? 'visual' : 'json'
 }
 </script>
@@ -87,7 +77,7 @@ function selectMode(value: string) {
       :embedded="true"
       :disabled="disabled"
       @update:form-data="updateJson(JSON.stringify($event, null, 2))"
-      @validation="onVisualValidation"
+      @validation="emit('validated', $event.valid ? modelValue : undefined)"
     />
     <InkJsonEditor
       v-else
@@ -98,7 +88,7 @@ function selectMode(value: string) {
       :rows="8"
       :disabled="disabled"
       @update:model-value="updateJson"
-      @validation="emit('validation', $event)"
+      @validation="emit('validated', $event.valid ? $event.text : undefined)"
     />
   </div>
 </template>

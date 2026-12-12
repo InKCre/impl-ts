@@ -1,14 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useAsyncState } from '@vueuse/core'
-import {
-  InkInput,
-  InkDropdown,
-  InkForm,
-  InkButton,
-  InkLoading,
-  type JsonEditorValidation,
-} from '@inkcre/ui-web'
+import { InkInput, InkDropdown, InkForm, InkButton, InkLoading } from '@inkcre/ui-web'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
 import { SourceType, type Source, type SourceForm } from '@inkcre/core'
 import { useI18n } from 'vue-i18n'
@@ -30,7 +23,7 @@ const currentSourceType = computed(() =>
   sourceTypes.value.find((type) => type.id === props.modelValue.type)
 )
 const configJson = ref('')
-const validation = ref<JsonEditorValidation>()
+const validated = ref<string>()
 const initial = ref({
   nickname: props.modelValue.nickname,
   type: props.modelValue.type,
@@ -41,14 +34,14 @@ watch(
   (source) => {
     configJson.value = JSON.stringify(source.config, null, 2)
     initial.value = { nickname: source.nickname, type: source.type, config: configJson.value }
-    validation.value = undefined
+    validated.value = undefined
   },
   { immediate: true }
 )
 watch(
   currentSourceType,
   () => {
-    validation.value = undefined
+    validated.value = undefined
   },
   { flush: 'sync' }
 )
@@ -63,8 +56,7 @@ const canSave = computed(
     !typesLoading.value &&
     !typesError.value &&
     Boolean(currentSourceType.value) &&
-    validation.value?.status === 'valid' &&
-    validation.value.text === configJson.value
+    validated.value === configJson.value
 )
 function readConfig(): unknown {
   if (!canSave.value) throw new Error(t('common.invalidConfig'))
@@ -101,7 +93,7 @@ defineExpose({ canSave, isDirty, readConfig, sourceTypes })
       :placeholder="t('source.configPlaceholder')"
       :rows="8"
       :disabled="disabled"
-      @validation="validation = $event"
+      @validated="validated = $event"
     />
     <slot />
   </InkForm>

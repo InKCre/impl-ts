@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { InkButton, InkDialog, type JsonEditorValidation } from '@inkcre/ui-web'
+import { InkButton, InkDialog } from '@inkcre/ui-web'
 import SchemaConfigEditor from './schemaConfigEditor.vue'
 import { parseConfig } from './parse-config'
 
@@ -14,16 +14,14 @@ const props = defineProps<{
 const { t } = useI18n()
 const visible = ref(false)
 const text = ref('')
-const validation = ref<JsonEditorValidation>()
+const validated = ref<string>()
 const saving = ref(false)
 const error = ref('')
-const valid = computed(
-  () => validation.value?.status === 'valid' && validation.value.text === text.value
-)
+const valid = computed(() => validated.value === text.value)
 
 function open() {
   text.value = JSON.stringify(props.config, null, 2)
-  validation.value = undefined
+  validated.value = undefined
   error.value = ''
   visible.value = true
 }
@@ -54,7 +52,7 @@ async function submit() {
       :schema="schema"
       :label="title"
       :disabled="saving"
-      @validation="validation = $event"
+      @validated="validated = $event"
     />
     <p v-if="error" role="alert" class="text-feedback-error">{{ error }}</p>
     <template #footer>

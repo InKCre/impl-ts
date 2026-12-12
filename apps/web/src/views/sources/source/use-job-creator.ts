@@ -1,14 +1,13 @@
 import { computed, reactive, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CronForm, JobManager, type Cron, type Job } from '@inkcre/core'
-import type { JsonEditorValidation } from '@inkcre/ui-web'
 
 type Draft =
   | {
       kind: 'job'
       intent: 'ordinary' | 'backfill'
       config: string
-      validation?: JsonEditorValidation
+      validated?: string
     }
   | { kind: 'schedule'; schedule: string }
 
@@ -33,9 +32,7 @@ export function useJobCreator(options: {
   const canSubmit = computed(() => {
     const form = draft.value
     if (!form || options.blocked.value || saving.value) return false
-    return (
-      form.kind === 'schedule' || (form.config.trim() !== '' && form.validation?.valid !== false)
-    )
+    return form.kind === 'schedule' || form.validated === form.config
   })
 
   function open(kind: Draft['kind']) {
