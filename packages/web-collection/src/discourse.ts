@@ -11,19 +11,19 @@ export function discourseHTML(document: Document): string | null {
   const sections = new Map<string, string>()
   for (const post of posts) {
     const body = post.querySelector(':scope > .post, .cooked')
-    if (!body?.textContent?.trim()) return null
+    if (!body?.textContent.trim()) return null
     const header = [...post.querySelectorAll('.crawler-post-meta, .topic-meta-data')].find(
       (element) => !body.contains(element)
     )
     const number =
       post.getAttribute('data-post-number') ??
-      header?.querySelector('[itemprop="position"]')?.textContent?.trim() ??
+      header?.querySelector('[itemprop="position"]')?.textContent.trim() ??
       /^post_([1-9][0-9]*)$/.exec(post.id)?.[1]
     if (!number || !/^[1-9][0-9]*$/.test(number)) return null
     const author = header?.querySelector('.creator, .names .username')
-    const name = author?.textContent?.replace(/\s+/g, ' ').trim()
+    const name = author?.textContent.replace(/\s+/g, ' ').trim()
     const date = header?.querySelector('time[datetime], .post-date')
-    const time = date?.getAttribute('datetime') ?? date?.textContent?.replace(/\s+/g, ' ').trim()
+    const time = date?.getAttribute('datetime') ?? date?.textContent.replace(/\s+/g, ' ').trim()
     const heading = [`#${number}`, name, time].filter(Boolean).join(' · ')
 
     const article = document.createElement('article')

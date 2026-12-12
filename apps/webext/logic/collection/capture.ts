@@ -110,7 +110,7 @@ export function capturePage(selectionOnly: boolean): PageCapture {
     return clone
   }
   const structured = [...document.querySelectorAll('script[type="application/ld+json"]')]
-    .map((element) => element.textContent ?? '')
+    .map((element) => element.textContent)
     .filter((value) => value.length <= 32_768)
     .slice(0, 8)
   let parts
