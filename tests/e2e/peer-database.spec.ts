@@ -1435,6 +1435,12 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await expect(editor).toHaveAttribute('aria-invalid', 'true')
     await editor.fill('{"limit":2}')
     await expect(save).toBeEnabled()
+    await dialog.getByRole('tab', { name: 'Form' }).click()
+    await expect(dialog.getByRole('textbox', { name: 'Limit' })).toHaveValue('2')
+    await expect(save).toBeEnabled()
+    await dialog.getByRole('tab', { name: 'JSON' }).click()
+    await expect(editor).toHaveText('{"limit":2}')
+    await expect(save).toBeEnabled()
 
     let releaseRequest!: () => void
     const pending = new Promise<void>((resolve) => {
@@ -2148,6 +2154,7 @@ test('Source titles and edited configuration survive navigation and refresh', as
     await page.getByRole('tab', { name: 'Config' }).click()
     await page.getByRole('tab', { name: 'JSON', exact: true }).click()
     await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
+    await page.getByRole('tab', { name: 'Form', exact: true }).click()
     const save = page.getByRole('button', { name: 'Save', exact: true })
     await expect(save).toBeEnabled()
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)

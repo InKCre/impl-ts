@@ -32,43 +32,25 @@ const tabs = computed(() => [
   { value: 'json', label: t('common.json') },
 ])
 const mode = ref<'visual' | 'json'>('json')
-const formData = ref<Record<string, unknown>>({})
+const formData = computed(() => parseConfig(props.modelValue))
 const modeError = ref(false)
-let lastEmitted = ''
 
 watch(
   () => props.schema,
   () => {
     modeError.value = false
-    const object = parseConfig(props.modelValue)
-    formData.value = object ?? {}
-    mode.value = visualSchema.value && object ? 'visual' : 'json'
+    mode.value = visualSchema.value && formData.value ? 'visual' : 'json'
   },
   { immediate: true }
 )
-watch(
-  () => props.modelValue,
-  (text) => {
-    if (text === lastEmitted) return
-    const object = parseConfig(text)
-    if (object) formData.value = object
-  }
-)
 
-function updateVisual(value: Record<string, unknown>) {
-  formData.value = value
-  lastEmitted = JSON.stringify(value, null, 2)
-  emit('update:modelValue', lastEmitted)
-}
 function updateJson(text: string) {
   modeError.value = false
-  lastEmitted = text
   emit('update:modelValue', text)
 }
 function onVisualValidation(result: FormValidation) {
-  const text = JSON.stringify(formData.value, null, 2)
   emit('validation', {
-    text,
+    text: props.modelValue,
     status: result.status,
     valid: result.valid,
     messages: [...result.rootErrors, ...Object.values(result.errors).flat()],
@@ -76,13 +58,9 @@ function onVisualValidation(result: FormValidation) {
 }
 function selectMode(value: string) {
   if (value === mode.value) return
-  if (value === 'visual') {
-    const object = parseConfig(props.modelValue)
-    if (!visualSchema.value || !object) {
-      modeError.value = true
-      return
-    }
-    formData.value = object
+  if (value === 'visual' && !formData.value) {
+    modeError.value = true
+    return
   }
   modeError.value = false
   emit('validation', { text: props.modelValue, status: 'pending', valid: false, messages: [] })
@@ -103,12 +81,12 @@ function selectMode(value: string) {
       {{ t('common.fixJsonBeforeForm') }}
     </p>
     <InkAutoForm
-      v-if="mode === 'visual' && visualSchema"
+      v-if="mode === 'visual' && visualSchema && formData"
       :schema="visualSchema"
       :form-data="formData"
       :embedded="true"
       :disabled="disabled"
-      @update:form-data="updateVisual"
+      @update:form-data="updateJson(JSON.stringify($event, null, 2))"
       @validation="onVisualValidation"
     />
     <InkJsonEditor
