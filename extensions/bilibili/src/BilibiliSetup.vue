@@ -34,16 +34,22 @@ const folders = shallowRef<Folder[]>([])
 const selectedFolders = ref<string[]>([])
 const maxPages = ref('10')
 const latestJob = shallowRef<Job | null>(null)
-const busy = ref<'discover' | 'read' | 'save' | 'submit' | 'cancel' | 'refresh' | 'open' | null>(
-  null
-)
+type Write = { kind: 'save' | 'submit' } | { kind: 'cancel'; job: number }
+const readFailures = {
+  refresh: '无法读取采集源，请检查信息库连接后刷新。',
+  read: '无法读取 B 站收藏夹。',
+  discover: '无法查找浏览器。',
+  open: '无法打开已保存资料。',
+}
+type Read = keyof typeof readFailures
+const busy = ref<Read | Write['kind'] | null>(null)
 const error = ref('')
 const notice = ref('')
-const requiresRefresh = ref(false)
-const cancellationTarget = ref<number | null>(null)
+const unconfirmed = shallowRef<Write | null>(null)
+const writeBlocked = computed(() => !!busy.value || !!unconfirmed.value)
 const controller = new AbortController()
 const router = getInfoBaseRouter()
-const jobStatus: Record<string, string> = {
+const jobStatus: Record<Job['status'], string> = {
   pending: '等待领取',
   running: '采集中',
   finished: '任务已结束',
@@ -58,6 +64,7 @@ let poll: ReturnType<typeof setTimeout> | undefined
 const current = computed(() =>
   sources.value.find((source) => String(source.id) === sourceRef.value)
 )
+const saved = computed(() => SourceConfigSchema.safeParse(current.value?.config).data)
 const sourceOptions = computed(() => [
   { label: '新建采集源', value: '' },
   ...sources.value.map((source) => ({
@@ -75,48 +82,35 @@ const draftConfig = computed(() =>
     folder_ids: [...selectedFolders.value].sort(),
   })
 )
-const dirty = computed(() => {
-  if (!current.value || !draftConfig.value.success) return true
-  const saved = SourceConfigSchema.safeParse(current.value.config)
-  return (
-    !saved.success ||
-    scopeKey(saved.data) !== scopeKey(draftConfig.value.data) ||
-    nickname.value !== (current.value.nickname ?? '')
-  )
-})
+const dirty = computed(
+  () =>
+    !saved.value ||
+    !draftConfig.value.success ||
+    scopeKey(saved.value) !== scopeKey(draftConfig.value.data) ||
+    nickname.value !== (current.value?.nickname ?? '')
+)
 const activeJob = computed(() => !!latestJob.value && !latestJob.value.isTerminal)
 const eligibilityIssue = computed(() => {
   if (!current.value) return ''
-  const config = SourceConfigSchema.safeParse(current.value.config)
-  if (!config.success) return '此采集源的配置不完整，请重新确认账号和收藏夹。'
-  return BrowserAccess.hasBinding(config.data.provider)
+  if (!saved.value) return '此采集源的配置不完整，请重新确认账号和收藏夹。'
+  return BrowserAccess.hasBinding(saved.value.provider)
     ? ''
     : '此 Web Peer 尚未绑定所选浏览器，因此不会领取此采集源的任务。请查找浏览器并读取收藏夹完成绑定。'
 })
 const progress = computed(() => {
-  const value = ProgressSchema.safeParse(current.value?.state.bilibili)
-  return value.success ? value.data : null
+  return ProgressSchema.safeParse(current.value?.state.bilibili).data
 })
 
 watch(sourceRef, () => {
   generation++
-  const value = current.value
-  const config = SourceConfigSchema.safeParse(value?.config)
-  const sameSession =
-    config.success &&
-    provider.value === config.data.provider &&
-    account.value?.mid === config.data.account_mid
-  const knownAccount = account.value
-  const knownFolders = folders.value
-  nickname.value = value?.nickname ?? 'B 站收藏夹'
-  provider.value = config.success ? config.data.provider : ''
-  account.value = config.success
-    ? sameSession
-      ? knownAccount
-      : { mid: config.data.account_mid }
-    : null
-  folders.value = sameSession ? knownFolders : []
-  selectedFolders.value = config.success ? [...config.data.folder_ids] : []
+  const config = saved.value
+  nickname.value = current.value?.nickname ?? 'B 站收藏夹'
+  if (!config || provider.value !== config.provider || account.value?.mid !== config.account_mid) {
+    account.value = config ? { mid: config.account_mid } : null
+    folders.value = []
+  }
+  provider.value = config?.provider ?? ''
+  selectedFolders.value = [...(config?.folder_ids ?? [])]
   latestJob.value = null
   notice.value = ''
   error.value = ''
@@ -158,11 +152,36 @@ async function refreshStatus() {
   }
 }
 
-async function refresh() {
+async function run(action: Read | Write, work: () => Promise<void>) {
   if (busy.value) return
-  busy.value = 'refresh'
+  busy.value = typeof action === 'string' ? action : action.kind
   error.value = ''
+  const epoch = generation
   try {
+    await work()
+  } catch (cause) {
+    if (!mounted || (action === 'read' && epoch !== generation)) return
+    const message = cause instanceof Error ? cause.message : null
+    if (typeof action === 'string') {
+      error.value = action === 'refresh' ? readFailures.refresh : (message ?? readFailures[action])
+      return
+    }
+    unconfirmed.value = action
+    if (action.kind === 'cancel') {
+      error.value = `无法确认任务 #${action.job} 的取消结果，请刷新原任务状态；不会自动重复发送取消请求。`
+    } else {
+      error.value =
+        action.kind === 'save'
+          ? `${message ?? '保存失败。'} 请先刷新并检查保存结果，再继续操作。`
+          : `${message ?? '提交失败。'} 请刷新任务状态后再继续，不会自动重复提交。`
+    }
+  } finally {
+    if (mounted) busy.value = null
+  }
+}
+
+function refresh() {
+  return run('refresh', async () => {
     const result = await Source.dbApi
       .from()
       .select()
@@ -173,29 +192,21 @@ async function refresh() {
     sources.value = (result.data ?? []).map((row) => Source.parse(row))
     providers.value = BrowserAccess.bindings()
     await refreshStatus()
-    if (cancellationTarget.value !== null) {
-      const observed = await Job.get(cancellationTarget.value)
+    if (unconfirmed.value?.kind === 'cancel') {
+      const observed = await Job.get(unconfirmed.value.job)
       if (!mounted) return
       notice.value = observed.isTerminal
         ? `原任务 #${observed.id} 当前为${jobStatus[observed.status]}。`
         : observed.abort_requested
           ? `原任务 #${observed.id} 的取消请求已记录，等待任务结束。`
           : `原任务 #${observed.id} 尚未记录取消请求，可根据当前状态重新操作。`
-      cancellationTarget.value = null
     }
-    requiresRefresh.value = false
-  } catch {
-    if (mounted) error.value = '无法读取采集源，请检查信息库连接后刷新。'
-  } finally {
-    if (mounted) busy.value = null
-  }
+    unconfirmed.value = null
+  })
 }
 
-async function discover() {
-  if (busy.value) return
-  busy.value = 'discover'
-  error.value = ''
-  try {
+function discover() {
+  return run('discover', async () => {
     const found = await BrowserAccess.discover(controller.signal)
     if (!mounted) return
     const all = new Map(BrowserAccess.bindings().map((value) => [value.provider, value]))
@@ -204,20 +215,14 @@ async function discover() {
     notice.value = found.length
       ? `找到 ${found.length} 个已授权此网页的浏览器，请选择后读取收藏夹。`
       : '未发现浏览器。请在 InKCre 浏览器扩展设置中授权当前网页地址，再重新查找。'
-  } catch (cause) {
-    if (mounted) error.value = cause instanceof Error ? cause.message : '无法查找浏览器。'
-  } finally {
-    if (mounted) busy.value = null
-  }
+  })
 }
 
-async function readFolders() {
+function readFolders() {
   const binding = providers.value.find((value) => value.provider === provider.value)
-  if (busy.value || !binding) return
-  busy.value = 'read'
-  error.value = ''
+  if (!binding || busy.value) return
   const epoch = ++generation
-  try {
+  return run('read', async () => {
     BrowserAccess.bind(binding)
     const value = await discoverFavorites(binding.provider, controller.signal)
     if (!mounted || epoch !== generation) return
@@ -228,20 +233,13 @@ async function readFolders() {
       ? selectedFolders.value.filter((id) => value.folders.some((folder) => folder.id === id))
       : []
     notice.value = `已读取 ${value.folders.length} 个自建收藏夹，请确认账号并选择要保存的收藏夹。`
-  } catch (cause) {
-    if (mounted && epoch === generation)
-      error.value = cause instanceof Error ? cause.message : '无法读取 B 站收藏夹。'
-  } finally {
-    if (mounted && epoch === generation) busy.value = null
-  }
+  })
 }
 
-async function save() {
-  if (busy.value || !draftConfig.value.success || activeJob.value || requiresRefresh.value) return
-  busy.value = 'save'
-  error.value = ''
-  try {
-    const config = draftConfig.value.data
+function save() {
+  const config = draftConfig.value.data
+  if (!config || activeJob.value || unconfirmed.value) return
+  return run({ kind: 'save' }, async () => {
     const source = current.value
       ? Source.parse(
           (
@@ -258,54 +256,34 @@ async function save() {
     sources.value = [source, ...sources.value.filter((value) => value.id !== source.id)]
     sourceRef.value = String(source.id)
     notice.value = '采集源已保存，可以开始采集。'
-  } catch (cause) {
-    if (mounted) {
-      requiresRefresh.value = true
-      error.value = `${cause instanceof Error ? cause.message : '保存失败。'} 请先刷新并检查保存结果，再继续操作。`
-    }
-  } finally {
-    if (mounted) busy.value = null
-  }
+  })
 }
 
-async function collect() {
-  if (busy.value || !current.value || dirty.value || activeJob.value || requiresRefresh.value)
-    return
+function collect() {
+  const source = current.value
+  if (writeBlocked.value || !source || dirty.value || activeJob.value) return
   const options = CollectConfigSchema.safeParse({ max_pages: Number(maxPages.value) })
   if (!options.success) {
     error.value = '单次采集分页应为 1 至 100 的整数。'
     return
   }
-  busy.value = 'submit'
-  error.value = ''
-  try {
+  return run({ kind: 'submit' }, async () => {
     const job = await JobManager.create(
       'core.source.collect.v1',
-      { source: current.value.id, config: options.data },
+      { source: source.id, config: options.data },
       900
     )
     if (!mounted) return
     latestJob.value = job
     notice.value = `采集任务 #${job.id} 已提交。保持此 Web Peer 和所选浏览器运行。`
     schedulePoll()
-  } catch (cause) {
-    if (mounted) {
-      requiresRefresh.value = true
-      error.value = `${cause instanceof Error ? cause.message : '提交失败。'} 请刷新任务状态后再继续，不会自动重复提交。`
-    }
-  } finally {
-    if (mounted) busy.value = null
-  }
+  })
 }
 
-async function requestCancellation() {
+function requestCancellation() {
   const target = latestJob.value
-  if (busy.value || !target || target.isTerminal || target.abort_requested || requiresRefresh.value)
-    return
-  busy.value = 'cancel'
-  error.value = ''
-  cancellationTarget.value = target.id
-  try {
+  if (unconfirmed.value || !target || target.isTerminal || target.abort_requested) return
+  return run({ kind: 'cancel', job: target.id }, async () => {
     const result = await Job.dbApi
       .update({ abort_requested: true })
       .eq('id', target.id)
@@ -316,36 +294,26 @@ async function requestCancellation() {
     const observed = result.data ? Job.parse(result.data) : await Job.get(target.id)
     if (!mounted) return
     if (latestJob.value?.id === target.id) latestJob.value = observed
-    cancellationTarget.value = null
     notice.value = observed.isTerminal
       ? `任务 #${observed.id} 当前为${jobStatus[observed.status]}。`
       : `任务 #${observed.id} 的取消请求已记录，等待任务实际结束。`
     schedulePoll()
-  } catch {
-    if (mounted) {
-      requiresRefresh.value = true
-      error.value = `无法确认任务 #${target.id} 的取消结果，请刷新原任务状态；不会自动重复发送取消请求。`
-    }
-  } finally {
-    if (mounted) busy.value = null
-  }
+  })
 }
 
-async function openSaved() {
-  const source = current.value
-  if (busy.value || !source?.block) return
-  const config = SourceConfigSchema.safeParse(source.config)
-  if (!config.success) {
+function openSaved() {
+  const block = current.value?.block
+  const config = saved.value
+  if (busy.value || !block) return
+  if (!config) {
     error.value = '采集源配置无法识别。'
     return
   }
-  busy.value = 'open'
-  error.value = ''
-  try {
+  return run('open', async () => {
     const links = await Relation.dbApi
       .from()
       .select()
-      .eq('from_', source.block)
+      .eq('from_', block)
       .eq('content', 'collects')
       .throwOnError()
     const roots = await Block.getMany((links.data ?? []).map((link) => Relation.parse(link).to_))
@@ -355,16 +323,12 @@ async function openSaved() {
       const content = await block.getHydratedContent()
       if (typeof content !== 'string') continue
       const user = UserSchema.parse(JSON.parse(content))
-      if (user.mid === config.data.account_mid) root = block
+      if (user.mid === config.account_mid) root = block
     }
     if (!mounted) return
     if (!root) throw new Error('尚未找到此采集源已保存的 B 站账号资料。')
     router.push({ name: 'solved-content', block: root.id })
-  } catch (cause) {
-    if (mounted) error.value = cause instanceof Error ? cause.message : '无法打开已保存资料。'
-  } finally {
-    if (mounted) busy.value = null
-  }
+  })
 }
 
 onMounted(() => void refresh())
@@ -453,7 +417,7 @@ onUnmounted(() => {
         text="保存采集源"
         theme="primary"
         :is-loading="busy === 'save'"
-        :disabled="!!busy || !draftConfig.success || !dirty || activeJob || requiresRefresh"
+        :disabled="writeBlocked || !draftConfig.success || !dirty || activeJob"
       />
     </InkForm>
     <section v-if="current" class="bilibili-run">
@@ -473,7 +437,7 @@ onUnmounted(() => {
           text="开始采集"
           theme="primary"
           :is-loading="busy === 'submit'"
-          :disabled="!!busy || dirty || activeJob || requiresRefresh"
+          :disabled="writeBlocked || dirty || activeJob"
           @click="collect"
         />
         <InkButton
@@ -486,7 +450,7 @@ onUnmounted(() => {
           v-if="activeJob"
           :text="latestJob?.abort_requested ? '已请求取消' : '请求取消'"
           :is-loading="busy === 'cancel'"
-          :disabled="!!busy || !!latestJob?.abort_requested || requiresRefresh"
+          :disabled="writeBlocked || !!latestJob?.abort_requested"
           @click="requestCancellation"
         />
         <InkButton
