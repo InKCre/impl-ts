@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { repoRoot } from './contract-files.mjs'
+import { appTargets, devRoute } from './dev-origin.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const portlessBin = `${repoRoot}/node_modules/.bin/portless`
 
 function output(command, args) {
@@ -23,16 +23,7 @@ try {
   process.exit(1)
 }
 
-if (!/^[a-f0-9]{16}$/.test(instance)) {
-  console.error('[dev:stop] SVC returned an invalid worktree instance.')
-  process.exit(1)
-}
-
-const routeNames = new Set([
-  `client-web-${instance}`,
-  `client-web-ui-${instance}`,
-  `webext-${instance}`,
-])
+const routeNames = new Set(appTargets.map((target) => devRoute(target, instance)))
 const routes = output(portlessBin, ['list'])
 const processes = []
 

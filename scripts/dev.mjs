@@ -1,15 +1,13 @@
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { repoRoot } from './contract-files.mjs'
+import { appTargets, devRoute } from './dev-origin.mjs'
 
 import { uiSourceForVite, uiSourceFromArgs } from './ui-source.ts'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const target = process.argv[2]
-const supportedTargets = new Set(['web', 'web-ui', 'webext'])
-
-if (!supportedTargets.has(target)) {
-  console.error(`Usage: node scripts/dev.mjs <${[...supportedTargets].join('|')}>`)
+if (!appTargets.includes(target)) {
+  console.error(`Usage: node scripts/dev.mjs <${appTargets.join('|')}>`)
   process.exit(2)
 }
 
@@ -40,7 +38,7 @@ async function runDeclaredTarget() {
     return 1
   }
 
-  const isWebTarget = target === 'web' || target === 'web-ui'
+  const isWebTarget = target !== 'webext'
   if (target === 'web-ui') {
     try {
       uiSourceForVite('serve')
@@ -50,9 +48,7 @@ async function runDeclaredTarget() {
     }
   }
 
-  const routePrefix =
-    target === 'web-ui' ? 'client-web-ui' : target === 'web' ? 'client-web' : 'webext'
-  const name = `${routePrefix}-${instance}`
+  const name = devRoute(target, instance)
   const cwd = `${repoRoot}/${isWebTarget ? 'apps/web' : 'apps/webext'}`
   const command = isWebTarget ? ['pnpm', 'exec', 'vite'] : ['node', '../../scripts/dev-wxt.mjs']
 

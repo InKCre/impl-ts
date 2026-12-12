@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { repoRoot, extensionPackages, filesUnder, readJson, exists } from './contract-files.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { appTargets, devRoute, localTargets } from './dev-origin.mjs'
 import { inspectBrowserRuntimeSource } from './browser-runtime-contract.mjs'
 
 const jsonOutput = process.argv.includes('--json')
@@ -7,7 +9,6 @@ const errors = []
 
 const rootPackage = await readJson('package.json')
 const webPackage = await readJson('apps/web/package.json')
-const svcConfig = await readJson('svc.json')
 
 const nodeRuntime = rootPackage.devEngines?.runtime
 if (
@@ -98,53 +99,37 @@ for (const legacyExport of ['httpAdapter', 'envAdapter', 'createEnvAdapter']) {
   }
 }
 
-const localTargets = svcConfig.dev?.targets
-if (!localTargets) {
-  errors.push('svc.json must declare development targets')
-} else {
-  const expectedTargets = {
-    database: {
-      probe: ['node', 'scripts/probe-database.mjs', '${dev.instance}'],
-      command: ['node', 'scripts/database-runtime.mjs', 'ensure', '${dev.instance}'],
-      environment: {
-        INKCRE_DATABASE_PROVIDER: 'local',
-      },
-    },
-    ...Object.fromEntries(
-      ['web', 'web-ui', 'webext'].map((name) => [
-        name,
-        {
-          probe: ['node', 'scripts/probe-dev.mjs', name, '${dev.instance}'],
-          command: ['node', 'scripts/dev.mjs', name],
-        },
-      ])
-    ),
-  }
+function checkTarget(name, probe, command) {
+  const target = localTargets[name]
+  if (target?.scope !== 'worktree') errors.push(`SVC target "${name}" must be worktree-scoped`)
+  if (
+    target?.probe?.kind !== 'exec' ||
+    !isDeepStrictEqual(target.probe.argv, ['node', ...probe, '${dev.instance}'])
+  )
+    errors.push(`SVC target "${name}" must use its worktree identity probe`)
+  if (!isDeepStrictEqual(target?.provision?.argv, ['node', ...command]))
+    errors.push(`SVC target "${name}" must provision through ${command[0]}`)
+}
 
-  for (const [name, expected] of Object.entries(expectedTargets)) {
-    const target = localTargets[name]
-    if (!target) {
-      errors.push(`svc.json is missing local target "${name}"`)
-      continue
-    }
-    if (target.scope !== 'worktree') {
-      errors.push(`SVC target "${name}" must be worktree-scoped`)
-    }
-    if (
-      target.probe?.kind !== 'exec' ||
-      JSON.stringify(target.probe.argv) !== JSON.stringify(expected.probe)
-    ) {
-      errors.push(`SVC target "${name}" must use the identity probe that proves dev.instance`)
-    }
-    if (JSON.stringify(target.provision?.argv) !== JSON.stringify(expected.command)) {
-      errors.push(`SVC target "${name}" must provision through scripts/dev.mjs`)
-    }
-    if (
-      expected.environment &&
-      JSON.stringify(target.provision?.env) !== JSON.stringify(expected.environment)
-    ) {
-      errors.push(`SVC target "${name}" must commit only the portable local provider default`)
-    }
+checkTarget(
+  'database',
+  ['scripts/probe-database.mjs'],
+  ['scripts/database-runtime.mjs', 'ensure', '${dev.instance}']
+)
+if (
+  !isDeepStrictEqual(localTargets.database?.provision?.env, { INKCRE_DATABASE_PROVIDER: 'local' })
+)
+  errors.push('SVC database target must commit only the portable local provider default')
+
+const routes = new Set()
+for (const name of appTargets) {
+  checkTarget(name, ['scripts/probe-dev.mjs', name], ['scripts/dev.mjs', name])
+  try {
+    const route = devRoute(name, '0000000000000000')
+    if (routes.has(route)) errors.push(`Duplicate SVC route for ${name}`)
+    routes.add(route)
+  } catch (error) {
+    errors.push(error.message)
   }
 }
 
@@ -193,15 +178,6 @@ for (const required of [
 if (remoteCompose.includes('eval ') || !remoteCompose.includes('"$docker_bin" compose')) {
   errors.push('remote Compose runner must preserve argv without eval or shell command construction')
 }
-const committedDatabaseEnvironment = localTargets?.database?.provision?.env
-if (
-  committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_TARGET ||
-  committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_DOCKER_BIN ||
-  committedDatabaseEnvironment?.INKCRE_DATABASE_RUNTIME_DESCRIPTOR
-) {
-  errors.push('committed SVC config must not contain machine-specific database provider values')
-}
-
 for (const path of [
   'apps/web/vite.config.ts',
   'scripts/ui-vite.ts',
@@ -227,7 +203,7 @@ if (!wxtConfig.includes('INKCRE_CHROMIUM_BINARY') || !wxtConfig.includes('disabl
 
 const result = {
   ok: errors.length === 0,
-  targets: localTargets ? Object.keys(localTargets).sort() : [],
+  targets: Object.keys(localTargets).sort(),
   configAuthority: 'browser-local',
   errors,
 }

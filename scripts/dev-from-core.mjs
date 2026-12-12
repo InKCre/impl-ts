@@ -7,7 +7,7 @@ import { promisify } from 'node:util'
 import { chromium } from '@playwright/test'
 import { CONFIG_STORAGE_KEY } from '../packages/core/src/config/types.ts'
 import { readExternalDatabaseDescriptor } from './database-provider.mjs'
-import { resolveDevOrigin } from './dev-origin.mjs'
+import { resolveDevOrigin, isDevInstance } from './dev-origin.mjs'
 import {
   readiness,
   repoRoot,
@@ -17,7 +17,6 @@ import {
 } from './database-runtime-lib.mjs'
 
 const exec = promisify(execFile)
-const instancePattern = /^[a-f0-9]{16}$/
 
 async function ensureTarget(target, cwd, env) {
   const argv = ['dev', 'ensure', target, '--repo', cwd, '--json']
@@ -32,7 +31,7 @@ async function ensureTarget(target, cwd, env) {
       throw new Error(`Could not run SVC for ${target} in ${cwd}: ${error.message}`)
     }
   }
-  if (result.ready !== true || !instancePattern.test(result.workspace?.instance ?? '')) {
+  if (result.ready !== true || !isDevInstance(result.workspace?.instance)) {
     const reason =
       result.error?.details?.reason ??
       result.error?.message ??
