@@ -48,8 +48,7 @@ export function isolateMailHtml(
     }
     for (const image of document.querySelectorAll<HTMLImageElement>('img:not([src])')) {
       const anchor = image.closest('a[href]')
-      const label =
-        image.alt.trim() || (anchor && !anchor.textContent?.trim() ? '查看图片链接' : '')
+      const label = image.alt.trim() || (anchor && !anchor.textContent.trim() ? '查看图片链接' : '')
       image.replaceWith(document.ownerDocument.createTextNode(label))
     }
   }
