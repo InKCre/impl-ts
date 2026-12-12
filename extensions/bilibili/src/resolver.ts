@@ -10,10 +10,34 @@ import {
 import BilibiliContent from './BilibiliContent.vue'
 import BilibiliPreview from './BilibiliPreview.vue'
 
+const groupsByKind = {
+  user: [{ role: 'folders', title: '已保存的收藏夹', edges: ['owns'], target: 'folder' }],
+  folder: [
+    {
+      role: 'videos',
+      title: '已保存的收藏条目',
+      edges: ['contains', 'item'],
+      target: 'video',
+    },
+  ],
+  video: [
+    { role: 'author', title: 'UP 主', edges: ['author'], target: 'user' },
+    {
+      role: 'folders',
+      title: '所在收藏夹',
+      edges: ['item', 'contains'],
+      target: 'folder',
+      reverse: true,
+    },
+  ],
+  membership: [{ role: 'item', title: '视频', edges: ['item'], target: 'video' }],
+} as const
+type Group = (typeof groupsByKind)[BilibiliRecord['kind']][number]
+
 export type RelatedRecord = BilibiliRecord & { blockId: number; membership?: Membership }
 export interface RelatedGroup {
   title: string
-  role: 'folders' | 'videos' | 'author' | 'item'
+  role: Group['role']
   items: RelatedRecord[]
   nextOffset: number | null
 }
@@ -29,12 +53,18 @@ async function recordBlock(block: Block): Promise<RelatedRecord | null> {
   return value ? { ...value, blockId: block.id } : null
 }
 
-async function edges(ids: number[], role: string, incoming = false, offset = 0, limit = 51) {
+async function edges(
+  ids: number[],
+  role: Group['edges'][number],
+  from: 'from_' | 'to_',
+  offset: number,
+  limit: number
+) {
   if (!ids.length) return []
   const result = await Relation.dbApi
     .from()
     .select()
-    .in(incoming ? 'to_' : 'from_', ids)
+    .in(from, ids)
     .eq('content', role)
     .order('id', { ascending: true })
     .range(offset, offset + limit - 1)
@@ -44,91 +74,62 @@ async function edges(ids: number[], role: string, incoming = false, offset = 0, 
 
 async function records(ids: number[]) {
   const result = await Promise.all((await Block.getMany(ids)).map(recordBlock))
-  return result.filter((value): value is RelatedRecord => value !== null)
+  return result.filter((value) => value !== null)
 }
 
 export abstract class BilibiliResolver extends Resolver<string, SolvedBilibili> {
   static readonly previewRenderer = markRaw(BilibiliPreview)
   static readonly solvedContentRenderer = markRaw(BilibiliContent)
 
-  async readGroup(role: RelatedGroup['role'], offset = 0): Promise<RelatedGroup> {
-    const value = parseRecord(this.block.resolver, JSON.parse(await this.getRawContent()))
+  private async readValue(options: ProjectionOptions = {}) {
+    const value = parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options)))
     if (!value) throw new Error('无法识别 B 站资料类型。')
-    let initial: Relation[] = []
-    let title = ''
-    let items: RelatedRecord[] = []
-    if (value.kind === 'user' && role === 'folders') {
-      title = '已保存的收藏夹'
-      initial = await edges([this.block.id], 'owns', false, offset)
-      items = (await records(initial.slice(0, 50).map((edge) => edge.to_))).filter(
-        (item) => item.kind === 'folder'
-      )
-    } else if (value.kind === 'folder' && role === 'videos') {
-      title = '已保存的收藏条目'
-      initial = await edges([this.block.id], 'contains', false, offset)
-      const memberships = (await records(initial.slice(0, 50).map((edge) => edge.to_))).filter(
-        (item) => item.kind === 'membership'
-      )
-      const links = await edges(
-        memberships.map((item) => item.blockId),
-        'item',
-        false,
-        0,
-        100
-      )
-      const videos = await records(links.map((edge) => edge.to_))
-      for (const membership of memberships) {
-        const link = links.find((edge) => edge.from_ === membership.blockId)
-        const video = videos.find((item) => item.blockId === link?.to_)
-        if (video?.kind === 'video' && membership.kind === 'membership')
-          items.push({ ...video, membership: membership.record })
-      }
-    } else if (value.kind === 'video' && role === 'author') {
-      title = 'UP 主'
-      initial = await edges([this.block.id], 'author', false, offset)
-      items = (await records(initial.slice(0, 50).map((edge) => edge.to_))).filter(
-        (item) => item.kind === 'user'
-      )
-    } else if (value.kind === 'video' && role === 'folders') {
-      title = '所在收藏夹'
-      initial = await edges([this.block.id], 'item', true, offset)
-      const membershipIds = initial.slice(0, 50).map((edge) => edge.from_)
-      const memberships = await records(membershipIds)
-      const links = await edges(membershipIds, 'contains', true, 0, 100)
-      const folders = await records(links.map((edge) => edge.from_))
-      for (const membership of memberships) {
-        const link = links.find((edge) => edge.to_ === membership.blockId)
-        const folder = folders.find((item) => item.blockId === link?.from_)
-        if (folder?.kind === 'folder' && membership.kind === 'membership')
-          items.push({ ...folder, membership: membership.record })
-      }
-    } else if (value.kind === 'membership' && role === 'item') {
-      title = '视频'
-      initial = await edges([this.block.id], 'item', false, offset)
-      items = (await records(initial.slice(0, 50).map((edge) => edge.to_))).filter(
-        (item) => item.kind === 'video'
-      )
-    } else throw new Error('此资料没有所选关系。')
-    return { title, role, items, nextOffset: initial.length > 50 ? offset + 50 : null }
+    return value
+  }
+
+  private async page(group: Group, offset = 0): Promise<RelatedGroup> {
+    const { title, role, target } = group
+    const [first, second] = group.edges
+    const reverse = 'reverse' in group
+    const [from, to] = reverse ? (['to_', 'from_'] as const) : (['from_', 'to_'] as const)
+    const initial = await edges([this.block.id], first, from, offset, 51)
+    const ids = initial.slice(0, 50).map((row) => row[to])
+    const rows = await records(ids)
+    const nextOffset = initial.length > 50 ? offset + 50 : null
+    if (!second) {
+      return { title, role, items: rows.filter((row) => row.kind === target), nextOffset }
+    }
+
+    const memberships = rows.filter((row) => row.kind === 'membership')
+    const memberIds = reverse ? ids : memberships.map((row) => row.blockId)
+    const links = await edges(memberIds, second, from, 0, 100)
+    const targets = await records(links.map((link) => link[to]))
+    const items: RelatedRecord[] = []
+    for (const membership of memberships) {
+      const link = links.find((row) => row[from] === membership.blockId)
+      const item = targets.find((row) => row.blockId === link?.[to])
+      if (item?.kind === target) items.push({ ...item, membership: membership.record })
+    }
+    return { title, role, items, nextOffset }
+  }
+
+  async readGroup(role: RelatedGroup['role'], offset = 0): Promise<RelatedGroup> {
+    const value = await this.readValue()
+    const group = groupsByKind[value.kind].find((group) => group.role === role)
+    if (!group) throw new Error('此资料没有所选关系。')
+    return this.page(group, offset)
   }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedBilibili> {
-    const value = parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options)))
-    if (!value) throw new Error('无法识别 B 站资料类型。')
-    const roles: RelatedGroup['role'][] =
-      value.kind === 'user'
-        ? ['folders']
-        : value.kind === 'folder'
-          ? ['videos']
-          : value.kind === 'video'
-            ? ['author', 'folders']
-            : ['item']
-    return { value, groups: await Promise.all(roles.map((role) => this.readGroup(role))) }
+    const value = await this.readValue(options)
+    return {
+      value,
+      groups: await Promise.all(groupsByKind[value.kind].map((group) => this.page(group))),
+    }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const value = parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options)))
-    if (!value) throw new Error('无法识别 B 站资料类型。')
+    const value = await this.readValue(options)
     const description =
       value.kind === 'video' || value.kind === 'folder' ? value.record.description : undefined
     return [recordTitle(value), description].filter(Boolean).join('\n')
