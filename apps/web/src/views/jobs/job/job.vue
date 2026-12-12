@@ -4,8 +4,8 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAsyncState, useIntervalFn } from '@vueuse/core'
 import { InkLoading, InkButton, InkField, InkSkeleton } from '@inkcre/ui-web'
-import LogsViewer from '@/components/obsrv/LogsViewer/LogsViewer.vue'
-import { formatTypeId } from '@/utils/format'
+import ObservationExplorer from '@/components/obsrv/ObservationExplorer/ObservationExplorer.vue'
+import { errorMessage, formatTypeId } from '@/utils/format'
 import { APIError, Job, JobStatus, Source, telemetryDiagnosticsUrl } from '@inkcre/core'
 import dayjs from 'dayjs'
 
@@ -37,16 +37,11 @@ const {
 } = useAsyncState(
   async () => {
     const sourceRef = job.value?.parameters.source
-    if (typeof sourceRef === 'number') {
-      return await Source.get(sourceRef)
-    }
-    return null
+    return typeof sourceRef === 'number' ? Source.get(sourceRef) : null
   },
   null,
   { immediate: false, onError: () => {} }
 )
-
-const enableLogsPolling = computed(() => isRunning.value)
 
 const isRunning = computed(() => job.value?.status === JobStatus.RUNNING)
 
@@ -56,22 +51,6 @@ const formattedState = computed(() => {
 const jobFailureDetails = computed(() => {
   const error = job.value?.state.error
   return typeof error === 'string' ? error : null
-})
-
-const statusColor = computed(() => {
-  if (!job.value) return ''
-  switch (job.value.status) {
-    case JobStatus.PENDING:
-      return 'status--pending'
-    case JobStatus.RUNNING:
-      return 'status--running'
-    case JobStatus.FINISHED:
-      return 'status--finished'
-    case JobStatus.FAILED:
-      return 'status--failed'
-    default:
-      return ''
-  }
 })
 
 const formatDate = (date: Date | null) => {
@@ -126,7 +105,7 @@ watch(
       <span>{{ jobMissing ? t('job.notFound') : t('job.loadFailed') }}</span>
       <details v-if="!jobMissing">
         <summary>{{ t('common.errorDetails') }}</summary>
-        <p>{{ jobError instanceof Error ? jobError.message : String(jobError) }}</p>
+        <p>{{ errorMessage(jobError) }}</p>
       </details>
       <InkButton
         :text="t('common.retry')"
@@ -158,7 +137,7 @@ watch(
 
         <InkField :label="t('job.currentStatus')">
           <div class="flex items-center gap-2" :aria-busy="jobLoading">
-            <span class="metadata__value" :class="statusColor">
+            <span class="metadata__value" :class="`status--${job.status}`">
               {{ job.status }}
             </span>
             <InkLoading v-if="jobLoading" variant="spinner" size="xs" aria-hidden="true" />
@@ -213,13 +192,13 @@ watch(
 
       <section class="job-view__logs">
         <h2 class="job-view__logs__title">{{ t('observability.records') }}</h2>
-        <LogsViewer
-          v-if="job"
+        <ObservationExplorer
+          embedded
           class="flex-1 w-full"
           :job-id="job.id"
-          :created-at="job.created_at.toISOString()"
-          :closed-at="job.closed_at?.toISOString()"
-          :enable-polling="enableLogsPolling"
+          :job-created-at="job.created_at.toISOString()"
+          :job-closed-at="job.closed_at?.toISOString()"
+          :enable-polling="isRunning"
           :polling-interval="pollingInterval"
         />
       </section>
