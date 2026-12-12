@@ -2068,7 +2068,7 @@ test('Job preserves readable errors and logs and distinguishes failed and missin
   }
 })
 
-test('Source titles follow saved names across navigation and refresh', async ({ page }) => {
+test('Source titles and edited configuration survive navigation and refresh', async ({ page }) => {
   const authorization = `Bearer ${await token()}`
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const type = `e2e.title.${crypto.randomUUID()}`
@@ -2080,7 +2080,7 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     body: JSON.stringify({
       id: type,
       description: 'Source title regression',
-      config_schema: { type: 'object', properties: {} },
+      config_schema: { type: 'object', properties: { limit: { type: 'integer' } } },
       collect_config_schema: { type: 'object', properties: {} },
     }),
   })
@@ -2101,6 +2101,8 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
     await page.getByLabel('Nickname', { exact: true }).fill(savedName)
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await page.locator('.cm-content').fill('{"limit":42}')
     const save = page.getByRole('button', { name: 'Save', exact: true })
     await expect(save).toBeEnabled()
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
@@ -2116,6 +2118,8 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     await expect(page).toHaveTitle(`${savedName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
     await expect(page.getByLabel('Nickname', { exact: true })).toHaveValue(savedName)
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
   } finally {
     if (sourceId !== undefined) {
       const removedSource = await fetch(`${postgrestUrl}sources?id=eq.${sourceId}`, {

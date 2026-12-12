@@ -154,7 +154,7 @@ async function onSaveSource() {
   sourceError.value = ''
   sourceSaved.value = false
   try {
-    const saved = await draft.value.save()
+    const saved = await Source.parse({ ...draft.value, config: editor.value.readConfig() }).save()
     if (source.value) source.value = Source.parse(saved)
     draft.value = Source.parse(saved)
     sourceSaved.value = true
