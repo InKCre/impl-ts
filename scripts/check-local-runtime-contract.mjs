@@ -37,6 +37,17 @@ async function sourceFiles(relativeDirectory) {
 }
 
 const rootPackage = await readJson('package.json')
+const corePackage = await readJson('packages/core/package.json')
+for (const name of ['vue', 'pinia', '@vueuse/core', '@inkcre/ui-web']) {
+  if (
+    name in (corePackage.dependencies ?? {}) ||
+    name in (corePackage.optionalDependencies ?? {}) ||
+    (name in (corePackage.peerDependencies ?? {}) &&
+      corePackage.peerDependenciesMeta?.[name]?.optional !== true)
+  ) {
+    errors.push(`@inkcre/core must be installable without "${name}"`)
+  }
+}
 const webPackage = await readJson('apps/web/package.json')
 const svcConfig = await readJson('svc.json')
 
