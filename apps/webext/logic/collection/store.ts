@@ -30,6 +30,7 @@ export const OutboxItemSchema = z.object({
   automatic: z.boolean(),
   url: z.string(),
   importId: z.uuid().optional(),
+  manualRetry: z.boolean().optional(),
   observationKey: z.string().optional(),
   state: z.enum(['pending', 'sending', 'blocked', 'confirmed']),
   command: SubmitMaterialSchema.optional(),
@@ -146,10 +147,10 @@ export async function updateOutbox(item: OutboxItem): Promise<void> {
     await idbResult(tx.objectStore('outbox').put(parsed, parsed.id))
   })
 }
-export async function importRunning(id: string): Promise<boolean> {
+export async function importRequestActive(id: string, requestId: string): Promise<boolean> {
   return transaction(['imports'], 'readonly', async (tx) => {
     const value = await idbResult(tx.objectStore('imports').get(id))
-    return value?.state === 'running'
+    return value?.state === 'running' && value.requestId === requestId
   })
 }
 export function allowsAutomatic(config: CollectionSettings, url: string): boolean {

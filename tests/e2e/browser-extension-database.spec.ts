@@ -416,6 +416,7 @@ test('native bookmarks, history and PDF import preserve content and partial prog
   let denyPDFUpload = false
   let forbidPDFRefetch = false
   let blockedPDFRequests = 0
+  let laterRequests = 0
   const pdf = '%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF\n'
   const server = createServer(async (request, response) => {
     if (request.url?.startsWith('/database')) {
@@ -457,6 +458,7 @@ test('native bookmarks, history and PDF import preserve content and partial prog
       return
     }
     if (request.headers.authorization) sourceAuthentication++
+    if (request.url === '/later') laterRequests++
     if (request.url === '/redirect') {
       response.writeHead(302, { Location: '/article' }).end()
       return
@@ -637,6 +639,62 @@ test('native bookmarks, history and PDF import preserve content and partial prog
       (item: any) => item.id === blocked.id
     )
     expect(recovered.state).toBe('confirmed')
+
+    // One failed fetch, one blocked upload and one untouched bookmark in the same run.
+    const mixedFolder = await page.evaluate(async (url) => {
+      const api = (globalThis as any).chrome.bookmarks
+      const folder = await api.create({ title: 'Independent retry scopes' })
+      for (const path of ['/broken', '/blocked.pdf', '/later'])
+        await api.create({ parentId: folder.id, title: path, url: url + path })
+      return folder.id
+    }, origin)
+    broken = true
+    forbidPDFRefetch = false
+    denyPDFUpload = true
+    const mixed = await preview('bookmarks', mixedFolder)
+    const readRun = async () =>
+      (await message({ type: 'collection-status' })).imports.find((run: any) => run.id === mixed.id)
+    await message({ type: 'collection-control-import', id: mixed.id, action: 'start' })
+    await expect.poll(readRun, { timeout: 25_000 }).toMatchObject({
+      state: 'paused',
+      failuresCount: 1,
+      remainingCount: 2,
+      counts: { records: 2, content: 0 },
+    })
+    const requestId = (await readRun()).requestId
+    broken = false
+    forbidPDFRefetch = true
+    denyPDFUpload = false
+    await page.reload()
+    const runCard = page.getByRole('article').filter({ hasText: '书签 · 3 条' })
+    await runCard.getByRole('button', { name: '只重试需补采的条目' }).click()
+    await expect.poll(readRun, { timeout: 25_000 }).toMatchObject({
+      state: 'paused',
+      requestId,
+      failuresCount: 0,
+      remainingCount: 2,
+      counts: { records: 2, content: 1 },
+    })
+    const blockedCard = page
+      .getByRole('article')
+      .filter({ hasText: '需要处理' })
+      .filter({ hasText: '/blocked.pdf' })
+    expect(laterRequests).toBe(0)
+    await page.reload()
+    await blockedCard.getByRole('button', { name: '重试', exact: true }).click()
+    await expect.poll(readRun, { timeout: 25_000 }).toMatchObject({
+      state: 'paused',
+      remainingCount: 1,
+      counts: { records: 2, content: 2 },
+    })
+    expect(laterRequests).toBe(0)
+    const items = (await message({ type: 'collection-status' })).items
+    expect(items.find((item: any) => item.id === requestId)?.state).toBe('confirmed')
+    expect(items.some((item: any) => item.url === origin + '/later')).toBe(false)
+    await runCard.getByRole('button', { name: '继续', exact: true }).click()
+    expect((await finish(mixed.id, null)).counts).toMatchObject({ records: 3, content: 3 })
+    expect(laterRequests).toBe(1)
+    expect(blockedPDFRequests).toBe(2)
     expect(sourceAuthentication).toBe(0)
   } finally {
     server.closeAllConnections()

@@ -3,16 +3,24 @@ import { browser, type Browser } from 'wxt/browser'
 import { materialClient } from './database'
 import { fetchMaterial } from './fetch'
 import { coordinate, queueSubmission } from './outbox'
-import { connection, idbResult, outbox, settings, transaction, updateOutbox } from './store'
+import { connection, idbResult, outboxItem, settings, transaction, updateOutbox } from './store'
 
+const CheckpointSchema = z.object({
+  stage: z.enum(['record', 'record-wait', 'fetch', 'content-wait']).default('record'),
+  requestId: z.uuid().optional(),
+  sourceId: z.number().int().optional(),
+  error: z.string().optional(),
+})
 const ItemSchema = z.object({
+  // A retry subset ends where the previously paused work begins.
+  pausedCheckpoint: CheckpointSchema.optional(),
   key: z.string(),
   url: z.string(),
   title: z.string(),
   metadata: z.record(z.string(), z.unknown()),
   recordAccepted: z.boolean().default(false),
 })
-export const ImportSchema = z.object({
+export const ImportSchema = CheckpointSchema.extend({
   id: z.uuid(),
   connectionId: z.uuid(),
   kind: z.enum(['bookmarks', 'history']),
@@ -27,10 +35,6 @@ export const ImportSchema = z.object({
     content: z.number(),
     existing: z.number(),
   }),
-  stage: z.enum(['record', 'record-wait', 'fetch', 'content-wait']).default('record'),
-  requestId: z.uuid().optional(),
-  sourceId: z.number().int().optional(),
-  error: z.string().optional(),
 })
 export type ImportRun = z.infer<typeof ImportSchema>
 type ImportItem = z.infer<typeof ItemSchema>
@@ -145,24 +149,68 @@ export async function changeImport(id: string, action: 'start' | 'pause' | 'resu
   await coordinate(async () => {
     const run = (await importRuns()).find((entry) => entry.id === id)
     if (!run) throw new Error('导入任务不存在。')
-    if (action === 'pause') run.state = 'paused'
-    else {
-      const pending = (await outbox()).find((item) => item.id === run.requestId)
-      if (pending?.state === 'blocked')
-        await updateOutbox({ ...pending, state: 'pending', error: undefined })
+    if (action === 'pause') {
+      if (run.state !== 'running') return
+      run.state = 'paused'
+    } else {
       if (action === 'retry') {
-        run.remaining.push(...run.failures.map((failure) => failure.item))
+        if (run.state === 'running' || !run.failures.length) return
+        const next = run.remaining[0]
+        if (next) next.pausedCheckpoint = CheckpointSchema.parse(run)
+        run.remaining.unshift(...run.failures.map(({ item }) => item))
         run.failures = []
-      }
+        resetCheckpoint(run)
+      } else if (action === 'resume') {
+        if (run.state !== 'paused') return
+        const pending = run.requestId ? await outboxItem(run.requestId) : undefined
+        if (pending?.state === 'blocked')
+          await updateOutbox({ ...pending, state: 'pending', error: undefined })
+      } else if (run.state !== 'preview') return
       run.state = 'running'
       delete run.error
     }
     await saveRun(run)
   })
 }
+// A receipt can settle a paused item without authorizing the next fetch or submission.
+async function settleSubmission(run: ImportRun): Promise<boolean> {
+  const pending = run.requestId ? await outboxItem(run.requestId) : undefined
+  if (!pending || pending.state === 'blocked') {
+    const error = pending
+      ? (pending.error ?? '提交需要处理，材料仍保存在本机。')
+      : '本机提交记录缺失，请保留任务并检查存储。'
+    if (run.state === 'paused' && run.error === error) return false
+    run.state = 'paused'
+    run.error = error
+  } else {
+    if (pending.state !== 'confirmed') return false
+    delete run.error
+    if (run.stage === 'record-wait') {
+      run.sourceId = pending.receipt!.source_id
+      const item = run.remaining[0]!
+      if (!item.recordAccepted) run.counts.records++
+      item.recordAccepted = true
+      if (run.fetchContent) run.stage = 'fetch'
+      else completeItem(run)
+    } else {
+      run.counts.content++
+      completeItem(run)
+    }
+  }
+  await saveRun(run)
+  return true
+}
 export async function importStep(): Promise<boolean> {
-  const run = (await importRuns()).find((entry) => entry.state === 'running')
-  if (!run) return false
+  const run = await coordinate(async () => {
+    for (const entry of await importRuns()) {
+      if (entry.state !== 'running' && entry.state !== 'paused') continue
+      if (entry.stage === 'record-wait' || entry.stage === 'content-wait') {
+        if (await settleSubmission(entry)) return true
+      } else if (entry.state === 'running') return entry
+    }
+    return false
+  })
+  if (typeof run === 'boolean') return run
   const item = run.remaining[0]
   if (!item) {
     run.state = 'completed'
@@ -173,7 +221,7 @@ export async function importStep(): Promise<boolean> {
     if (run.stage === 'record') {
       return await coordinate(async () => {
         const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-        if (latest.state !== 'running') return false
+        if (latest.state !== 'running' || latest.remaining[0]?.key !== item.key) return false
         run.requestId = crypto.randomUUID()
         run.stage = 'record-wait'
         await queueSubmission(
@@ -188,40 +236,17 @@ export async function importStep(): Promise<boolean> {
         return true
       })
     }
-    if (run.stage === 'record-wait' || run.stage === 'content-wait') {
-      const pending = (await outbox()).find((entry) => entry.id === run.requestId)
-      if (!pending) throw new Error('本机提交记录缺失，请保留任务并检查存储。')
-      if (pending.state === 'blocked') {
-        run.state = 'paused'
-        run.error = pending.error ?? '提交需要处理，材料仍保存在本机。'
-        await persistProgress(run)
-        return true
-      }
-      if (pending.state !== 'confirmed') return false
-      if (run.stage === 'record-wait') {
-        run.sourceId = pending.receipt!.source_id
-        if (!item.recordAccepted) run.counts.records++
-        item.recordAccepted = true
-        if (run.fetchContent) run.stage = 'fetch'
-        else completeItem(run)
-      } else {
-        run.counts.content++
-        completeItem(run)
-      }
-      await persistProgress(run)
-      return true
-    }
     const target = await connection(run.connectionId)
     if (await materialClient(target).hasMaterial(run.sourceId!)) {
       run.counts.existing++
       completeItem(run)
-      await persistProgress(run)
+      await persistProgress(run, item.key)
       return true
     }
     const fetched = await fetchMaterial(item.url)
     return await coordinate(async () => {
       const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-      if (latest.state !== 'running') return false
+      if (latest.state !== 'running' || latest.remaining[0]?.key !== item.key) return false
       run.requestId = crypto.randomUUID()
       run.stage = 'content-wait'
       await queueSubmission(
@@ -241,21 +266,32 @@ export async function importStep(): Promise<boolean> {
   } catch (error) {
     run.failures.push({ item, error: error instanceof Error ? error.message : String(error) })
     completeItem(run)
-    await persistProgress(run)
+    await persistProgress(run, item.key)
     return true
   }
 }
-function completeItem(run: ImportRun) {
-  run.remaining.shift()
+function resetCheckpoint(run: ImportRun) {
   run.stage = 'record'
   delete run.requestId
   delete run.sourceId
-  if (!run.remaining.length) run.state = 'completed'
+  delete run.error
 }
-async function persistProgress(run: ImportRun) {
+function completeItem(run: ImportRun) {
+  run.remaining.shift()
+  resetCheckpoint(run)
+  const next = run.remaining[0]
+  if (!next) run.state = 'completed'
+  else if (next.pausedCheckpoint) {
+    Object.assign(run, next.pausedCheckpoint)
+    delete next.pausedCheckpoint
+    run.state = 'paused'
+  }
+}
+async function persistProgress(run: ImportRun, processedKey: string) {
   await coordinate(async () => {
     const latest = (await importRuns()).find((entry) => entry.id === run.id)!
-    if (latest.state === 'paused') run.state = 'paused'
+    if (latest.remaining[0]?.key !== processedKey) return
+    if (latest.state === 'paused' && run.state !== 'completed') run.state = 'paused'
     await saveRun(run)
   })
 }

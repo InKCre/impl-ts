@@ -6,7 +6,7 @@ import {
   allowsAutomatic,
   connection,
   enqueue,
-  importRunning,
+  importRequestActive,
   outbox,
   outboxItem,
   settings,
@@ -66,7 +66,12 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
         if (!allowsAutomatic(await settings(), item.url)) return
         if (!(await browser.permissions.contains({ origins: [siteMatchPattern(item.url)] }))) return
       }
-      if (item.importId && !(await importRunning(item.importId))) return
+      if (
+        item.importId &&
+        !item.manualRetry &&
+        !(await importRequestActive(item.importId, item.id))
+      )
+        return
       if (!item.command) throw new Error('待发送材料缺失，请保留本机数据并检查迁移结果。')
       const sending = { ...item, state: 'sending' as const, command: item.command }
       await updateOutbox(sending)
@@ -79,7 +84,14 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
       const target = await connection(item.connectionId)
       const receipt = await materialClient(target).submit(item.command)
       await coordinate(() =>
-        updateOutbox({ ...item, state: 'confirmed', receipt, command: undefined, error: undefined })
+        updateOutbox({
+          ...item,
+          state: 'confirmed',
+          receipt,
+          command: undefined,
+          error: undefined,
+          manualRetry: undefined,
+        })
       )
     } catch (error) {
       const blocked =
@@ -91,6 +103,7 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
         updateOutbox({
           ...item,
           state: blocked ? 'blocked' : 'sending',
+          manualRetry: blocked ? undefined : item.manualRetry,
           error:
             error && typeof error === 'object' && 'message' in error
               ? String(error.message)

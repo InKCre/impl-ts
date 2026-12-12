@@ -156,12 +156,13 @@ async function preview() {
 }
 async function controlImport(id: string, command: 'start' | 'pause' | 'resume' | 'retry') {
   const run = status.value!.imports.find((run) => run.id === id)!
+  const origins = command === 'retry' ? run.retryOrigins : run.origins
   if (
     command !== 'pause' &&
     run.fetchContent &&
-    run.origins.length &&
+    origins.length &&
     !(await browser.permissions.request({
-      origins: [...new Set(run.origins.map(siteMatchPattern))],
+      origins: [...new Set(origins.map(siteMatchPattern))],
     }))
   )
     throw new Error('未取得原站访问权限。也可以重新预览并选择只导入记录。')

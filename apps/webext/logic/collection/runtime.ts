@@ -216,6 +216,7 @@ export async function collectionStatus() {
     failures: failures.slice(0, 20),
     sample: remaining.slice(0, 50),
     origins: [...new Set(remaining.map((item) => new URL(item.url).origin))],
+    retryOrigins: [...new Set(failures.map(({ item }) => new URL(item.url).origin))],
   }))
   const raw = await readLegacyValue('tasks')
   let legacyTasks: { id: string; state: string; text: string; url: string }[] = []
@@ -341,15 +342,11 @@ export async function handleCollectionMessage(
   if (type === 'collection-retry') {
     const id = message.id
     if (typeof id !== 'string') return
-    const item = await outboxItem(id)
-    if (!item || item.state === 'confirmed') return
-    if (item.importId) await changeImport(item.importId, 'resume')
-    else
-      await coordinate(async () => {
-        const latest = await outboxItem(id)
-        if (latest?.state === 'blocked')
-          await updateOutbox({ ...latest, state: 'pending', error: undefined })
-      })
+    await coordinate(async () => {
+      const item = await outboxItem(id)
+      if (item?.state === 'blocked')
+        await updateOutbox({ ...item, state: 'pending', manualRetry: true, error: undefined })
+    })
     void wakeWork()
     return
   }
