@@ -832,7 +832,7 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
   }
   try {
     await page.route(
-      '**/peers?select=*&order=name.asc',
+      /\/peers\?select=\*&order=name\.asc$/,
       async (route) => {
         await expect(page).toHaveTitle(/Handoff check v1\.0\.0/)
         const response = await route.fetch()
@@ -893,7 +893,7 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
           distribution: 'python',
           version: index ? '2.0.0' : '1.0.0',
           enabled: false,
-          config_schema: null,
+          config_schema: { type: 'object', properties: { mailbox: { type: 'string' } } },
           source_repository: null,
         },
         null
@@ -902,9 +902,15 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       expect(await pin.json()).toMatchObject({ distribution: 'python', enabled: false })
     }
     await page.reload()
-    const first = page
-      .getByRole('article', { name: 'Handoff check' })
-      .getByRole('region', { name: 'E2E Peer 1' })
+    const card = page.getByRole('article', { name: 'Handoff check' })
+    await card.getByRole('button', { name: 'Edit Config' }).click()
+    const config = page.getByRole('dialog', { name: 'Edit Extension Configuration' })
+    await config.getByRole('combobox', { name: 'Configuration form' }).click()
+    await page.getByRole('option', { name: 'E2E Peer 1 · Python 1.0.0' }).click()
+    await expect(config.getByRole('textbox', { name: /mailbox/i })).toHaveValue('preserved')
+    await config.getByRole('button', { name: 'Save' }).click()
+    await expect(config).toBeHidden()
+    const first = card.getByRole('region', { name: 'E2E Peer 1' })
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
     expect((await readPins())[peerIds[1]]).toMatchObject({

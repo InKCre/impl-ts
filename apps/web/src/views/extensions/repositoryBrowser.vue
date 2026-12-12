@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { useListRefresh } from '@/composables/use-list-refresh'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { InkButton, InkDropdown, InkForm, InkInput } from '@inkcre/ui-web'
@@ -33,42 +34,22 @@ const releaseOptions = computed(() =>
     value: release.tag,
   }))
 )
-const pending = ref(false)
 const message = ref('')
-const error = ref('')
-
-async function browse(request: () => Promise<void>): Promise<void> {
-  if (pending.value) return
-  pending.value = true
+const browse = useListRefresh(async (repository?: string) => {
   releases.value = []
   extensionName.value = ''
   releaseId.value = ''
-  error.value = ''
   message.value = ''
-  try {
-    await request()
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    pending.value = false
-  }
-}
-
-async function listReleases(repository: string): Promise<void> {
-  await browse(async () => {
-    releases.value = await listGitHubExtensionReleases(repository)
-    chooseExtension(extensionOptions.value[0]?.value ?? '')
-    if (!releases.value.length) message.value = t('extension.noRepositoryReleases')
-  })
-}
-
-async function findRepositories(): Promise<void> {
-  repositories.value = []
-  await browse(async () => {
+  if (repository === undefined) {
+    repositories.value = []
     repositories.value = await searchGitHubExtensionRepositories()
     if (!repositories.value.length) message.value = t('extension.noRepositories')
-  })
-}
+    return
+  }
+  releases.value = await listGitHubExtensionReleases(repository)
+  chooseExtension(extensionOptions.value[0]?.value ?? '')
+  if (!releases.value.length) message.value = t('extension.noRepositoryReleases')
+})
 
 function chooseExtension(name: string | number): void {
   extensionName.value = String(name)
@@ -80,7 +61,7 @@ function chooseExtension(name: string | number): void {
 
 async function chooseRepository(value: string | number): Promise<void> {
   repositoryUrl.value = String(value)
-  await listReleases(repositoryUrl.value)
+  await browse.refresh(repositoryUrl.value)
 }
 
 function continueToInstall(): void {
@@ -100,35 +81,35 @@ function continueToInstall(): void {
 
 <template>
   <h2>{{ t('extension.browseRepositories') }}</h2>
-  <InkForm layout="col" @submit="listReleases(repositoryUrl)">
+  <InkForm layout="col" @submit="browse.refresh(repositoryUrl)">
     <InkInput
       v-model="repositoryUrl"
       :label="t('extension.repositoryUrl')"
       placeholder="https://github.com/owner/repository"
-      :disabled="pending"
+      :disabled="browse.loading"
     />
     <div class="repository-browser__actions">
       <InkButton
         native-type="submit"
         :text="t('extension.loadReleases')"
-        :disabled="pending || !repositoryUrl.trim()"
+        :disabled="browse.loading || !repositoryUrl.trim()"
       />
       <InkButton
         :text="t('extension.searchRepositories')"
-        :disabled="pending"
-        @click="findRepositories"
+        :disabled="browse.loading"
+        @click="browse.refresh()"
       />
     </div>
   </InkForm>
-  <p v-if="pending" role="status">{{ t('common.loading') }}</p>
-  <p v-if="error" role="alert">{{ error }}</p>
+  <p v-if="browse.loading" role="status">{{ t('common.loading') }}</p>
+  <p v-if="browse.error" role="alert">{{ browse.error }}</p>
   <p v-if="message" role="status">{{ message }}</p>
   <InkDropdown
     v-if="repositoryOptions.length"
     :model-value="repositoryUrl"
     :label="t('extension.repository')"
     :options="repositoryOptions"
-    :disabled="pending"
+    :disabled="browse.loading"
     @update:model-value="chooseRepository"
   />
   <template v-if="extensionOptions.length">

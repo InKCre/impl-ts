@@ -87,6 +87,9 @@ export const WEB_PEER_IDENTITY = {
   defaultName: defaultWebPeerName(),
 }
 
+export const hasConnectedConfig = Vue.computed(() =>
+  Boolean(configStore.metaConfig.INKCRE_PGREST_URL && configStore.metaConfig.INKCRE_JWT_SECRET)
+)
 export const currentWebPeer = Vue.shallowRef<Pick<Peer, 'id' | 'name'> | null>(null)
 
 export async function refreshCurrentWebPeer(): Promise<void> {
@@ -362,12 +365,7 @@ export async function prepareWebPeerConfigurationChange(next: MetaConfig): Promi
 }
 
 export async function startConfiguredWebPeerRuntime(): Promise<void> {
-  if (
-    webPeerRuntime ||
-    !configStore.metaConfig.INKCRE_PGREST_URL ||
-    !configStore.metaConfig.INKCRE_JWT_SECRET
-  )
-    return
+  if (webPeerRuntime || !hasConnectedConfig.value) return
   const meta = { ...configStore.metaConfig }
   const candidate = WebPeerRuntime.forConnection(meta, WEB_PEER_IDENTITY)
   webPeerRuntime = candidate

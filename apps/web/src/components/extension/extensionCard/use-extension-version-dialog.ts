@@ -1,4 +1,5 @@
 import { computed, onUnmounted, ref, shallowRef } from 'vue'
+import { errorMessage } from '@/utils/format'
 import { useI18n } from 'vue-i18n'
 import {
   ExtensionParticipationModel,
@@ -43,7 +44,7 @@ export function useExtensionVersionDialog(options: {
     selectedPeer.value = peer
     versionModel.value = ''
     distributionModel.value =
-      runtime.pins.value.get(peer.id)?.distribution ??
+      runtime.pins.get(peer.id)?.distribution ??
       runtime.supportedFormats(peer)[0] ??
       'module_federation'
     versionOpen.value = true
@@ -54,7 +55,7 @@ export function useExtensionVersionDialog(options: {
     const request = ++versionRequest
     const distribution = distributionModel.value
     const peerId = selectedPeer.value?.id
-    const previous = peerId ? runtime.pins.value.get(peerId) : undefined
+    const previous = peerId ? runtime.pins.get(peerId) : undefined
     const source = previous?.source_repository ?? null
     selectionSource.value = source
     versionLoading.value = true
@@ -69,14 +70,14 @@ export function useExtensionVersionDialog(options: {
       try {
         const catalog = await getExtensionRegistry().getExtension(data.extension.name, format)
         const releases = sortPublishedReleases(catalog.releases ?? [])
-        if (request === versionRequest) runtime.publishedFormats.value[format] = releases.length > 0
+        if (request === versionRequest) runtime.publishedFormats[format] = releases.length > 0
         return releases
       } catch (error) {
         if (error instanceof RegistryReleaseError && error.status === 404) {
-          if (request === versionRequest) runtime.publishedFormats.value[format] = false
+          if (request === versionRequest) runtime.publishedFormats[format] = false
           return []
         }
-        if (request === versionRequest) delete runtime.publishedFormats.value[format]
+        if (request === versionRequest) delete runtime.publishedFormats[format]
         throw error
       }
     }
@@ -101,11 +102,10 @@ export function useExtensionVersionDialog(options: {
         ''
       if (!source && !versions.length) {
         const other = distribution === 'python' ? 'module_federation' : 'python'
-        if (runtime.publishedFormats.value[other] === undefined) await readPublished(other)
+        if (runtime.publishedFormats[other] === undefined) await readPublished(other)
       }
     } catch (error) {
-      if (request === versionRequest)
-        versionError.value = error instanceof Error ? error.message : String(error)
+      if (request === versionRequest) versionError.value = errorMessage(error)
     } finally {
       if (request === versionRequest) versionLoading.value = false
     }
@@ -113,7 +113,7 @@ export function useExtensionVersionDialog(options: {
 
   async function saveVersion(): Promise<void> {
     const peer = selectedPeer.value
-    if (!peer || !versionModel.value || versionLoading.value || runtime.busyPeer.value) return
+    if (!peer || !versionModel.value || versionLoading.value || runtime.busyPeer) return
     const distribution = distributionModel.value
     const version = versionModel.value
     const sourceRepository = selectionSource.value
@@ -127,18 +127,14 @@ export function useExtensionVersionDialog(options: {
       selectedPeer.value?.id === peer.id &&
       distributionModel.value === distribution &&
       versionModel.value === version
-    const commandError = await runtime.perform(peer, (manager) =>
-      selectExtensionPeerVersion({
+    const commandError = await runtime.perform(peer, (target) =>
+      selectExtensionPeerVersion(target, {
         name: data.extension.name,
         nickname: data.extension.nickname ?? data.extension.name,
         releases: getExtensionRegistry(),
         version,
         sourceRepository: sourceRepository ?? undefined,
         distribution,
-        peer,
-        currentPeerId: data.currentPeerId,
-        livePeerIds: data.livePeerIds,
-        manager,
       })
     )
     if (!ownsSelection()) return

@@ -1,79 +1,36 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkDialog, InkDropdown, InkLoading } from '@inkcre/ui-web'
-import { extensionCardProps, extensionCardEmits } from './extensionCard'
-import { useExtensionPeerRuntime } from './use-extension-peer-runtime'
+import { reactive, useTemplateRef } from 'vue'
+import { type ExtensionCardData, useExtensionPeerRuntime } from './use-extension-peer-runtime'
 import { useExtensionVersionDialog } from './use-extension-version-dialog'
 import { useExtensionInfoDialogs } from './use-extension-info-dialogs'
-import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
+import ConfigDialog from '@/components/schemaConfigEditor/configDialog.vue'
 
-const props = defineProps(extensionCardProps)
-const emit = defineEmits(extensionCardEmits)
+const props = defineProps<ExtensionCardData & { peerSelectionDisabled?: boolean }>()
+const emit = defineEmits<{
+  updated: [extension: ExtensionCardData['extension']]
+  participationChanged: []
+}>()
 const { t } = useI18n()
 
 const runtime = useExtensionPeerRuntime({
   data: props,
   onParticipationChanged: () => emit('participationChanged'),
 })
-const {
-  pins,
-  errors,
-  busyPeer,
-  refreshing,
-  publishedFormats,
-  knownPublishedFormats,
-  setupContribution,
-  setupComponent,
-  rows,
-  refreshCard,
-  currentHostRestoring,
-  togglePeer,
-  removePeer,
-  openSetup,
-  closeSetup,
-  distributionLabel,
-  supportedFormats,
-  statusText,
-  noPublishedDistributionForPeer,
-} = runtime
-
-const {
-  selectedPeer,
-  versionOpen,
-  versionLoading,
-  versionModel,
-  distributionModel,
-  versionOptions,
-  versionError,
-  distributionOptions,
-  openVersion,
-  loadVersions,
-  saveVersion,
-} = useExtensionVersionDialog({ data: props, runtime })
-
-const {
-  documentation,
-  docsOpen,
-  docsLoading,
-  docsError,
-  docsPeerName,
-  openDocumentation,
-  configOpen,
-  configSaving,
-  configModel,
-  schemaPeerId,
-  configValidation,
-  configError,
-  schemaOptions,
-  configSchema,
-  canSaveConfig,
-  openConfig,
-  saveConfig,
-} = useExtensionInfoDialogs({
-  data: props,
-  runtime,
-  onUpdated: (extension) => emit('updated', extension),
-})
+const picker = reactive(useExtensionVersionDialog({ data: props, runtime }))
+const info = reactive(
+  useExtensionInfoDialogs({
+    data: props,
+    runtime,
+    onUpdated: (extension) => emit('updated', extension),
+  })
+)
+const configDialog = useTemplateRef('configDialog')
+function openConfig() {
+  info.selectDefaultSchema()
+  configDialog.value?.open()
+}
 </script>
 
 <template>
@@ -85,24 +42,24 @@ const {
       </div>
       <div class="extension-card__actions">
         <InkButton
-          v-if="setupContribution"
+          v-if="runtime.setupContribution"
           :text="t('extension.setup')"
           size="sm"
           theme="primary"
-          @click="openSetup"
+          @click="runtime.openSetup"
         />
         <InkButton :text="t('extension.editConfig')" size="sm" @click="openConfig" />
         <InkButton
           :text="t('common.refresh')"
           size="sm"
-          :is-loading="refreshing"
-          @click="refreshCard"
+          :is-loading="runtime.refreshing"
+          @click="runtime.refreshCard"
         />
       </div>
     </header>
     <h3 class="extension-card__hint">{{ t('extension.usedOnPeers') }}</h3>
     <section
-      v-for="{ peer, pin, status } in rows"
+      v-for="{ peer, pin, status, canDisable, error, restoring, unavailable } in runtime.rows"
       :key="peer.id"
       class="extension-card__peer-row"
       :aria-label="peer.name"
@@ -113,82 +70,78 @@ const {
         <p class="extension-card__hint">
           {{
             pin
-              ? `${distributionLabel(pin.distribution)} · ${pin.version}`
+              ? `${runtime.distributionLabel(pin.distribution)} · ${pin.version}`
               : t('extension.notInstalled')
           }}
         </p>
-        <p v-if="pin" class="extension-card__hint">{{ statusText(pin, status) }}</p>
-        <p v-else-if="noPublishedDistributionForPeer(peer)" class="extension-card__hint">
+        <p v-if="pin" class="extension-card__hint">{{ runtime.statusText(pin, status) }}</p>
+        <p v-else-if="unavailable" class="extension-card__hint">
           {{ t('extension.unavailableOnPeer') }}
         </p>
-        <p v-if="errors[peer.id] || status?.error" role="alert" class="extension-card__error">
-          {{ errors[peer.id] || status?.error }}
+        <p v-if="error" role="alert" class="extension-card__error">
+          {{ error }}
         </p>
       </div>
       <div class="extension-card__actions">
         <InkButton
-          v-if="supportedFormats(peer).length"
+          v-if="runtime.supportedFormats(peer).length"
           :text="
             t(
               pin
                 ? 'extension.changeVersion'
-                : noPublishedDistributionForPeer(peer)
+                : unavailable
                   ? 'extension.unavailableOnPeer'
                   : 'extension.install'
             )
           "
           size="sm"
-          :disabled="
-            !!busyPeer ||
-            peerSelectionDisabled ||
-            currentHostRestoring(peer) ||
-            (!pin && noPublishedDistributionForPeer(peer))
-          "
-          @click="openVersion(peer)"
+          :disabled="!!runtime.busyPeer || peerSelectionDisabled || restoring || unavailable"
+          @click="picker.openVersion(peer)"
         />
         <InkButton
           v-if="pin?.distribution"
-          :text="
-            t(
-              pin.enabled || status?.running
-                ? 'extension.disableSelected'
-                : 'extension.enableSelected'
-            )
-          "
+          :text="t(canDisable ? 'extension.disableSelected' : 'extension.enableSelected')"
           size="sm"
-          :is-loading="busyPeer === peer.id || (currentHostRestoring(peer) && pin.enabled)"
-          :disabled="!!busyPeer || peerSelectionDisabled || currentHostRestoring(peer)"
-          @click="togglePeer(peer, !(pin.enabled || status?.running))"
+          :is-loading="runtime.busyPeer === peer.id || (restoring && pin.enabled)"
+          :disabled="!!runtime.busyPeer || peerSelectionDisabled || restoring"
+          @click="runtime.togglePeer(peer, !canDisable)"
         />
         <InkButton
           v-if="pin?.distribution"
           :text="t('extension.documentation')"
           size="sm"
           theme="subtle"
-          @click="openDocumentation(peer, pin)"
+          @click="info.openDocumentation(peer, pin)"
         />
         <InkButton
-          v-if="pin && !pin.enabled && !status?.running"
+          v-if="pin && !canDisable"
           :text="t('extension.removeFromPeer')"
           size="sm"
           theme="subtle"
-          :disabled="!!busyPeer || currentHostRestoring(peer)"
-          @click="removePeer(peer)"
+          :disabled="!!runtime.busyPeer || restoring"
+          @click="runtime.removePeer(peer)"
         />
       </div>
     </section>
     <InkDialog
-      v-model="docsOpen"
+      v-model="info.docsOpen"
       :title="t('extension.documentation')"
-      :subtitle="docsPeerName"
+      :subtitle="info.docsPeerName"
       :show-confirm="false"
       :cancel-text="t('common.close')"
     >
-      <InkLoading v-if="docsLoading" size="xs" variant="spinner" :label="t('common.loading')" />
-      <p v-else-if="docsError" role="alert" class="extension-card__error">{{ docsError }}</p>
-      <nav v-else-if="documentation.length" class="extension-card__actions">
+      <InkLoading
+        v-if="info.docsLoading"
+        size="xs"
+        variant="spinner"
+        :label="t('common.loading')"
+      />
+      <p v-else-if="info.docsError" role="alert" class="extension-card__error">
+        {{ info.docsError }}
+      </p>
+      <nav v-else-if="info.documentation.length" class="extension-card__actions">
         <a
-          v-for="link in documentation"
+          v-for="link in info.documentation"
           :key="link.scope"
           :href="link.entry_url"
           target="_blank"
@@ -199,119 +152,116 @@ const {
       <p v-else class="extension-card__hint">{{ t('extension.documentationMissing') }}</p>
     </InkDialog>
     <InkDialog
-      v-model="versionOpen"
+      v-model="picker.versionOpen"
       :title="
         t(
-          selectedPeer && pins.has(selectedPeer.id)
+          picker.selectedPeer && runtime.pins.has(picker.selectedPeer.id)
             ? 'extension.changeVersionTitle'
-            : selectedPeer && noPublishedDistributionForPeer(selectedPeer)
+            : picker.selectedPeer && runtime.noPublishedDistributionForPeer(picker.selectedPeer)
               ? 'extension.unavailableOnPeer'
               : 'extension.install'
         )
       "
-      :subtitle="selectedPeer?.name"
+      :subtitle="picker.selectedPeer?.name"
       :show-confirm="false"
       :show-cancel="false"
     >
       <InkDropdown
-        v-if="distributionOptions.length > 1"
-        v-model="distributionModel"
+        v-if="picker.distributionOptions.length > 1"
+        v-model="picker.distributionModel"
         :label="t('extension.distribution')"
-        :options="distributionOptions"
-        :disabled="versionLoading || !!busyPeer"
-        @change="loadVersions"
+        :options="picker.distributionOptions"
+        :disabled="picker.versionLoading || !!runtime.busyPeer"
+        @change="picker.loadVersions"
       />
       <p v-else class="extension-card__hint">
-        {{ t('extension.distribution') }}: {{ distributionLabel(distributionModel) }}
+        {{ t('extension.distribution') }}: {{ runtime.distributionLabel(picker.distributionModel) }}
       </p>
       <InkLoading
-        v-if="versionLoading"
+        v-if="picker.versionLoading"
         size="xs"
         variant="spinner"
         :label="t('extension.versionsLoading')"
       />
       <InkDropdown
-        v-else-if="versionOptions.length"
-        v-model="versionModel"
+        v-else-if="picker.versionOptions.length"
+        v-model="picker.versionModel"
         :label="t('extension.version')"
-        :options="versionOptions"
-        :error="versionError"
-        :disabled="!!busyPeer"
+        :options="picker.versionOptions"
+        :error="picker.versionError"
+        :disabled="!!runtime.busyPeer"
         required
       />
       <p
-        v-if="!versionLoading && publishedFormats[distributionModel] === false"
+        v-if="
+          !picker.versionLoading && runtime.publishedFormats[picker.distributionModel] === false
+        "
         class="extension-card__hint"
       >
         {{
           t('extension.noPublishedDistribution', {
-            distribution: distributionLabel(distributionModel),
+            distribution: runtime.distributionLabel(picker.distributionModel),
           })
         }}
       </p>
       <p
-        v-if="!versionLoading && !versionOptions.length && knownPublishedFormats.length"
+        v-if="
+          !picker.versionLoading &&
+          !picker.versionOptions.length &&
+          runtime.knownPublishedFormats.length
+        "
         class="extension-card__hint"
       >
         {{ t('extension.publishedDistributions') }}:
-        {{ knownPublishedFormats.map(distributionLabel).join(', ') }}
+        {{ runtime.knownPublishedFormats.map(runtime.distributionLabel).join(', ') }}
       </p>
-      <p v-if="versionError" role="alert" class="extension-card__error">{{ versionError }}</p>
-      <p v-if="selectedPeer && errors[selectedPeer.id]" role="alert" class="extension-card__error">
-        {{ errors[selectedPeer.id] }}
+      <p v-if="picker.versionError" role="alert" class="extension-card__error">
+        {{ picker.versionError }}
+      </p>
+      <p
+        v-if="picker.selectedPeer && runtime.errors[picker.selectedPeer.id]"
+        role="alert"
+        class="extension-card__error"
+      >
+        {{ runtime.errors[picker.selectedPeer.id] }}
       </p>
       <template #footer
         ><InkButton
           :text="t('common.cancel')"
-          :disabled="!!busyPeer"
-          @click="versionOpen = false" /><InkButton
+          :disabled="!!runtime.busyPeer"
+          @click="picker.versionOpen = false" /><InkButton
           :text="t('common.save')"
           theme="primary"
-          :is-loading="!!busyPeer"
-          :disabled="!versionModel || versionLoading || !!versionError"
-          @click="saveVersion"
+          :is-loading="!!runtime.busyPeer"
+          :disabled="!picker.versionModel || picker.versionLoading || !!picker.versionError"
+          @click="picker.saveVersion"
       /></template>
     </InkDialog>
-    <InkDialog
-      v-model="configOpen"
+    <ConfigDialog
+      ref="configDialog"
       :title="t('extension.editConfigTitle')"
-      :show-confirm="false"
-      :show-cancel="false"
+      :config="extension.config"
+      :schema="info.configSchema"
+      :save="info.saveConfig"
     >
       <InkDropdown
-        v-if="schemaOptions.length"
-        v-model="schemaPeerId"
+        v-if="info.schemaOptions.length"
+        v-model="info.schemaPeerId"
         :label="t('extension.configSchemaSource')"
-        :options="[{ label: t('extension.jsonConfig'), value: '' }, ...schemaOptions]"
+        :options="[{ label: t('extension.jsonConfig'), value: '' }, ...info.schemaOptions]"
       />
-      <SchemaConfigEditor
-        v-model="configModel"
-        :schema="configSchema"
-        :label="t('extension.editConfigTitle')"
-        :disabled="configSaving"
-        @validation="configValidation = $event"
-      />
-      <p v-if="configError" role="alert" class="extension-card__error">{{ configError }}</p>
-      <template #footer
-        ><InkButton
-          :text="t('common.cancel')"
-          :disabled="configSaving"
-          @click="configOpen = false" /><InkButton
-          :text="t('common.save')"
-          theme="primary"
-          :is-loading="configSaving"
-          :disabled="!canSaveConfig"
-          @click="saveConfig"
-      /></template>
-    </InkDialog>
+    </ConfigDialog>
     <InkDialog
-      :model-value="!!setupComponent"
+      :model-value="!!runtime.setupComponent"
       :title="t('extension.setupTitle', { name: extension.nickname ?? extension.name })"
       :show-confirm="false"
       :show-cancel="false"
       :close-on-scrim="false"
-      @update:model-value="(open) => !open && closeSetup()"
-      ><component :is="setupComponent" v-if="setupComponent" @close="closeSetup"
+      @update:model-value="(open) => !open && runtime.closeSetup()"
+      ><component
+        :is="runtime.setupComponent"
+        v-if="runtime.setupComponent"
+        @close="runtime.closeSetup"
     /></InkDialog>
   </article>
 </template>

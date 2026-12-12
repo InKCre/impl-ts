@@ -1,5 +1,6 @@
 import {
   computed,
+  reactive,
   nextTick,
   onMounted,
   onUnmounted,
@@ -8,17 +9,16 @@ import {
   watch,
   type Component,
 } from 'vue'
+import { errorMessage } from '@/utils/format'
 import { useI18n } from 'vue-i18n'
 import { toast } from '@/components/toast/toast'
 import {
-  ExtensionParticipationModel,
   type ExtensionParticipation,
   type ExtensionRuntimeStatus,
   type InstalledExtension,
   type NativeDistribution,
   type Peer,
 } from '@inkcre/core'
-import { manageExtensionOnPeer } from '@inkcre/extension-runtime-web'
 import {
   extensionHostRestoreState,
   extensionHostConnectionReady,
@@ -28,10 +28,18 @@ import {
   startExtensionHost,
 } from '@/core'
 import {
-  extensionPeerControlMode,
+  extensionTarget,
+  type ExtensionTarget,
+  removeExtensionFromPeer,
   observeExtensionPeer,
   setExtensionPeerEnabled,
 } from '@/extension-peer-control'
+
+const distributionLabels = new Map([
+  ['python', 'Python'],
+  ['module_federation', 'Module Federation'],
+  ['swift_bundled', 'Swift (bundled)'],
+])
 
 export interface ExtensionCardData {
   extension: InstalledExtension
@@ -47,9 +55,9 @@ export function useExtensionPeerRuntime(options: {
 }) {
   const { t } = useI18n()
   const { data } = options
-  const statuses = ref<Record<string, ExtensionRuntimeStatus | null>>({})
-  const formats = ref<Record<string, NativeDistribution[]>>({})
-  const errors = ref<Record<string, string>>({})
+  const statuses = ref<Partial<Record<string, ExtensionRuntimeStatus | null>>>({})
+  const formats = ref<Partial<Record<string, NativeDistribution[]>>>({})
+  const errors = ref<Partial<Record<string, string>>>({})
   const busyPeer = ref('')
   const refreshing = ref(false)
   const publishedFormats = ref<Partial<Record<NativeDistribution, boolean>>>({})
@@ -61,11 +69,19 @@ export function useExtensionPeerRuntime(options: {
 
   const pins = computed(() => new Map(data.participations.map((pin) => [pin.peer_id, pin])))
   const rows = computed(() =>
-    data.peers.map((peer) => ({
-      peer,
-      pin: pins.value.get(peer.id),
-      status: statuses.value[peer.id] ?? null,
-    }))
+    data.peers.map((peer) => {
+      const pin = pins.value.get(peer.id)
+      const status = statuses.value[peer.id]
+      return {
+        peer,
+        pin,
+        status,
+        canDisable: pin?.enabled || status?.running,
+        error: errors.value[peer.id] || status?.error,
+        restoring: currentHostRestoring(peer),
+        unavailable: !pin && noPublishedDistributionForPeer(peer),
+      }
+    })
   )
 
   let runtimeRequest = 0
@@ -78,6 +94,10 @@ export function useExtensionPeerRuntime(options: {
   async function refreshCard(): Promise<void> {
     publishedFormats.value = {}
     await refreshRuntime()
+  }
+
+  function target(peer: Peer, host: AppExtensionManager) {
+    return extensionTarget(peer, data.currentPeerId, data.livePeerIds, host)
   }
 
   async function refreshRuntime(): Promise<void> {
@@ -93,13 +113,7 @@ export function useExtensionPeerRuntime(options: {
       await Promise.all(
         data.peers.map(async (peer) => {
           try {
-            const result = await observeExtensionPeer({
-              name: data.extension.name,
-              peer,
-              currentPeerId: data.currentPeerId,
-              livePeerIds: data.livePeerIds,
-              manager: host,
-            })
+            const result = await observeExtensionPeer(target(peer, host), data.extension.name)
             if (!ownsRefresh()) return
             formats.value[peer.id] = result.supported_distributions
             statuses.value[peer.id] = result.status
@@ -107,7 +121,7 @@ export function useExtensionPeerRuntime(options: {
           } catch (error) {
             if (!ownsRefresh()) return
             statuses.value[peer.id] = null
-            errors.value[peer.id] = error instanceof Error ? error.message : String(error)
+            errors.value[peer.id] = errorMessage(error)
           }
         })
       )
@@ -124,7 +138,7 @@ export function useExtensionPeerRuntime(options: {
 
   async function perform(
     peer: Peer,
-    operation: (host: AppExtensionManager) => Promise<unknown>
+    operation: (target: ExtensionTarget) => Promise<unknown>
   ): Promise<Error | null> {
     if (busyPeer.value) return null
     busyPeer.value = peer.id
@@ -136,7 +150,7 @@ export function useExtensionPeerRuntime(options: {
     try {
       if (currentHostRestoring(peer)) await startExtensionHost().catch(() => {})
       if (!ownsOperation()) return null
-      await operation(host)
+      await operation(target(peer, host))
     } catch (error) {
       operationError = error instanceof Error ? error : new Error(String(error))
     } finally {
@@ -153,31 +167,15 @@ export function useExtensionPeerRuntime(options: {
 
   async function togglePeer(peer: Peer, enabled: boolean): Promise<void> {
     if (!enabled && peer.id === data.currentPeerId) await closeSetup()
-    await perform(peer, (manager) =>
-      setExtensionPeerEnabled({
-        name: data.extension.name,
-        peer,
-        currentPeerId: data.currentPeerId,
-        livePeerIds: data.livePeerIds,
-        enabled,
-        manager,
-      })
+    await perform(peer, (selected) =>
+      setExtensionPeerEnabled(selected, data.extension.name, enabled)
     )
   }
 
   async function removePeer(peer: Peer): Promise<void> {
-    const error = await perform(peer, async (manager) => {
-      if (peer.id === data.currentPeerId) return manager.uninstall(data.extension.name, peer.id)
-      if (extensionPeerControlMode(peer, data.currentPeerId, data.livePeerIds) === 'remote-host') {
-        await manageExtensionOnPeer(peer.id, {
-          action: 'unselect',
-          extension: data.extension.name,
-        })
-        return
-      }
-      const pin = await ExtensionParticipationModel.get(peer.id, data.extension.name)
-      if (pin) await pin.remove()
-    })
+    const error = await perform(peer, (selected) =>
+      removeExtensionFromPeer(selected, data.extension.name)
+    )
     if (!error) toast.success(t('extension.uninstallSuccess'))
   }
 
@@ -193,13 +191,9 @@ export function useExtensionPeerRuntime(options: {
   }
 
   function distributionLabel(distribution: NativeDistribution | null): string {
-    return distribution === 'python'
-      ? 'Python'
-      : distribution === 'module_federation'
-        ? 'Module Federation'
-        : distribution === 'swift_bundled'
-          ? 'Swift (bundled)'
-          : (distribution ?? t('extension.distributionUnknown'))
+    return distribution === null
+      ? t('extension.distributionUnknown')
+      : (distributionLabels.get(distribution) ?? distribution)
   }
 
   function supportedFormats(peer: Peer): NativeDistribution[] {
@@ -210,7 +204,10 @@ export function useExtensionPeerRuntime(options: {
     return previous?.distribution ? [previous.distribution] : []
   }
 
-  function statusText(pin: ExtensionParticipation, status: ExtensionRuntimeStatus | null): string {
+  function statusText(
+    pin: ExtensionParticipation,
+    status: ExtensionRuntimeStatus | null | undefined
+  ): string {
     if (status?.restart_required)
       return [
         status.loaded_version
@@ -241,7 +238,7 @@ export function useExtensionPeerRuntime(options: {
   })
   onMounted(refreshRuntime)
 
-  return {
+  return reactive({
     pins,
     errors,
     busyPeer,
@@ -252,7 +249,6 @@ export function useExtensionPeerRuntime(options: {
     setupComponent,
     rows,
     refreshCard,
-    currentHostRestoring,
     perform,
     togglePeer,
     removePeer,
@@ -262,5 +258,5 @@ export function useExtensionPeerRuntime(options: {
     supportedFormats,
     statusText,
     noPublishedDistributionForPeer,
-  }
+  })
 }

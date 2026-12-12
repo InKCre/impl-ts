@@ -1,15 +1,16 @@
-import { computed, ref, shallowRef } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
+import { errorMessage } from '@/utils/format'
 
-export function useListRefresh(load: () => Promise<void>) {
+export function useListRefresh<Args extends unknown[]>(load: (...args: Args) => Promise<void>) {
   const request = shallowRef<Promise<void>>()
   const error = ref('')
 
-  function refresh() {
+  function refresh(...args: Args) {
     if (request.value) return request.value
     error.value = ''
-    request.value = load()
+    request.value = load(...args)
       .catch((cause: unknown) => {
-        error.value = cause instanceof Error ? cause.message : String(cause)
+        error.value = errorMessage(cause)
       })
       .finally(() => {
         request.value = undefined
@@ -17,5 +18,5 @@ export function useListRefresh(load: () => Promise<void>) {
     return request.value
   }
 
-  return { refresh, error, loading: computed(() => !!request.value) }
+  return reactive({ refresh, error, loading: computed(() => !!request.value) })
 }
