@@ -17,7 +17,9 @@ import {
   ResolverCache,
   type Resolver,
   type SemanticRetrievalResult,
-  retrieveRecallGroups,
+  LexicalRetrievalManager,
+  presentRecallGroups,
+  type LexicalRecallResult,
   type RecallGroup,
   type LexicalRetrievalMatch,
 } from '@inkcre/core'
@@ -56,6 +58,7 @@ const matches = shallowRef<RecallGroup[]>([])
 const error = shallowRef<Error | null>(null)
 const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
 let generation = 0
+let pendingRecall: LexicalRecallResult | undefined
 
 const currentInfoBaseRoute = computed(() => infoBaseRouter.current.value)
 const routeQuery = computed(() => {
@@ -64,7 +67,8 @@ const routeQuery = computed(() => {
 })
 const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
 
-async function retrieve(query: string): Promise<void> {
+async function retrieve(query: string, restored?: LexicalRecallResult): Promise<void> {
+  pendingRecall = undefined
   const current = ++generation
   matches.value = []
   semanticMatches.value = []
@@ -97,7 +101,10 @@ async function retrieve(query: string): Promise<void> {
       )
       return
     }
-    const presented = await retrieveRecallGroups({ query, limit: 20 })
+    const result = restored ?? (await LexicalRetrievalManager.retrieveRecall({ query, limit: 20 }))
+    if (current !== generation) return
+    if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) pendingRecall = result
+    const presented = await presentRecallGroups(result)
     if (current !== generation) return
     matches.value = presented
     status.value = 'success'
@@ -122,7 +129,9 @@ onBeforeUnmount(() => {
 })
 
 watch(extensionHostRestoreState, (state) => {
-  if (['restored', 'failed'].includes(state) && routeQuery.value) void retrieve(routeQuery.value)
+  if (!['restored', 'failed'].includes(state) || !routeQuery.value) return
+  if (routeMode.value === 'semantic' || pendingRecall)
+    void retrieve(routeQuery.value, pendingRecall)
 })
 
 function search(): void {

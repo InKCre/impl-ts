@@ -5,32 +5,15 @@ import {
   UnknownResolverError,
   type RecallTarget,
 } from '../info-base'
-import { CapabilityDelegationUnavailable, type PeerRef } from '../peer'
-import {
-  LexicalRetrievalManager,
-  type LexicalRetrievalMatch,
-  type LexicalRetrievalRequest,
-  type LexicalTargetsResult,
-} from './main'
+import type { LexicalRecallResult, LexicalRetrievalMatch } from './main'
 
 export interface RecallGroup extends RecallTarget {
   readable: boolean
   matches: LexicalRetrievalMatch[]
 }
 
-export async function retrieveRecallGroups(
-  request: LexicalRetrievalRequest,
-  routeToPeer: PeerRef | null = null
-): Promise<RecallGroup[]> {
-  let result: LexicalTargetsResult
-  try {
-    result = await LexicalRetrievalManager.retrieveTargets(request, routeToPeer)
-  } catch (error) {
-    // An executed search must never be repeated against a different capability.
-    if (!(error instanceof CapabilityDelegationUnavailable)) throw error
-    const legacy = await LexicalRetrievalManager.retrieve(request, routeToPeer)
-    return presentLexicalMatches(legacy.matches)
-  }
+export async function presentRecallGroups(result: LexicalRecallResult): Promise<RecallGroup[]> {
+  if ('matches' in result) return presentLexicalMatches(result.matches)
   const targets = result.groups.map(({ block }) => block)
   return Promise.all(
     result.groups.map(async ({ block, label, matches }) => {

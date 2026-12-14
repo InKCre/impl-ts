@@ -13,7 +13,7 @@ import {
   Peer,
   PeerManager,
   PeerOutcomeUnknown,
-  retrieveRecallGroups,
+  presentRecallGroups,
   Resolver,
   TextResolver,
   DBAPIClient,
@@ -199,7 +199,9 @@ void test('target discovery performs one search, preserves ordered evidence and 
     return Response.json(response)
   })
   const request = { query: '  Hit  ', limit: 2 }
-  const [result] = await retrieveRecallGroups(request, peer)
+  const responseData = await LexicalRetrievalManager.retrieveRecall(request, peer)
+  const [result] = await presentRecallGroups(responseData)
+  await presentRecallGroups(responseData)
   assert.equal(result.block.id, 5)
   assert.equal(result.label, group.label)
   assert.equal(result.readable, false)
@@ -210,15 +212,20 @@ void test('target discovery performs one search, preserves ordered evidence and 
   )
   assert.deepEqual(calls, [['/lexical.targets.v1', { query: 'Hit', limit: 2 }]])
   response = { groups: [{ ...group, matches: [] }] }
-  await assert.rejects(retrieveRecallGroups(request, peer), LexicalRetrievalDelegationError)
+  await assert.rejects(
+    LexicalRetrievalManager.retrieveRecall(request, peer),
+    LexicalRetrievalDelegationError
+  )
   response = null
-  await assert.rejects(retrieveRecallGroups(request, peer), PeerOutcomeUnknown)
+  await assert.rejects(LexicalRetrievalManager.retrieveRecall(request, peer), PeerOutcomeUnknown)
   assert.equal(calls.length, 3)
   response = { matches }
   // Path selection always addresses the raw Block interface, even on a modern Peer.
   await LexicalRetrievalManager.retrieve(request, peer)
   capabilities.pop()
-  const legacy = await retrieveRecallGroups(request, peer)
+  const legacy = await presentRecallGroups(
+    await LexicalRetrievalManager.retrieveRecall(request, peer)
+  )
   assert.deepEqual(
     legacy.map(({ block }) => block.id),
     [8, 2]

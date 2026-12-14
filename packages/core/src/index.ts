@@ -75,7 +75,8 @@ export {
 export {
   LexicalRetrievalManager,
   presentLexicalMatches,
-  retrieveRecallGroups,
+  presentRecallGroups,
+  type LexicalRecallResult,
   LEXICAL_TARGETS_CAPABILITY,
   LexicalTargetsResultSchema,
   type LexicalTargetsResult,

@@ -6,7 +6,9 @@ import {
   UnknownResolverError,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
-  retrieveRecallGroups,
+  LexicalRetrievalManager,
+  presentLexicalMatches,
+  type LexicalRetrievalResult,
   ResolverCache,
   type Block,
   type GraphDirection,
@@ -131,9 +133,14 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     return t('infoBase.graph.scene.default')
   })
 
+  let pendingRecall: LexicalRetrievalResult | undefined
   watch(extensionHostRestoreState, (state) => {
-    if (['restored', 'failed'].includes(state) && sceneAddress.value?.type === 'recall') {
-      void loadScene()
+    if (
+      pendingRecall &&
+      ['restored', 'failed'].includes(state) &&
+      sceneAddress.value?.type === 'recall'
+    ) {
+      void loadScene(pendingRecall)
     }
   })
 
@@ -271,7 +278,8 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     if (owns()) updatePreviewReady()
   }
 
-  async function loadScene(): Promise<void> {
+  async function loadScene(restored?: LexicalRetrievalResult): Promise<void> {
+    pendingRecall = undefined
     const current = ++generation
     epoch.value = current
     pendingPreviews.value = []
@@ -319,7 +327,18 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         if (result.status === 'found') graph = result.graph
         else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
       } else {
-        const groups = await retrieveRecallGroups({ query: address.query, limit: 20 })
+        const result =
+          restored ??
+          (await LexicalRetrievalManager.retrieveRecall({ query: address.query, limit: 20 }))
+        if (current !== generation) return
+        if (
+          'matches' in result &&
+          ['idle', 'restoring'].includes(extensionHostRestoreState.value)
+        ) {
+          pendingRecall = result
+        }
+        const groups =
+          'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
         graph = { blocks: groups.map((group) => group.block), relations: [] }
       }
       if (current !== generation) return

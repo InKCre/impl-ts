@@ -8,8 +8,7 @@ import {
   HtmlResolver,
   setInfoBaseRouter,
   presentLexicalMatches,
-  LexicalRetrievalManager,
-  retrieveRecallGroups,
+  presentRecallGroups,
   type InfoBaseRoute,
   type LexicalRetrievalMatch,
 } from '@inkcre/core'
@@ -239,17 +238,14 @@ if (new URLSearchParams(location.search).has('recall')) {
     rank: 10 - index,
   }))
   const grouped = new URLSearchParams(location.search).has('targets')
-  if (grouped) {
-    LexicalRetrievalManager.retrieveTargets = async () => ({
-      groups: [
-        { block: blocks.get(2)!, label: 'Mail', matches: [matches[2]!, matches[0]!] },
-        { block: blocks.get(4)!, label: 'Mail', matches: [matches[7]!] },
-        { block: blocks.get(16)!, label: 'Shared', matches: [matches[4]!] },
-      ],
-    })
-  }
   const recall = grouped
-    ? retrieveRecallGroups({ query: 'Article' })
+    ? presentRecallGroups({
+        groups: [
+          { block: blocks.get(2)!, label: 'Mail', matches: [matches[2]!, matches[0]!] },
+          { block: blocks.get(4)!, label: 'Mail', matches: [matches[7]!] },
+          { block: blocks.get(16)!, label: 'Shared', matches: [matches[4]!] },
+        ],
+      })
     : presentLexicalMatches(matches)
   void recall.then((groups) => {
     createApp({

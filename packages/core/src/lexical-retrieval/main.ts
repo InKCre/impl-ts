@@ -1,11 +1,16 @@
 import { z } from 'zod'
 
 import { Block } from '../info-base'
-import { type JsonValue, PeerManager, PeerProtocolResponseSchema, type PeerRef } from '../peer'
+import {
+  CapabilityDelegationUnavailable,
+  type JsonValue,
+  PeerManager,
+  PeerProtocolResponseSchema,
+  type PeerRef,
+} from '../peer'
 import { zinstance } from '../utils'
 
 export const LEXICAL_RETRIEVAL_CAPABILITY = 'core.feature_retrieval.lexical.v1'
-
 export const LEXICAL_TARGETS_CAPABILITY = 'core.feature_retrieval.lexical.targets.v1'
 
 export const LexicalRetrievalRequestSchema = z.object({
@@ -48,6 +53,8 @@ export type LexicalEvidence = z.output<typeof LexicalEvidenceSchema>
 export type LexicalRetrievalMatch = z.output<typeof LexicalRetrievalMatchSchema>
 export type LexicalRetrievalResult = z.output<typeof LexicalRetrievalResultSchema>
 
+export type LexicalRecallResult = LexicalTargetsResult | LexicalRetrievalResult
+
 export class LexicalRetrievalDelegationError extends Error {}
 
 export class LexicalRetrievalManager {
@@ -63,16 +70,22 @@ export class LexicalRetrievalManager {
     )
   }
 
-  static async retrieveTargets(
+  static async retrieveRecall(
     request: LexicalRetrievalRequest,
     routeToPeer: PeerRef | null = null
-  ): Promise<LexicalTargetsResult> {
-    return this.delegate(
-      LEXICAL_TARGETS_CAPABILITY,
-      LexicalTargetsResultSchema,
-      request,
-      routeToPeer
-    )
+  ): Promise<LexicalRecallResult> {
+    try {
+      return await this.delegate(
+        LEXICAL_TARGETS_CAPABILITY,
+        LexicalTargetsResultSchema,
+        request,
+        routeToPeer
+      )
+    } catch (error) {
+      // An executed search must never be repeated against a different capability.
+      if (!(error instanceof CapabilityDelegationUnavailable)) throw error
+      return this.retrieve(request, routeToPeer)
+    }
   }
 
   private static async delegate<Result>(
