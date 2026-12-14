@@ -1,6 +1,6 @@
 import { markRaw } from 'vue'
 import { Block, Resolver, type ProjectionOptions } from '@inkcre/core'
-import { fileMetadata, type SolvedFile } from './schema'
+import { fileMetadata, peerFileLocation, type SolvedFile } from './schema'
 import FileContent from './FileContent.vue'
 import FilePreview from './FilePreview.vue'
 
@@ -10,8 +10,12 @@ export class LocalFileResolver extends Resolver<string, SolvedFile> {
   static readonly previewRenderer = markRaw(FilePreview)
   static readonly solvedContentRenderer = markRaw(FileContent)
 
+  private async metadata(options: ProjectionOptions) {
+    return fileMetadata.parse(JSON.parse(await this.getRawContent(options)))
+  }
+
   protected override async _getSolvedContent(options: ProjectionOptions): Promise<SolvedFile> {
-    const metadata = fileMetadata.parse(JSON.parse(await this.getRawContent(options)))
+    const metadata = await this.metadata(options)
     const relations = await this.getRelations({
       includeIn: false,
       includeOut: true,
@@ -39,6 +43,14 @@ export class LocalFileResolver extends Resolver<string, SolvedFile> {
   }
 
   override async getText(options: ProjectionOptions = {}): Promise<string> {
+    if (options.context === 'lexical') {
+      const metadata = await this.metadata(options)
+      const parts = [peerFileLocation(metadata.location).path]
+      if (!metadata.available) parts.push('原件已失效')
+      if (metadata.issue) parts.push(`提取失败：${metadata.issue}`)
+      return parts.join('\n')
+    }
+
     const { metadata, text } = await this.getSolvedContent({
       ...options,
       materializeMissing: false,
