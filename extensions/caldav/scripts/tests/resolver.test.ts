@@ -142,7 +142,18 @@ void test('calendar search uses local fields and default reading still solves th
       id: 10,
       storage: null,
       resolver: Resolver.type,
-      content: JSON.stringify({ href: 'fixture.ics', [legacy ? 'text' : 'remainder']: wire }),
+      content: JSON.stringify({
+        href: 'fixture.ics',
+        [legacy ? 'text' : 'remainder']: wire,
+        nextcloud: legacy
+          ? undefined
+          : {
+              collection_url: 'https://sync.invalid/cal/',
+              collection_path: 'cal',
+              href: 'fixture.ics',
+              job_id: 12345,
+            },
+      }),
     })
     const resolver = new Resolver(root)
     const edges = t.mock.method(resolver, 'getRelations', async () => [])
@@ -158,6 +169,7 @@ void test('calendar search uses local fields and default reading still solves th
     const full = await resolver.getText()
     assert.match(full, /PRODID:-\/\/ProtocolOnly/)
     assert.match(full, /DESCRIPTION:alarm-only/)
+    assert.doesNotMatch(full, /sync.invalid|12345/)
     assert.equal(edges.mock.callCount(), legacy ? 0 : 1)
   }
 })
