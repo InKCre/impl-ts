@@ -85,31 +85,61 @@ async function relatedBlocks(relations: Relation[], focal: number): Promise<Map<
   )
 }
 
+// Shared only by readers in the same Peer response, never across searches or libraries.
+const publicationNames = new WeakMap<readonly Block[], Promise<Map<number, Set<string>>>>()
+
+async function loadPublications(targets: readonly Block[]) {
+  const emails = targets.filter((block) => block.resolver === EmailResolver.type)
+  const { data, error } = await Relation.dbApi
+    .from()
+    .select('from_,to_')
+    .in(
+      'to_',
+      emails.map((block) => block.id)
+    )
+    .eq('content', 'publishes')
+  if (error) throw error
+  const rows = data ?? []
+  const publishers = await Block.getMany(
+    rows.flatMap((row) => (row.from_ === null ? [] : [row.from_]))
+  )
+  const names = new Map<number, string>()
+  for (const block of publishers) {
+    if (block.resolver !== MailingListResolver.type) continue
+    const list = CanonicalMailingListSchema.parse(parseJson(block.content))
+    names.set(block.id, list.name || list.list_id)
+  }
+  const result = new Map<number, Set<string>>()
+  for (const { from_, to_ } of rows) {
+    if (from_ === null || to_ === null) continue
+    const name = names.get(from_)
+    if (!name) continue
+    const items = result.get(to_) ?? new Set()
+    items.add(name)
+    result.set(to_, items)
+  }
+  return result
+}
+
 async function emailRecallTarget(
   block: Block,
-  match: LexicalRetrievalMatch
+  match: LexicalRetrievalMatch,
+  targets: readonly Block[] = [block]
 ): Promise<RecallTarget | null> {
-  const response = await Relation.dbApi
-    .from()
-    .select()
-    .eq('to_', block.id)
-    .eq('content', 'publishes')
-  if (response.error) throw response.error
-  const publications = (
-    await Block.getMany(
-      (response.data ?? []).flatMap((row) => (row.from_ === null ? [] : [row.from_]))
-    )
-  )
-    .filter((item) => item.resolver === MailingListResolver.type)
-    .map((item) => CanonicalMailingListSchema.parse(parseJson(item.content)))
+  let pending = publicationNames.get(targets)
+  if (!pending) {
+    pending = loadPublications(targets).catch((error: unknown) => {
+      console.warn('[Mail] Publication names unavailable', error)
+      return new Map<number, Set<string>>()
+    })
+    publicationNames.set(targets, pending)
+  }
+  const publications = (await pending).get(block.id) ?? []
   const email = CanonicalEmailSchema.parse(parseJson(block.content))
   return {
     block,
     label: email.subject || '无主题',
-    description: [
-      ...new Set(publications.map((item) => item.name || item.list_id)),
-      email.authored_at?.toLocaleDateString(),
-    ]
+    description: [...publications, email.authored_at?.toLocaleDateString()]
       .filter(Boolean)
       .join(' · '),
     excerpt: match.excerpt.replace(/https?:\/\/[^\s<>)]+/g, (value) => {
@@ -185,8 +215,11 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     return result
   }
 
-  override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
-    return emailRecallTarget(this.block, match)
+  override getRecallTarget(
+    match: LexicalRetrievalMatch,
+    targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    return emailRecallTarget(this.block, match, targets)
   }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
@@ -392,8 +425,11 @@ export class NewsletterHtmlResolver extends Resolver<string, string> {
     return htmlText(await this.getSolvedContent(options), options.context !== 'lexical')
   }
 
-  override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
-    return bodyRecallTarget(this.block, match)
+  override async getRecallTarget(
+    match: LexicalRetrievalMatch,
+    targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    return targets ? null : bodyRecallTarget(this.block, match)
   }
 }
 
@@ -414,8 +450,11 @@ export class NewsletterTextResolver extends Resolver<string, string> {
     return this.getSolvedContent(options)
   }
 
-  override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
-    return bodyRecallTarget(this.block, match)
+  override async getRecallTarget(
+    match: LexicalRetrievalMatch,
+    targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    return targets ? null : bodyRecallTarget(this.block, match)
   }
 }
 

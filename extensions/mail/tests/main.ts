@@ -8,6 +8,8 @@ import {
   HtmlResolver,
   setInfoBaseRouter,
   presentLexicalMatches,
+  LexicalRetrievalManager,
+  retrieveRecallGroups,
   type InfoBaseRoute,
   type LexicalRetrievalMatch,
 } from '@inkcre/core'
@@ -204,7 +206,9 @@ Relation.getByBlock = async (id) => {
   if (id === 30) throw new Error('Email lexical projection read its neighbors')
   return archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
 }
+let relationReads = 0
 Relation.dbApi.from = (() => {
+  relationReads++
   let rows = relations
   const query = {
     select: () => query,
@@ -234,16 +238,30 @@ if (new URLSearchParams(location.search).has('recall')) {
     evidence: 'text_substring',
     rank: 10 - index,
   }))
-  void presentLexicalMatches(matches).then((groups) => {
+  const grouped = new URLSearchParams(location.search).has('targets')
+  if (grouped) {
+    LexicalRetrievalManager.retrieveTargets = async () => ({
+      groups: [
+        { block: blocks.get(2)!, label: 'Mail', matches: [matches[2]!, matches[0]!] },
+        { block: blocks.get(4)!, label: 'Mail', matches: [matches[7]!] },
+        { block: blocks.get(16)!, label: 'Shared', matches: [matches[4]!] },
+      ],
+    })
+  }
+  const recall = grouped
+    ? retrieveRecallGroups({ query: 'Article' })
+    : presentLexicalMatches(matches)
+  void recall.then((groups) => {
     createApp({
       render: () =>
         h(
           'pre',
-          { id: 'recall-result' },
+          { id: 'recall-result', 'data-relation-reads': relationReads },
           JSON.stringify(
             groups.map((group) => ({
               id: group.block.id,
               label: group.label,
+              description: group.description,
               excerpt: group.excerpt,
               readable: group.readable,
               evidence: group.matches.map((match) => ({

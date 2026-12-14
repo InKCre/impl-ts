@@ -222,7 +222,11 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
 
   abstract getText(options?: ProjectionOptions): Promise<string | null>
 
-  async getRecallTarget(_match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
+  /** With Peer-selected targets, decorate this Block without looking up its owner again. */
+  async getRecallTarget(
+    _match: LexicalRetrievalMatch,
+    _targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
     return null
   }
 

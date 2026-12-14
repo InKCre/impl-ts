@@ -13,12 +13,11 @@ import {
 import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
-  LexicalRetrievalManager,
   SemanticRetrievalManager,
   ResolverCache,
   type Resolver,
   type SemanticRetrievalResult,
-  presentLexicalMatches,
+  retrieveRecallGroups,
   type RecallGroup,
   type LexicalRetrievalMatch,
 } from '@inkcre/core'
@@ -98,8 +97,7 @@ async function retrieve(query: string): Promise<void> {
       )
       return
     }
-    const result = await LexicalRetrievalManager.retrieve({ query, limit: 20 })
-    const presented = await presentLexicalMatches(result.matches)
+    const presented = await retrieveRecallGroups({ query, limit: 20 })
     if (current !== generation) return
     matches.value = presented
     status.value = 'success'

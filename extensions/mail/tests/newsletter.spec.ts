@@ -280,3 +280,32 @@ test('ordinary mail opens once with all original evidence, including a rich-only
     33, 32, 31, 34, 35,
   ])
 })
+
+test('Peer targets keep the preferred excerpt, batch publication names and preserve raw evidence', async ({
+  page,
+}) => {
+  await page.goto('/?recall&targets')
+  const result = page.locator('#recall-result')
+  await expect(result).toHaveAttribute('data-relation-reads', '1')
+  const groups = JSON.parse((await result.textContent())!)
+  expect(groups).toMatchObject([
+    {
+      id: 2,
+      label: 'Weekly research',
+      description: expect.stringContaining('Research Weekly'),
+      excerpt: 'Article 10 tracker.invalid',
+      readable: true,
+      evidence: [
+        { id: 10, unchanged: true, excerpt: expect.stringContaining('opaque-subscriber-token') },
+        { id: 11, unchanged: true },
+      ],
+    },
+    {
+      id: 4,
+      description: expect.stringContaining('Research Weekly'),
+      readable: true,
+      evidence: [{ id: 15 }],
+    },
+    { id: 16, label: 'Shared', readable: false, evidence: [{ id: 16 }] },
+  ])
+})

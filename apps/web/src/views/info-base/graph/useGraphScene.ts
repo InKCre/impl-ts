@@ -6,8 +6,7 @@ import {
   UnknownResolverError,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
-  LexicalRetrievalManager,
-  presentLexicalMatches,
+  retrieveRecallGroups,
   ResolverCache,
   type Block,
   type GraphDirection,
@@ -320,8 +319,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         if (result.status === 'found') graph = result.graph
         else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
       } else {
-        const result = await LexicalRetrievalManager.retrieve({ query: address.query, limit: 20 })
-        const groups = await presentLexicalMatches(result.matches)
+        const groups = await retrieveRecallGroups({ query: address.query, limit: 20 })
         graph = { blocks: groups.map((group) => group.block), relations: [] }
       }
       if (current !== generation) return
