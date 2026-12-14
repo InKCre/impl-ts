@@ -171,6 +171,9 @@ export class TweetResolver extends Resolver<string, Tweet> {
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
+    if (options.context === 'lexical') {
+      return TweetSchema.parse(parseJson(await this.getRawContent(options))).text
+    }
     return (await this.getSolvedContent(options)).text
   }
 }
@@ -208,22 +211,35 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
       }
       return { blockId: relation.to_, reference, record }
     })
+    const referencesForPost = resolvedReferences.filter(
+      ({ reference, record, blockId }) =>
+        reference.type !== 'author' ||
+        (isPost(post) &&
+          record?.id === post.authorId &&
+          blocksById.get(blockId)?.resolver === ArchiveUserResolver.type)
+    )
+    const author = referencesForPost.find(({ reference }) => reference.type === 'author')
     return {
       post,
-      references: resolvedReferences,
+      references: referencesForPost,
       author:
-        (resolvedReferences.find(({ reference }) => reference.type === 'author')
-          ?.record as UserRecord | null) ?? null,
+        (author?.record as UserRecord | undefined) ?? (isPost(post) ? { id: post.authorId } : null),
     }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
+    if (options.context === 'lexical') {
+      const post = PostRecordSchema.parse(parseJson(await this.getRawContent(options)))
+      const identity = [`https://x.com/i/status/${post.id}`, post.id]
+      if (isPost(post)) identity.push(`author: ${post.authorId}`, postIndexText(post))
+      return identity.filter(Boolean).join('\n')
+    }
     const content = await this.getSolvedContent(options)
     if (!isPost(content.post)) return null
     const author =
       content.author && isUser(content.author)
         ? `${content.author.name} @${content.author.handle}`
-        : ''
+        : `author: ${content.post.authorId}`
     return [author, postIndexText(content.post)].filter(Boolean).join('\n') || null
   }
 }

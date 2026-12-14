@@ -8,21 +8,19 @@ import {
   PostSchema,
   RangeSchema,
   TextStyleSchema,
-  UserSchema,
   type Article,
   type Card,
   type Entity,
   type Media,
   type Post,
   type RichText,
-  type User,
 } from './schema.ts'
 
 type Fields = Record<string, unknown>
 
 export type BookmarkExportIssue = {
   row: number
-  kind: 'bookmark' | 'context' | 'author' | 'media'
+  kind: 'bookmark' | 'context' | 'media'
   reason: 'invalid' | 'missing' | 'unavailable'
 }
 
@@ -30,7 +28,6 @@ export type BookmarkExport = {
   rowCount: number
   bookmarkIds: string[]
   posts: Post[]
-  users: User[]
   media: Media[]
   issues: BookmarkExportIssue[]
 }
@@ -170,42 +167,6 @@ function richText(
     ...(entities.length ? { entities } : {}),
     ...(styles.length ? { styles } : {}),
   }
-}
-
-function readUser(raw: Fields, authorId: string, row: Fields): User | undefined {
-  if (raw.rest_id !== undefined && raw.rest_id !== authorId) return undefined
-  if (raw.__typename !== undefined && raw.__typename !== 'User') return undefined
-  const core = fields(raw.core)
-  const legacy = fields(raw.legacy)
-  const profile = fields(raw.profile_bio)
-  const bio = text(profile.description) ?? text(legacy.description)
-  const bioEntities = fields(profile.entities ?? legacy.entities).description
-  const pinnedPostIds = items(fields(raw.pinned_items).tweet_ids_str ?? legacy.pinned_tweet_ids_str)
-    .map(id)
-    .filter((value) => value !== undefined)
-  const verified = boolean(raw.is_blue_verified)
-  const verificationType = text(fields(raw.verification).verified_type)
-  return UserSchema.safeParse({
-    id: authorId,
-    handle: text(core.screen_name) ?? text(legacy.screen_name) ?? text(row.screen_name),
-    name: text(core.name) ?? text(legacy.name) ?? text(row.name),
-    createdAt: instant(core.created_at ?? legacy.created_at),
-    avatarUrl: httpUrl(
-      fields(raw.avatar).image_url ?? legacy.profile_image_url_https ?? row.profile_image_url
-    ),
-    avatarShape: text(raw.profile_image_shape),
-    bannerUrl: httpUrl(fields(raw.banner).image_url ?? legacy.profile_banner_url),
-    bio: bio === undefined ? undefined : richText(bio, bioEntities),
-    location: text(fields(raw.location).location ?? legacy.location),
-    website: httpUrl(fields(raw.website).url ?? legacy.url),
-    pinnedPostIds: pinnedPostIds.length ? pinnedPostIds : undefined,
-    protected: boolean(fields(raw.privacy).protected ?? legacy.protected),
-    sensitive: boolean(raw.possibly_sensitive),
-    verified:
-      verified !== undefined || verificationType !== undefined
-        ? { blue: verified, type: verificationType }
-        : undefined,
-  }).data
 }
 
 function readMedia(raw: Fields): Media | undefined {
@@ -387,7 +348,6 @@ export function parseBookmarkExport(input: string): BookmarkExport {
   const bookmarkIds = new Set<string>()
   const primaryPosts: Post[] = []
   const contextPosts: Post[] = []
-  const users: User[] = []
   const media: Media[] = []
   const issues: BookmarkExportIssue[] = []
   for (const [index, value] of rows.entries()) {
@@ -444,10 +404,6 @@ export function parseBookmarkExport(input: string): BookmarkExport {
       }
       media.push(...postMedia)
       if (cover) media.push(cover)
-      const user = readUser(author, post.authorId, primaryRow)
-      if (user) users.push(user)
-      else issues.push({ row: position, kind: 'author', reason: 'invalid' })
-
       for (const [result, context, relatedId] of [
         [rawRepost, repost, repostId],
         [rawQuote, quote, quoteId],
@@ -469,7 +425,6 @@ export function parseBookmarkExport(input: string): BookmarkExport {
     rowCount: rows.length,
     bookmarkIds: [...bookmarkIds],
     posts: [...contextPosts, ...primaryPosts],
-    users,
     media,
     issues,
   }

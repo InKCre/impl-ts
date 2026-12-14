@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import '../../extensions/twitter/tests/author.test.ts'
 import { parseBookmarkExport } from '../../extensions/twitter/src/bookmark-export.ts'
 
 const id = '1987654321098765432'
@@ -33,8 +34,28 @@ void test('accepts a metadata row without typename when the string identifiers a
   assert.equal(result.posts[0]?.createdAt, '2025-11-01T01:00:00Z')
   assert.equal(result.posts[0]?.authorId, authorId)
   assert.equal(result.posts[0]?.text?.text, 'A & B')
-  assert.equal(result.users[0]?.handle, 'author')
-  assert.equal(result.users[0]?.id, authorId)
+  assert.equal('users' in result, false)
+  assert.equal(JSON.stringify(result).includes('Post author'), false)
+})
+
+void test('uses a nested author UID without capturing a profile or reporting missing details', () => {
+  const metadata = {
+    rest_id: id,
+    legacy: { ...legacy, user_id_str: undefined },
+    core: {
+      user_results: {
+        result: {
+          rest_id: authorId,
+          core: { name: 'Author', screen_name: 'writer' },
+          profile_bio: { description: 'private biography' },
+        },
+      },
+    },
+  }
+  const result = parseBookmarkExport(JSON.stringify([{ id, bookmarked: true, metadata }]))
+  assert.equal(result.posts[0]?.authorId, authorId)
+  assert.deepEqual(result.issues, [])
+  assert.doesNotMatch(JSON.stringify(result), /Author|writer|private biography/)
 })
 
 void test('keeps known context and media while preferring long post text', () => {

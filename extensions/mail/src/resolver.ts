@@ -85,32 +85,61 @@ async function relatedBlocks(relations: Relation[], focal: number): Promise<Map<
   )
 }
 
+// Shared only by readers in the same Peer response, never across searches or libraries.
+const publicationNames = new WeakMap<readonly Block[], Promise<Map<number, Set<string>>>>()
+
+async function loadPublications(targets: readonly Block[]) {
+  const emails = targets.filter((block) => block.resolver === EmailResolver.type)
+  const { data, error } = await Relation.dbApi
+    .from()
+    .select('from_,to_')
+    .in(
+      'to_',
+      emails.map((block) => block.id)
+    )
+    .eq('content', 'publishes')
+  if (error) throw error
+  const rows = data ?? []
+  const publishers = await Block.getMany(
+    rows.flatMap((row) => (row.from_ === null ? [] : [row.from_]))
+  )
+  const names = new Map<number, string>()
+  for (const block of publishers) {
+    if (block.resolver !== MailingListResolver.type) continue
+    const list = CanonicalMailingListSchema.parse(parseJson(block.content))
+    names.set(block.id, list.name || list.list_id)
+  }
+  const result = new Map<number, Set<string>>()
+  for (const { from_, to_ } of rows) {
+    if (from_ === null || to_ === null) continue
+    const name = names.get(from_)
+    if (!name) continue
+    const items = result.get(to_) ?? new Set()
+    items.add(name)
+    result.set(to_, items)
+  }
+  return result
+}
+
 async function emailRecallTarget(
   block: Block,
-  match: LexicalRetrievalMatch
+  match: LexicalRetrievalMatch,
+  targets: readonly Block[] = [block]
 ): Promise<RecallTarget | null> {
-  const response = await Relation.dbApi
-    .from()
-    .select()
-    .eq('to_', block.id)
-    .eq('content', 'publishes')
-  if (response.error) throw response.error
-  const publications = (
-    await Block.getMany(
-      (response.data ?? []).flatMap((row) => (row.from_ === null ? [] : [row.from_]))
-    )
-  )
-    .filter((item) => item.resolver === MailingListResolver.type)
-    .map((item) => CanonicalMailingListSchema.parse(parseJson(item.content)))
-  if (!publications.length) return null
+  let pending = publicationNames.get(targets)
+  if (!pending) {
+    pending = loadPublications(targets).catch((error: unknown) => {
+      console.warn('[Mail] Publication names unavailable', error)
+      return new Map<number, Set<string>>()
+    })
+    publicationNames.set(targets, pending)
+  }
+  const publications = (await pending).get(block.id) ?? []
   const email = CanonicalEmailSchema.parse(parseJson(block.content))
   return {
     block,
     label: email.subject || '无主题',
-    description: [
-      ...new Set(publications.map((item) => item.name || item.list_id)),
-      email.authored_at?.toLocaleDateString(),
-    ]
+    description: [...publications, email.authored_at?.toLocaleDateString()]
       .filter(Boolean)
       .join(' · '),
     excerpt: match.excerpt.replace(/https?:\/\/[^\s<>)]+/g, (value) => {
@@ -152,8 +181,45 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     Resolver.register(EmailResolver.type, EmailResolver)
   }
 
-  override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
-    return emailRecallTarget(this.block, match)
+  // A body identifies the email to open, not an assertion of equivalent content.
+  static async findRecallOwners(matches: readonly LexicalRetrievalMatch[]) {
+    const bodies = matches
+      .filter(({ block }) => block.resolver === 'core.text.v1' || block.resolver === 'core.html.v1')
+      .map(({ block }) => block.id)
+    const result = new Map<number, Block>()
+    if (!bodies.length) return result
+    const { data, count, error } = await Relation.dbApi
+      .from()
+      .select('from_,to_,content', { count: 'exact' })
+      .in('to_', bodies)
+    if (error) throw error
+    // Never infer a unique owner from a response truncated by the server.
+    if (!data || count !== data.length) return result
+    const owners = new Map<number, Set<number>>()
+    for (const row of data) {
+      if (row.from_ === null || row.to_ === null) continue
+      const role = ComponentRelationSchema.safeParse(parseRelation(row.content)).data?.role
+      if (role !== 'body') continue
+      const refs = owners.get(row.to_) ?? new Set<number>()
+      refs.add(row.from_)
+      owners.set(row.to_, refs)
+    }
+    const unique = [...owners].filter(([, refs]) => refs.size === 1)
+    const emails = await Block.getMany(unique.flatMap(([, refs]) => [...refs]))
+    for (const [part, refs] of unique) {
+      const email = emails.find(
+        (block) => refs.has(block.id) && block.resolver === EmailResolver.type
+      )
+      if (email) result.set(part, email)
+    }
+    return result
+  }
+
+  override getRecallTarget(
+    match: LexicalRetrievalMatch,
+    targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    return emailRecallTarget(this.block, match, targets)
   }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
@@ -240,6 +306,23 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       }
     }
 
+    if (result.flags.length) {
+      const owners = await Relation.dbApi
+        .from()
+        .select()
+        .eq('content', 'has')
+        .in(
+          'to_',
+          result.flags.map(({ flag }) => flag.block.id)
+        )
+      if (owners.error) throw owners.error
+      for (const item of result.flags) {
+        const matching = (owners.data ?? []).filter((edge) => edge.to_ === item.flag.block.id)
+        if (matching.length === 1 && matching[0]!.from_ !== null)
+          item.mailboxId = matching[0]!.from_
+      }
+    }
+
     const mimeParts = new Map(result.mimeParts.map((part) => [part.block.id, part]))
     for (const body of result.bodies.filter((item) => HTML_BODIES.has(item.block.resolver))) {
       for (const relation of await Relation.getByBlock(body.block.id)) {
@@ -269,10 +352,11 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const email = await this.getSolvedContent(options)
     if (options.context === 'lexical') {
-      return email.root.subject || email.root.message_id || 'email'
+      const root = CanonicalEmailSchema.parse(parseJson(await this.getRawContent(options)))
+      return root.subject || root.message_id || 'email'
     }
+    const email = await this.getSolvedContent(options)
     const texts = readingBodies(email.bodies).map((body) =>
       HTML_BODIES.has(body.block.resolver) ? htmlText(body.solvedContent) : body.solvedContent
     )
@@ -341,8 +425,11 @@ export class NewsletterHtmlResolver extends Resolver<string, string> {
     return htmlText(await this.getSolvedContent(options), options.context !== 'lexical')
   }
 
-  override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
-    return bodyRecallTarget(this.block, match)
+  override async getRecallTarget(
+    match: LexicalRetrievalMatch,
+    targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    return targets ? null : bodyRecallTarget(this.block, match)
   }
 }
 
@@ -363,8 +450,11 @@ export class NewsletterTextResolver extends Resolver<string, string> {
     return this.getSolvedContent(options)
   }
 
-  override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
-    return bodyRecallTarget(this.block, match)
+  override async getRecallTarget(
+    match: LexicalRetrievalMatch,
+    targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    return targets ? null : bodyRecallTarget(this.block, match)
   }
 }
 
