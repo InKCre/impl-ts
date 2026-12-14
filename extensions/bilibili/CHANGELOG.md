@@ -1,5 +1,13 @@
 # Bilibili Extension
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+  - @inkcre/web-collection@0.2.1
+
 ## 0.4.0
 
 ### Minor Changes
