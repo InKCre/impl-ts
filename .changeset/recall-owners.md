@@ -1,5 +1,5 @@
 ---
-'@inkcre/core': minor
+'@inkcre/core': patch
 '@inkcre/ext-mail': patch
 ---
 
