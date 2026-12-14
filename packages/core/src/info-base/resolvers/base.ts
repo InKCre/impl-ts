@@ -1,7 +1,7 @@
 import { ref, type Component, type Ref } from 'vue'
 import type { Block } from '../block'
 import type { Relation } from '../relation'
-import type { LexicalRetrievalMatch } from '../../lexical-retrieval/main'
+import type { LexicalRecallMatch, LexicalRetrievalMatch } from '../../lexical-retrieval/main'
 import {
   DuplicateResolverRegistrationError,
   type ProjectionOptions,
@@ -222,9 +222,9 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
 
   abstract getText(options?: ProjectionOptions): Promise<string | null>
 
-  /** With Peer-selected targets, decorate this Block without looking up its owner again. */
+  /** With Peer-selected targets, evidence Blocks carry only their identity. */
   async getRecallTarget(
-    _match: LexicalRetrievalMatch,
+    _match: LexicalRecallMatch,
     _targets?: readonly Block[]
   ): Promise<RecallTarget | null> {
     return null

@@ -329,7 +329,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       } else {
         const result =
           restored ??
-          (await LexicalRetrievalManager.retrieveRecall({ query: address.query, limit: 20 }))
+          (await LexicalRetrievalManager.retrieveCompactRecall({ query: address.query, limit: 20 }))
         if (current !== generation) return
         if (
           'matches' in result &&

@@ -19,9 +19,9 @@ import {
   type SemanticRetrievalResult,
   LexicalRetrievalManager,
   presentRecallGroups,
-  type LexicalRecallResult,
+  type CompactLexicalRecallResult,
+  type LexicalRecallMatch,
   type RecallGroup,
-  type LexicalRetrievalMatch,
 } from '@inkcre/core'
 
 import router from '@/router'
@@ -54,11 +54,11 @@ const semanticMatches = shallowRef<
   }[]
 >([])
 const status = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
-const matches = shallowRef<RecallGroup[]>([])
+const matches = shallowRef<RecallGroup<LexicalRecallMatch>[]>([])
 const error = shallowRef<Error | null>(null)
 const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
 let generation = 0
-let pendingRecall: LexicalRecallResult | undefined
+let pendingRecall: CompactLexicalRecallResult | undefined
 
 const currentInfoBaseRoute = computed(() => infoBaseRouter.current.value)
 const routeQuery = computed(() => {
@@ -67,7 +67,7 @@ const routeQuery = computed(() => {
 })
 const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
 
-async function retrieve(query: string, restored?: LexicalRecallResult): Promise<void> {
+async function retrieve(query: string, restored?: CompactLexicalRecallResult): Promise<void> {
   pendingRecall = undefined
   const current = ++generation
   matches.value = []
@@ -101,7 +101,8 @@ async function retrieve(query: string, restored?: LexicalRecallResult): Promise<
       )
       return
     }
-    const result = restored ?? (await LexicalRetrievalManager.retrieveRecall({ query, limit: 20 }))
+    const result =
+      restored ?? (await LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 }))
     if (current !== generation) return
     if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) pendingRecall = result
     const presented = await presentRecallGroups(result)
@@ -153,11 +154,11 @@ function openSemantic(match: SemanticMatch): void {
   else void infoBaseRouter.push({ name: 'block', block: match.entity.id })
 }
 
-function inspect(match: LexicalRetrievalMatch): void {
-  void infoBaseRouter.push({ name: 'block', block: match.block.id })
+function inspect(block: number): void {
+  void infoBaseRouter.push({ name: 'block', block })
 }
 
-function openResult(group: RecallGroup): void {
+function openResult(group: RecallGroup<LexicalRecallMatch>): void {
   void infoBaseRouter.push({
     name: group.readable ? 'solved-content' : 'block',
     block: group.block.id,
@@ -250,7 +251,7 @@ function refresh(): void {
           <details class="info-base-list-view__match-details">
             <summary>{{ t('common.details') }}</summary>
             <div v-for="evidence in match.matches" :key="evidence.block.id">
-              <InkButton theme="subtle" size="sm" @click="inspect(evidence)">
+              <InkButton theme="subtle" size="sm" @click="inspect(evidence.block.id)">
                 #{{ evidence.block.id }} · {{ t(`infoBase.list.evidence.${evidence.evidence}`) }}
               </InkButton>
               <p>{{ evidence.excerpt }}</p>
