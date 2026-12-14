@@ -145,7 +145,8 @@ test('recall groups one email while preserving ambiguous, orphan and unavailable
   const result = page.locator('#recall-result')
   await expect(result).toBeVisible()
   const groups = JSON.parse((await result.textContent())!)
-  expect(groups.map((group: { id: number }) => group.id)).toEqual([2, 4, 16, 17, 18, 15])
+  expect(groups.map((group: { id: number }) => group.id)).toEqual([2, 4, 16, 17, 18])
+  expect(groups[1].evidence.map((match: { id: number }) => match.id)).toEqual([4, 15])
   expect(groups[0].label).toBe('Weekly research')
   expect(groups[0].readable).toBe(true)
   expect(groups[0].excerpt).toBe('Article 11 tracker.invalid')
@@ -255,4 +256,27 @@ test('message details keep flags scoped to the mailbox, including legacy tags', 
     'The message has been read.'
   )
   await expect(details).not.toContainText('StaleKeyword')
+})
+
+test('ordinary mail opens once with all original evidence, including a rich-only hit', async ({
+  page,
+}) => {
+  const read = async (mode: string) => {
+    await page.goto('/?recall&ordinary=' + mode)
+    const result = page.locator('#recall-result')
+    await expect(result).toBeVisible()
+    return JSON.parse((await result.textContent())!)
+  }
+  const groups = await read('all')
+  expect(groups.map((item: { id: number }) => item.id)).toEqual([31, 34, 35])
+  expect(groups[0].evidence.map((match: { id: number }) => match.id)).toEqual([33, 32, 31])
+  expect(groups[0].label).toBe('Ordinary mail')
+  expect(groups[0].readable).toBe(true)
+  expect(await read('html')).toMatchObject([{ id: 31, evidence: [{ id: 33 }] }])
+  expect((await read('offline')).map((item: { id: number }) => item.id)).toEqual([
+    33, 32, 31, 34, 35,
+  ])
+  expect((await read('truncated')).map((item: { id: number }) => item.id)).toEqual([
+    33, 32, 31, 34, 35,
+  ])
 })

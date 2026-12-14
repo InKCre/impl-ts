@@ -102,7 +102,6 @@ async function emailRecallTarget(
   )
     .filter((item) => item.resolver === MailingListResolver.type)
     .map((item) => CanonicalMailingListSchema.parse(parseJson(item.content)))
-  if (!publications.length) return null
   const email = CanonicalEmailSchema.parse(parseJson(block.content))
   return {
     block,
@@ -150,6 +149,40 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
 
   static {
     Resolver.register(EmailResolver.type, EmailResolver)
+  }
+
+  // A body identifies the email to open, not an assertion of equivalent content.
+  static async findRecallOwners(matches: readonly LexicalRetrievalMatch[]) {
+    const bodies = matches
+      .filter(({ block }) => block.resolver === 'core.text.v1' || block.resolver === 'core.html.v1')
+      .map(({ block }) => block.id)
+    const result = new Map<number, Block>()
+    if (!bodies.length) return result
+    const { data, count, error } = await Relation.dbApi
+      .from()
+      .select('from_,to_,content', { count: 'exact' })
+      .in('to_', bodies)
+    if (error) throw error
+    // Never infer a unique owner from a response truncated by the server.
+    if (!data || count !== data.length) return result
+    const owners = new Map<number, Set<number>>()
+    for (const row of data) {
+      if (row.from_ === null || row.to_ === null) continue
+      const role = ComponentRelationSchema.safeParse(parseRelation(row.content)).data?.role
+      if (role !== 'body') continue
+      const refs = owners.get(row.to_) ?? new Set<number>()
+      refs.add(row.from_)
+      owners.set(row.to_, refs)
+    }
+    const unique = [...owners].filter(([, refs]) => refs.size === 1)
+    const emails = await Block.getMany(unique.flatMap(([, refs]) => [...refs]))
+    for (const [part, refs] of unique) {
+      const email = emails.find(
+        (block) => refs.has(block.id) && block.resolver === EmailResolver.type
+      )
+      if (email) result.set(part, email)
+    }
+    return result
   }
 
   override getRecallTarget(match: LexicalRetrievalMatch): Promise<RecallTarget | null> {

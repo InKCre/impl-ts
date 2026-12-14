@@ -31,6 +31,8 @@ export interface SolvedContentRendererProps<
 export interface ResolverClass {
   new (block: Block, relations?: Relation[]): Resolver
   readonly type: string
+  /** Map matching parts to unambiguous reading targets owned by this resolver. */
+  findRecallOwners?(matches: readonly LexicalRetrievalMatch[]): Promise<Map<number, Block>>
   previewRenderer: Component
   solvedContentRenderer: Component
 }
@@ -85,6 +87,29 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     const resolverClass = this.resolverClasses.get(type)
     if (!resolverClass) throw new UnknownResolverError(type)
     return resolverClass
+  }
+
+  static async collectRecallOwners(matches: readonly LexicalRetrievalMatch[]) {
+    const owners = new Map<number, Block | null>()
+    if (!matches.length) return owners
+    const readers = [...this.resolverClasses.values()].filter(
+      (reader) => 'findRecallOwners' in reader
+    )
+    const claims = await Promise.all(
+      readers.map((reader) => reader.findRecallOwners!(matches))
+    ).catch((error: unknown) => {
+      // The optional ownership lookup cannot make raw search results unavailable.
+      console.warn('[Recall] Reading targets unavailable', error)
+      return []
+    })
+    for (const claim of claims) {
+      for (const [part, owner] of claim) {
+        // Conflicting reading targets leave the original evidence directly accessible.
+        if (owners.has(part) && owners.get(part)?.id !== owner.id) owners.set(part, null)
+        else owners.set(part, owner)
+      }
+    }
+    return owners
   }
 
   static matchMediaType(mediaType: string | null | undefined): string | null {

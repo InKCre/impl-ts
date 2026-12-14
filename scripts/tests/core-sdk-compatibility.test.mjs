@@ -91,3 +91,56 @@ void test('optional recall APIs preserve an ordinary resolver and its original m
   assert.equal(group.readable, false)
   assert.equal(group.matches[0], match)
 })
+
+void test('a recording can own both transcripts without absorbing notes or disputed parts', async () => {
+  const block = (id, resolver) => Block.parse({ id, resolver, content: 'caption', storage: null })
+  const recording = block(70, 'example.recording')
+  const matches = [71, 72, 73].map((id) => ({
+    block: block(id, 'example.transcript'),
+    label: 'Transcript',
+    excerpt: String(id),
+    evidence: 'text_substring',
+    rank: 1,
+  }))
+  let reads = 0
+  class Recording extends Resolver {
+    static type = 'example.recording'
+    static previewRenderer = { render: () => null }
+    static solvedContentRenderer = this.previewRenderer
+    static async findRecallOwners() {
+      return new Map([
+        [71, recording],
+        [72, recording],
+      ])
+    }
+    async getRecallTarget(match) {
+      reads++
+      return { block: this.block, label: 'Recording', description: '', excerpt: match.excerpt }
+    }
+  }
+  class Other extends Recording {
+    static type = 'example.other'
+    static async findRecallOwners() {
+      return new Map([[72, block(74, this.type)]])
+    }
+  }
+  Resolver.register(Recording.type, Recording)
+  try {
+    const groups = await presentLexicalMatches(matches)
+    assert.deepEqual(
+      groups.map((group) => group.block.id),
+      [70, 73]
+    )
+    assert.deepEqual(groups[0].matches, matches.slice(0, 2))
+    assert.equal(reads, 1)
+    Resolver.register(Other.type, Other)
+    const disputed = await presentLexicalMatches(matches)
+    assert.deepEqual(
+      disputed.map((group) => group.block.id),
+      [70, 72, 73]
+    )
+  } finally {
+    Resolver.unregister(Other.type, Other)
+    Resolver.unregister(Recording.type, Recording)
+  }
+})

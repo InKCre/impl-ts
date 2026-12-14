@@ -1,4 +1,4 @@
-import { ResolverCache, UnknownResolverError, type RecallTarget } from '../info-base'
+import { Resolver, ResolverCache, UnknownResolverError, type RecallTarget } from '../info-base'
 import type { LexicalRetrievalMatch } from './main'
 
 export interface RecallGroup extends RecallTarget {
@@ -9,15 +9,24 @@ export interface RecallGroup extends RecallTarget {
 export async function presentLexicalMatches(
   matches: LexicalRetrievalMatch[]
 ): Promise<RecallGroup[]> {
+  const owners = await Resolver.collectRecallOwners(matches)
+  async function openTarget(match: LexicalRetrievalMatch) {
+    try {
+      const resolver = await ResolverCache.getResolver(owners.get(match.block.id) ?? match.block)
+      return await resolver.getRecallTarget(match)
+    } catch (error) {
+      if (error instanceof UnknownResolverError) return null
+      throw error
+    }
+  }
+  // Keep the excerpt of the first hit. Resolve each reading target only once.
+  const pending = new Map<number, Promise<RecallTarget | null>>()
   const targets = await Promise.all(
-    matches.map(async (match) => {
-      try {
-        const resolver = await ResolverCache.getResolver(match.block)
-        return await resolver.getRecallTarget(match)
-      } catch (error) {
-        if (error instanceof UnknownResolverError) return null
-        throw error
-      }
+    matches.map((match) => {
+      const id = owners.get(match.block.id)?.id ?? match.block.id
+      const target = pending.get(id) ?? openTarget(match)
+      pending.set(id, target)
+      return target
     })
   )
   const groups = new Map<number, RecallGroup>()

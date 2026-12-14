@@ -96,6 +96,18 @@ block(16, 'extensions.mail.newsletter_html.v1', '<h1>Shared body</h1>')
 block(17, 'extensions.mail.newsletter_html.v1', '<h1>Orphan body</h1>')
 block(18, 'uninstalled.type.v1', 'Unknown decoder')
 
+const ordinary = new URLSearchParams(location.search).get('ordinary')
+if (ordinary) {
+  block(
+    31,
+    'extensions.mail.email.v1',
+    JSON.stringify({ message_id: 'weekly @ example', subject: 'Ordinary mail' })
+  )
+  block(32, 'core.text.v1', 'Weekly')
+  block(33, 'core.html.v1', '<p>Weekly reminder</p>')
+  block(34, 'core.text.v1', 'Independent attachment')
+  block(35, 'core.text.v1', 'Same text but shared')
+}
 const archive = new URLSearchParams(location.search).get('archive')
 if (archive === 'long') {
   block(
@@ -139,6 +151,26 @@ const relations = [
     : []),
   ...[2, 3].map((to_) => ({ from_: 1, to_, content: 'publishes' })),
   { from_: 5, to_: 4, content: 'publishes' },
+  ...(ordinary
+    ? [
+        {
+          from_: 31,
+          to_: 32,
+          content: JSON.stringify({ role: 'body', part_id: '1', alternative_groups: ['root'] }),
+        },
+        {
+          from_: 31,
+          to_: 33,
+          content: JSON.stringify({ role: 'body', part_id: '2', alternative_groups: ['root'] }),
+        },
+        { from_: 31, to_: 34, content: JSON.stringify({ role: 'attachment', part_id: '3' }) },
+        ...[31, 4].map((from_) => ({
+          from_,
+          to_: 35,
+          content: JSON.stringify({ role: 'body', part_id: '4' }),
+        })),
+      ]
+    : []),
   ...(new URLSearchParams(location.search).has('recall') ? [2, 4] : []).map((from_) => ({
     from_,
     to_: 16,
@@ -181,17 +213,21 @@ Relation.dbApi.from = (() => {
       return query
     },
     in: (column: keyof Relation, values: unknown[]) => {
+      if (ordinary === 'offline') throw new Error('Relationship service unavailable')
       rows = rows.filter((row) => values.includes(row[column]))
       return query
     },
     // oxlint-disable-next-line unicorn/no-thenable
-    then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
+    then: (resolve: (value: unknown) => unknown) =>
+      resolve({ data: rows, count: rows.length + Number(ordinary === 'truncated'), error: null }),
   }
   return query
 }) as typeof Relation.dbApi.from
 
 if (new URLSearchParams(location.search).has('recall')) {
-  const matches: LexicalRetrievalMatch[] = [11, 2, 10, 4, 16, 17, 18, 15].map((id, index) => ({
+  const ids =
+    ordinary === 'html' ? [33] : ordinary ? [33, 32, 31, 34, 35] : [11, 2, 10, 4, 16, 17, 18, 15]
+  const matches: LexicalRetrievalMatch[] = ids.map((id, index) => ({
     block: blocks.get(id)!,
     label: `Raw ${id}`,
     excerpt: `Article ${id} https://tracker.invalid/opaque-subscriber-token`,
