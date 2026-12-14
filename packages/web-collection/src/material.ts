@@ -3,6 +3,7 @@ import {
   DBAPIClient,
   type WritableStorage,
   type DatabaseTokenProvider,
+  type RelationRow,
 } from '@inkcre/core'
 import { BinaryStorageClient } from './binary-storage'
 import {
@@ -11,7 +12,7 @@ import {
   decodeBytes,
   encodeBytes,
   validateSubmission,
-  PART_RELATION,
+  PART_RELATION as PART,
   CONTENT_RESOLVERS,
   selectMaterialParts,
   partRole,
@@ -20,19 +21,22 @@ import {
   type SubmitMaterial,
   type MaterialReceipt,
   type MaterialRead,
-  type SourceRecord,
+  type MaterialPart,
 } from './index'
+import {
+  CAPTURE,
+  linkPrefix,
+  parseCapture,
+  sourceLink,
+  sourceRecord,
+  type Capture,
+} from './source-link'
 
-const PART = PART_RELATION
 const NOTE = 'extensions.web-collection.note'
 const MATERIAL = 'extensions.web-collection.material'
-type Root = {
-  key: string
-  request_id: string
-  mode: SubmitMaterial['mode']
-  source: SourceRecord
-  material?: SubmitMaterial['material']
-}
+const ORIGINAL = 'core.representation.original'
+type Block = RelationRow<'blocks'>
+type Edge = RelationRow<'relations'>
 
 function check(response: { error: { message: string; code?: string } | null; status: number }) {
   if (response.error)
@@ -41,6 +45,11 @@ function check(response: { error: { message: string; code?: string } | null; sta
       response.status,
       response.error
     )
+}
+
+function unique(edges: Edge[]) {
+  if (edges.length > 1) throw new Error('材料关联有歧义，请保留待办并检查图。')
+  return edges[0]
 }
 
 export class WebMaterialClient {
@@ -67,16 +76,25 @@ export class WebMaterialClient {
     return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('')
   }
 
-  private async findRoot(command: SubmitMaterial, key: string) {
+  private async findSource(command: SubmitMaterial, key: string) {
+    const link = await this.blocks
+      .from()
+      .select()
+      .eq('resolver', CONTENT_RESOLVERS.html)
+      .is('storage', null)
+      .like('content', linkPrefix(command.mode, key) + '%')
+      .maybeSingle()
+    check(link)
+    if (link.data) return link.data
     const resolver = command.mode === 'record' ? WEB_RECORD_RESOLVER : WEB_MATERIAL_RESOLVER
-    const { data, error, status } = await this.blocks
+    const legacy = await this.blocks
       .from()
       .select()
       .eq('resolver', resolver)
       .like('content', `%"key":"${key}"%`)
-    check({ error, status })
-    return data?.find((row) => {
-      const root = JSON.parse(row.content) as Root
+    check(legacy)
+    return legacy.data!.find((row) => {
+      const root = JSON.parse(row.content) as Capture
       return (
         root.mode === command.mode &&
         root.key === key &&
@@ -86,170 +104,222 @@ export class WebMaterialClient {
     })
   }
 
-  private async related(root: number, content: string) {
-    const { data, error, status } = await this.relations
-      .from()
-      .select('to_')
-      .eq('from_', root)
-      .eq('content', content)
-    check({ error, status })
-    if (data!.length > 1) throw new Error('材料关联有歧义，请保留待办并检查图。')
-    if (!data![0] || data![0].to_ === null) return null
-    const block = await this.blocks.from().select().eq('id', data![0].to_).maybeSingle()
-    check(block)
-    return block.data
+  private async block(id: number) {
+    const result = await this.blocks.from().select().eq('id', id).single()
+    check(result)
+    return result.data!
   }
 
-  private async link(from: number, to: number, content: string) {
-    const existing = await this.relations
-      .from()
-      .select('id')
-      .eq('from_', from)
-      .eq('to_', to)
-      .eq('content', content)
-      .limit(1)
-    check(existing)
-    if (existing.data!.length) return
-    const result = await this.relations.insert({ from_: from, to_: to, content })
+  private async outgoing(from: number, pattern: string) {
+    const result = await this.relations.from().select().eq('from_', from).like('content', pattern)
     check(result)
+    return result.data!
+  }
+
+  private async link(from_: number, to_: number, content: string) {
+    check(await this.relations.insert({ from_, to_, content }))
   }
 
   async hasMaterial(recordId: number): Promise<boolean> {
-    const { data, error, status } = await this.relations
+    const result = await this.relations
       .from()
-      .select('id')
+      .select('to_')
       .eq('from_', recordId)
-      .eq('content', MATERIAL)
+      .or(`content.eq.${MATERIAL},content.like.${CAPTURE}*`)
       .not('to_', 'is', null)
       .limit(1)
-    check({ error, status })
-    return !!data?.length
+    check(result)
+    return !!result.data!.length
+  }
+
+  private async savePart(command: SubmitMaterial, part: MaterialPart, id?: number) {
+    if (id !== undefined && command.mode === 'fixed') return id
+    const format = partFormat(part)
+    const bytes = decodeBytes(part.base64)
+    const storage =
+      format === 'pdf'
+        ? (await this.binaryStorage.openWriteTarget(command.storage_id ?? -4)).storage
+        : null
+    const content = storage
+      ? await storage.createRawContent(bytes)
+      : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    const values = { content, storage: storage?.id ?? null, resolver: CONTENT_RESOLVERS[format] }
+    const saved =
+      id === undefined
+        ? await this.blocks.insert(values).select('id').single()
+        : await this.blocks.update(values).eq('id', id).select('id').single()
+    check(saved)
+    return saved.data!.id
+  }
+
+  private async saveNote(owner: number, note: string) {
+    if (unique(await this.outgoing(owner, NOTE))) return
+    const saved = await this.blocks
+      .insert({ storage: null, resolver: CONTENT_RESOLVERS.text, content: note })
+      .select('id')
+      .single()
+    check(saved)
+    await this.link(owner, saved.data!.id, NOTE)
   }
 
   async submit(value: SubmitMaterial): Promise<MaterialReceipt> {
     const command = validateSubmission(value)
     const key = await this.key(command)
-    const root: Root = {
-      key,
-      request_id: command.request_id,
-      mode: command.mode,
-      source: command.source,
-      material: command.material,
+    const { request_id, mode, source, material } = command
+    const capture: Capture = { key, request_id, mode, source, material }
+    let row = await this.findSource(command, key)
+    const legacy = row?.resolver === WEB_MATERIAL_RESOLVER
+    let record: Block | undefined
+    if (mode === 'fixed' && (!row || legacy)) {
+      const lookup = { ...command, mode: 'record' as const }
+      record = await this.findSource(lookup, await this.key(lookup))
+      row ??= record
     }
-    let row = await this.findRoot(command, key)
     if (!row) {
       const created = await this.blocks
         .insert({
-          resolver: command.mode === 'record' ? WEB_RECORD_RESOLVER : WEB_MATERIAL_RESOLVER,
+          resolver: CONTENT_RESOLVERS.html,
           storage: null,
-          content: JSON.stringify(root),
+          content: sourceLink(capture),
         })
         .select()
         .single()
       check(created)
       row = created.data!
-    }
-    const linked = await this.relations
-      .from()
-      .select()
-      .eq('from_', row.id)
-      .like('content', PART + '%')
-    check(linked)
-    const selected = selectMaterialParts(linked.data!)
-    const legacyFixed =
-      command.mode === 'fixed' &&
-      linked.data!.some((relation) =>
-        ['html', 'text', 'pdf'].includes(relation.content.slice(PART.length))
+    } else if (mode === 'record') {
+      check(
+        await this.blocks
+          .update({ resolver: CONTENT_RESOLVERS.html, content: sourceLink(capture) })
+          .eq('id', row.id)
       )
-    const partIds: Record<string, number> = {}
-    for (const part of command.parts ?? []) {
-      const use = partRole(part)
-      const format = partFormat(part)
-      const previous = selected[use]
-      const role = legacyFixed
-        ? use === 'original'
-          ? 'html'
-          : format === 'pdf'
-            ? 'pdf'
-            : 'text'
-        : use
-      const relation = PART + role
-      const existing = previous ? await this.related(row.id, previous.content) : null
-      if (previous && !existing) throw new Error('材料部件已移除，请保留待办并检查图。')
-      if (existing && command.mode !== 'current') {
-        partIds[previous!.content.slice(PART.length)] = existing.id
-        continue
-      }
-      if (legacyFixed && format !== role)
-        throw new Error('旧固定材料只能按原格式补全，请保留待办并检查载荷。')
-      const bytes = decodeBytes(part.base64)
-      const storage =
-        format === 'pdf'
-          ? (await this.binaryStorage.openWriteTarget(command.storage_id ?? -4)).storage
-          : null
-      const content = storage
-        ? await storage.createRawContent(bytes)
-        : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-      if (previous && previous.content !== relation) {
-        check(await this.relations.update({ content: relation }).eq('id', previous.id))
-      }
-      const values = { content, storage: storage?.id ?? null, resolver: CONTENT_RESOLVERS[format] }
-      const saved = existing
-        ? await this.blocks.update(values).eq('id', existing.id).select().single()
-        : await this.blocks.insert(values).select().single()
-      check(saved)
-      partIds[role] = saved.data!.id
-      if (!previous) await this.link(row.id, saved.data!.id, relation)
     }
-    if (command.note && !(await this.related(row.id, NOTE))) {
-      const saved = await this.blocks
-        .insert({
-          storage: null,
-          resolver: 'core.text.v1',
-          content: command.note,
-        })
-        .select()
-        .single()
-      check(saved)
-      await this.link(row.id, saved.data!.id, NOTE)
-    }
-    if (command.mode !== 'fixed') {
-      const updated = await this.blocks.update({ content: JSON.stringify(root) }).eq('id', row.id)
-      check(updated)
-    }
-    if (command.mode === 'fixed') {
-      const recordCommand: SubmitMaterial = { ...command, mode: 'record' }
-      const record = await this.findRoot(recordCommand, await this.key(recordCommand))
-      if (record) await this.link(record.id, row.id, MATERIAL)
-    }
+
+    const partIds = !command.parts
+      ? {}
+      : legacy
+        ? await this.completeLegacy(row.id, command, capture, record?.id)
+        : await this.saveCapture(row.id, command, capture)
+    const rootId = partIds.body ?? partIds.text ?? partIds.pdf ?? row.id
+    if (command.note) await this.saveNote(legacy ? row.id : rootId, command.note)
     return {
-      request_id: command.request_id,
-      root_id: row.id,
+      request_id,
+      root_id: rootId,
       source_id: row.id,
-      mode: command.mode,
+      mode,
       part_ids: partIds,
       committed_at: new Date().toISOString(),
     }
   }
 
-  async read(blockId: number): Promise<MaterialRead> {
-    let row = await this.blocks.from().select().eq('id', blockId).single()
-    check(row)
-    if (![WEB_MATERIAL_RESOLVER, WEB_RECORD_RESOLVER].includes(row.data!.resolver)) {
-      const parent = await this.relations
-        .from()
-        .select('from_')
-        .eq('to_', blockId)
-        .like('content', PART + '%')
-      check(parent)
-      if (parent.data?.length !== 1 || parent.data[0]!.from_ === null)
-        throw new Error('未找到明确的网页材料。')
-      row = await this.blocks.from().select().eq('id', parent.data[0]!.from_).single()
-      check(row)
+  private async saveCapture(id: number, command: SubmitMaterial, capture: Capture) {
+    const { key, mode, source } = capture
+    const previous = unique(await this.outgoing(id, CAPTURE + `{"key":"${key}"%`))
+    if (previous) {
+      const saved = parseCapture(previous.content)
+      if (
+        saved.mode !== mode ||
+        saved.source.scope !== source.scope ||
+        saved.source.key !== source.key ||
+        previous.to_ === null
+      )
+        throw new Error('材料关联有歧义，请保留待办并检查图。')
     }
-    const root = JSON.parse(row.data!.content) as Root
+    const body = command.parts!.find((part) => partRole(part) === 'body')!
+    const original = command.parts!.find((part) => partRole(part) === 'original')
+    const existing = previous ? unique(await this.outgoing(previous.to_!, ORIGINAL)) : undefined
+    const rootId = await this.savePart(command, body, previous?.to_ ?? undefined)
+    const partIds: Record<string, number> = { body: rootId }
+    const content = CAPTURE + JSON.stringify(capture)
+    if (!previous) await this.link(id, rootId, content)
+    if (original) {
+      partIds.original = await this.savePart(command, original, existing?.to_ ?? undefined)
+      if (!existing) await this.link(rootId, partIds.original, ORIGINAL)
+    } else if (mode === 'current' && existing) {
+      check(await this.relations.from().delete().eq('id', existing.id))
+    }
+    if (previous && mode === 'current') {
+      check(await this.relations.update({ content }).eq('id', previous.id))
+      check(await this.blocks.update({ content: sourceLink(capture) }).eq('id', id))
+    }
+
+    return partIds
+  }
+
+  // Older outboxes may resume a partially written graph. Keep its existing IDs,
+  // frozen metadata and role spellings, without creating any new legacy roots.
+  private async completeLegacy(
+    id: number,
+    command: SubmitMaterial,
+    capture: Capture,
+    record?: number
+  ) {
+    const linked = await this.outgoing(id, PART + '%')
+    const selected = selectMaterialParts(linked)
+    const legacyFixed =
+      command.mode === 'fixed' &&
+      linked.some(({ content }) => ['html', 'text', 'pdf'].includes(content.slice(PART.length)))
+    const ids: Record<string, number> = {}
+    for (const part of command.parts!) {
+      const use = partRole(part)
+      const previous = selected[use]
+      const format = partFormat(part)
+      const role = legacyFixed
+        ? (previous?.content.slice(PART.length) ??
+          (use === 'original' ? 'html' : format === 'pdf' ? 'pdf' : 'text'))
+        : use
+      if (!previous && legacyFixed && format !== role)
+        throw new Error('旧固定材料只能按原格式补全，请保留待办并检查载荷。')
+      ids[role] = await this.savePart(command, part, previous?.to_ ?? undefined)
+      if (!previous) await this.link(id, ids[role], PART + role)
+      else if (previous.content !== PART + role)
+        check(await this.relations.update({ content: PART + role }).eq('id', previous.id))
+    }
+    if (command.mode === 'current')
+      check(await this.blocks.update({ content: JSON.stringify(capture) }).eq('id', id))
+    if (
+      record !== undefined &&
+      !(await this.outgoing(record, MATERIAL)).some((edge) => edge.to_ === id)
+    )
+      await this.link(record, id, MATERIAL)
+    return ids
+  }
+
+  private async locate(
+    row: Block,
+    parent = false
+  ): Promise<{
+    owner: Block
+    root: Pick<Capture, 'source' | 'material' | 'mode'>
+    body?: boolean
+  }> {
+    if ([WEB_MATERIAL_RESOLVER, WEB_RECORD_RESOLVER].includes(row.resolver))
+      return { owner: row, root: JSON.parse(row.content) as Capture }
+    if (row.resolver === CONTENT_RESOLVERS.html && row.storage === null) {
+      const record = sourceRecord(row.content)
+      if (record) return { owner: row, root: { mode: 'record', source: record } }
+      if (row.content.startsWith('<a data-inkcre-web="')) {
+        const edge = unique(await this.outgoing(row.id, CAPTURE + '%'))
+        if (edge?.to_ != null)
+          return { owner: await this.block(edge.to_), root: parseCapture(edge.content), body: true }
+      }
+    }
+    const result = await this.relations
+      .from()
+      .select()
+      .eq('to_', row.id)
+      .or(`content.like.${CAPTURE}*,content.like.${PART}*,content.eq.${ORIGINAL}`)
+    check(result)
+    const edge = unique(result.data!)
+    if (edge?.content.startsWith(CAPTURE))
+      return { owner: row, root: parseCapture(edge.content), body: true }
+    if (!parent && edge?.from_ != null) return this.locate(await this.block(edge.from_), true)
+    throw new Error('未找到明确的网页材料。')
+  }
+
+  async read(blockId: number): Promise<MaterialRead> {
+    const { owner, root, body } = await this.locate(await this.block(blockId))
     const result: MaterialRead = {
-      root_id: row.data!.id,
+      root_id: owner.id,
       requested_id: blockId,
       mode: root.mode,
       source: root.source,
@@ -258,17 +328,17 @@ export class WebMaterialClient {
       parts: [],
       notes: [],
     }
-    const linked = await this.relations
-      .from()
-      .select()
-      .eq('from_', row.data!.id)
-      .like('content', PART + '%')
-    check(linked)
-    const selected = selectMaterialParts(linked.data!)
-    for (const relation of Object.values(selected)) {
-      const role = relation.content.slice(PART.length)
-      const part = await this.related(row.data!.id, relation.content)
-      if (!part) throw new Error('材料正文不存在。')
+    const parts: [string, Block][] = []
+    if (body) {
+      parts.push(['body', owner])
+      const original = unique(await this.outgoing(owner.id, ORIGINAL))
+      if (original?.to_ != null) parts.push(['original', await this.block(original.to_)])
+    } else if (root.mode !== 'record') {
+      const selected = selectMaterialParts(await this.outgoing(owner.id, PART + '%'))
+      for (const relation of Object.values(selected))
+        parts.push([relation.content.slice(PART.length), await this.block(relation.to_!)])
+    }
+    for (const [role, part] of parts) {
       const format = (Object.keys(CONTENT_RESOLVERS) as MaterialFormat[]).find(
         (value) => CONTENT_RESOLVERS[value] === part.resolver
       )
@@ -285,8 +355,9 @@ export class WebMaterialClient {
         base64: encodeBytes(bytes),
       })
     }
-    const note = await this.related(row.data!.id, NOTE)
-    if (note) result.notes.push({ id: note.id, text: note.content })
+    const note = unique(await this.outgoing(owner.id, NOTE))
+    if (note?.to_ != null)
+      result.notes.push({ id: note.to_, text: (await this.block(note.to_)).content })
     return result
   }
 }
