@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MaterialReceiptSchema, SubmitMaterialSchema } from '@inkcre/web-collection'
+import { MaterialReceiptSchema, SubmitMaterialSchema } from './schema'
 
 export const ConnectionSchema = z.object({
   id: z.uuid(),

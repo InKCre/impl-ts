@@ -4,8 +4,8 @@ import {
   contentPart,
   type MaterialMetadata,
   type MaterialPart,
-} from '@inkcre/web-collection'
-import { extractPage } from '@inkcre/web-collection/extract'
+} from './schema'
+import { extractPage } from './extract'
 import { browser } from 'wxt/browser'
 import { siteMatchPattern } from './permissions'
 

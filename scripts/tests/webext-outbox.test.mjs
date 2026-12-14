@@ -39,7 +39,7 @@ function fixture(failure) {
   const submitted = []
   const receipt = { request_id: command.request_id }
   const modules = {
-    '@inkcre/web-collection': {},
+    './schema': {},
     'wxt/browser': {},
     './permissions': {},
     './store': {
