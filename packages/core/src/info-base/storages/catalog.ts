@@ -2,7 +2,21 @@ import { z } from 'zod'
 import { APIError, DatabaseClient, type DatabaseConnection } from '../../base/client'
 import type { RelationRow } from '../../database'
 import { PostgreSQLBlobStorage } from './blob'
-import type { IStorageBlock, WritableStorage } from './base'
+
+type StorageBlock = Pick<RelationRow<'blocks'>, 'id' | 'storage' | 'content'>
+type StorageRecord = Omit<RelationRow<'storages'>, 'config'> & { config: Record<string, unknown> }
+
+// Depend only on the host's registry contract. Its database defaults and UI types
+// must not be part of the standalone SDK.
+type WritableRegistry = (abstract new (row: StorageRecord) => object) & {
+  getHandler(type: string): (new (row: StorageRecord) => object) | undefined
+}
+type WritableHandler = Pick<
+  PostgreSQLBlobStorage,
+  'createRawContent' | 'updateRawContent' | 'deleteRawContent'
+> & {
+  getRawContent(block: StorageBlock): Promise<Uint8Array>
+}
 
 const poolType = 'writable_pool'
 const poolConfig = z.strictObject({
@@ -28,7 +42,7 @@ export class WritableStorageCatalog {
   // The host owns the registry, including handlers installed at runtime.
   constructor(
     connection: DatabaseConnection,
-    private readonly registry: typeof WritableStorage
+    private readonly registry: WritableRegistry
   ) {
     const fetcher = connection.fetch ?? globalThis.fetch
     this.postgres = PostgreSQLBlobStorage.forConnection({
@@ -58,10 +72,10 @@ export class WritableStorageCatalog {
     return new Handler({
       ...row,
       config: z.record(z.string(), z.unknown()).parse(row.config),
-    }) as WritableStorage<Uint8Array>
+    }) as WritableHandler
   }
 
-  async getRawContent(block: IStorageBlock) {
+  async getRawContent(block: StorageBlock) {
     if (block.storage == null) throw new Error('内联块没有外部存储。')
     const storage = this.open(await readStorageRecord(this.storages, block.storage))
     return storage instanceof PostgreSQLBlobStorage
