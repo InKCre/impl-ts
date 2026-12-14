@@ -6,6 +6,7 @@ import {
   Relation,
   Resolver,
   ResolverCache,
+  type LexicalRecallMatch,
   type LexicalRetrievalMatch,
   type ProjectionOptions,
   type RecallTarget,
@@ -123,7 +124,7 @@ async function loadPublications(targets: readonly Block[]) {
 
 async function emailRecallTarget(
   block: Block,
-  match: LexicalRetrievalMatch,
+  match: LexicalRecallMatch,
   targets: readonly Block[] = [block]
 ): Promise<RecallTarget | null> {
   let pending = publicationNames.get(targets)
@@ -154,7 +155,7 @@ async function emailRecallTarget(
 
 async function bodyRecallTarget(
   block: Block,
-  match: LexicalRetrievalMatch
+  match: LexicalRecallMatch
 ): Promise<RecallTarget | null> {
   const response = await Relation.dbApi.from().select().eq('to_', block.id)
   if (response.error) throw response.error
@@ -216,7 +217,7 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
   }
 
   override getRecallTarget(
-    match: LexicalRetrievalMatch,
+    match: LexicalRecallMatch,
     targets?: readonly Block[]
   ): Promise<RecallTarget | null> {
     return emailRecallTarget(this.block, match, targets)
@@ -426,7 +427,7 @@ export class NewsletterHtmlResolver extends Resolver<string, string> {
   }
 
   override async getRecallTarget(
-    match: LexicalRetrievalMatch,
+    match: LexicalRecallMatch,
     targets?: readonly Block[]
   ): Promise<RecallTarget | null> {
     return targets ? null : bodyRecallTarget(this.block, match)
@@ -451,7 +452,7 @@ export class NewsletterTextResolver extends Resolver<string, string> {
   }
 
   override async getRecallTarget(
-    match: LexicalRetrievalMatch,
+    match: LexicalRecallMatch,
     targets?: readonly Block[]
   ): Promise<RecallTarget | null> {
     return targets ? null : bodyRecallTarget(this.block, match)
