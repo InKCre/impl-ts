@@ -240,6 +240,23 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       }
     }
 
+    if (result.flags.length) {
+      const owners = await Relation.dbApi
+        .from()
+        .select()
+        .eq('content', 'has')
+        .in(
+          'to_',
+          result.flags.map(({ flag }) => flag.block.id)
+        )
+      if (owners.error) throw owners.error
+      for (const item of result.flags) {
+        const matching = (owners.data ?? []).filter((edge) => edge.to_ === item.flag.block.id)
+        if (matching.length === 1 && matching[0]!.from_ !== null)
+          item.mailboxId = matching[0]!.from_
+      }
+    }
+
     const mimeParts = new Map(result.mimeParts.map((part) => [part.block.id, part]))
     for (const body of result.bodies.filter((item) => HTML_BODIES.has(item.block.resolver))) {
       for (const relation of await Relation.getByBlock(body.block.id)) {
@@ -269,10 +286,11 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const email = await this.getSolvedContent(options)
     if (options.context === 'lexical') {
-      return email.root.subject || email.root.message_id || 'email'
+      const root = CanonicalEmailSchema.parse(parseJson(await this.getRawContent(options)))
+      return root.subject || root.message_id || 'email'
     }
+    const email = await this.getSolvedContent(options)
     const texts = readingBodies(email.bodies).map((body) =>
       HTML_BODIES.has(body.block.resolver) ? htmlText(body.solvedContent) : body.solvedContent
     )

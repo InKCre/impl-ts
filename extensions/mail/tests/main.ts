@@ -109,7 +109,34 @@ if (archive === 'long') {
   )
 }
 
+const flags = new URLSearchParams(location.search).has('flags')
+if (flags) {
+  for (const [index, name] of ['INBOX', 'Archive', 'Legacy', 'Cleared'].entries()) {
+    block(21 + index, 'extensions.mail.mailbox.v1', JSON.stringify({ name }))
+  }
+  block(25, 'extensions.mail.flag.v1', JSON.stringify({ name: 'OldKeyword' }))
+  block(26, 'extensions.mail.flag.v1', JSON.stringify({ name: 'StaleKeyword' }))
+}
+block(30, 'extensions.mail.email.v1', JSON.stringify({ message_id: 'fallback@example.org' }))
 const relations = [
+  ...(flags
+    ? [
+        ...[
+          [{ name: '\\Seen', description: 'The message has been read.' }],
+          [{ name: '\\Flagged' }, { name: 'Work' }],
+          undefined,
+          [],
+        ].map((flags, index) => ({
+          from_: 21 + index,
+          to_: 2,
+          content: JSON.stringify({ type: 'contains', uid_validity: 3, uid: 1, flags }),
+        })),
+        { from_: 23, to_: 25, content: 'has' },
+        { from_: 25, to_: 2, content: 'tags' },
+        { from_: 24, to_: 26, content: 'has' },
+        { from_: 26, to_: 2, content: 'tags' },
+      ]
+    : []),
   ...[2, 3].map((to_) => ({ from_: 1, to_, content: 'publishes' })),
   { from_: 5, to_: 4, content: 'publishes' },
   ...(new URLSearchParams(location.search).has('recall') ? [2, 4] : []).map((from_) => ({
@@ -141,14 +168,20 @@ Block.dbApi.from = (() => ({
     }),
   }),
 })) as typeof Block.dbApi.from
-Relation.getByBlock = async (id) =>
-  archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
+Relation.getByBlock = async (id) => {
+  if (id === 30) throw new Error('Email lexical projection read its neighbors')
+  return archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
+}
 Relation.dbApi.from = (() => {
   let rows = relations
   const query = {
     select: () => query,
     eq: (column: keyof Relation, value: unknown) => {
       rows = rows.filter((row) => row[column] === value)
+      return query
+    },
+    in: (column: keyof Relation, values: unknown[]) => {
+      rows = rows.filter((row) => values.includes(row[column]))
       return query
     },
     // oxlint-disable-next-line unicorn/no-thenable
@@ -223,7 +256,9 @@ watch(
 if (new URLSearchParams(location.search).has('projection')) {
   void (async () => {
     const resolver = await ResolverCache.getResolver(blocks.get(11)!)
+    const email = await ResolverCache.getResolver(blocks.get(30)!)
     const projection = {
+      email: await email.getText({ context: 'lexical', refresh: true }),
       lexical: await resolver.getText({ context: 'lexical' }),
       default: await resolver.getText(),
       raw: await resolver.getRawContent(),

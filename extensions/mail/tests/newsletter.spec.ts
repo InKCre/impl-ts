@@ -168,6 +168,7 @@ test('lexical text excludes derived links while reading and default projections 
   const result = page.locator('#projection-result')
   await expect(result).toBeVisible()
   const projection = JSON.parse((await result.textContent())!)
+  expect(projection.email).toBe('fallback@example.org')
   expect(projection.lexical).toContain('Article two')
   expect(projection.lexical).toContain('https://example.org/reference')
   expect(projection.lexical).toContain('left | right')
@@ -235,4 +236,23 @@ test('desktop outline scrolls the reader, restores position and retains script i
   await expect(outline).toHaveCount(0)
   await page.getByRole('button', { name: '阅读视图' }).click()
   await expect(outline).toBeVisible()
+})
+
+test('message details keep flags scoped to the mailbox, including legacy tags', async ({
+  page,
+}) => {
+  await page.goto('/?flags')
+  await page.getByText('Message details', { exact: true }).click()
+  const details = page.locator('.content-email__details')
+  await expect(details.locator('dd > div')).toHaveText([
+    'INBOX · \\Seen',
+    'Archive · \\Flagged, Work',
+    'Legacy · OldKeyword',
+    'Cleared',
+  ])
+  await expect(details.getByText('\\Seen', { exact: true })).toHaveAttribute(
+    'title',
+    'The message has been read.'
+  )
+  await expect(details).not.toContainText('StaleKeyword')
 })
