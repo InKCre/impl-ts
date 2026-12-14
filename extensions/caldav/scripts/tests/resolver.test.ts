@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
 import { propertyPrefix } from '../../src/graph-content.ts'
 
-void test('a contact reads its photo from the writable member in the Block', async (t) => {
-  const samples = JSON.parse(
-    readFileSync(new URL('./fixtures/semantic-graph.json', import.meta.url), 'utf8')
-  )
-  const contact = samples.find((sample: { kind: string }) => sample.kind === 'contact')
-  const photo = contact.properties.find((field: { binary: boolean }) => field.binary)
+async function setup(t: TestContext) {
   const corePath = fileURLToPath(new URL('../../../../packages/core/src/index.ts', import.meta.url))
   const vite = await createServer({
     root: fileURLToPath(new URL('../..', import.meta.url)),
@@ -22,8 +17,21 @@ void test('a contact reads its photo from the writable member in the Block', asy
   })
   t.after(() => vite.close())
 
-  const { Block, configStore } = await vite.ssrLoadModule(corePath)
-  const { ContactResolver } = await vite.ssrLoadModule('/src/resolver.ts')
+  return {
+    core: await vite.ssrLoadModule(corePath),
+    resolvers: await vite.ssrLoadModule('/src/resolver.ts'),
+  }
+}
+
+void test('a contact reads its photo from the writable member in the Block', async (t) => {
+  const samples = JSON.parse(
+    readFileSync(new URL('./fixtures/semantic-graph.json', import.meta.url), 'utf8')
+  )
+  const contact = samples.find((sample: { kind: string }) => sample.kind === 'contact')
+  const photo = contact.properties.find((field: { binary: boolean }) => field.binary)
+  const { core, resolvers } = await setup(t)
+  const { Block, configStore } = core
+  const { ContactResolver } = resolvers
   const db = 'https://database.example.invalid'
   const endpoint = 'https://storage.example.invalid/attachments/'
   const pointer = 'd81fa30f-e5cb-4f81-9d7a-51acfd00109e'
@@ -93,5 +101,63 @@ void test('a contact reads its photo from the writable member in the Block', asy
       assert.equal(result.photo, `data:image/jpeg;base64,${photo.value}`)
       assert.equal(reads, 1)
     })
+  }
+})
+
+void test('calendar search uses local fields and default reading still solves the graph', async (t) => {
+  const { core, resolvers } = await setup(t)
+  const wire = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//ProtocolOnly//EN',
+    'BEGIN:VTODO',
+    'UID:task@example.org',
+    'SUMMARY:InKC',
+    ' re\\, review',
+    'DESCRIPTION:notes\\nroom\\;B',
+    'DTSTART;TZID=Asia/Hong_Kong:20261214T100000',
+    'DUE:20261214T120000Z',
+    'STATUS:COMPLETED',
+    'RRULE:FREQ=WEEKLY;BYDAY=MO,FR',
+    'EXDATE:20261221T020000Z,20261225T020000Z',
+    'ATTENDEE;CN="Lin: Lan":mailto:lin@example.org',
+    'RELATED-TO:unrelated',
+    'ATTACH;VALUE=BINARY;ENCODING=BASE64:YWJj',
+    'BEGIN:VALARM',
+    'DESCRIPTION:alarm-only',
+    'END:VALARM',
+    'END:VTODO',
+    'BEGIN:VTODO',
+    'UID:task@example.org',
+    'RECURRENCE-ID:20261228T020000Z',
+    'SUMMARY:exception',
+    'END:VTODO',
+    'END:VCALENDAR',
+    '',
+  ].join('\r\n')
+  const { LegacyCalendarResolver, CalendarResolver } = resolvers
+  for (const Resolver of [LegacyCalendarResolver, CalendarResolver]) {
+    const legacy = Resolver === LegacyCalendarResolver
+    const root = core.Block.parse({
+      id: 10,
+      storage: null,
+      resolver: Resolver.type,
+      content: JSON.stringify({ href: 'fixture.ics', [legacy ? 'text' : 'remainder']: wire }),
+    })
+    const resolver = new Resolver(root)
+    const edges = t.mock.method(resolver, 'getRelations', async () => [])
+    const lexical = await resolver.getText({ context: 'lexical' })
+    assert.equal(edges.mock.callCount(), 0)
+    assert.equal(
+      lexical,
+      'task@example.org\nInKCre, review\nnotes\nroom;B\nAsia/Hong_Kong\n' +
+        '20261214T100000\n20261214T120000Z\nCOMPLETED\nFREQ=WEEKLY;BYDAY=MO,FR\n' +
+        '20261221T020000Z,20261225T020000Z\nLin: Lan\nmailto:lin@example.org\n' +
+        'task@example.org\n20261228T020000Z\nexception'
+    )
+    const full = await resolver.getText()
+    assert.match(full, /PRODID:-\/\/ProtocolOnly/)
+    assert.match(full, /DESCRIPTION:alarm-only/)
+    assert.equal(edges.mock.callCount(), legacy ? 0 : 1)
   }
 })
