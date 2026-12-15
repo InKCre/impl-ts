@@ -1,7 +1,5 @@
 import { z } from 'zod'
 
-export const WEB_RECORD_RESOLVER = 'extensions.web-collection.record.v1'
-export const WEB_MATERIAL_RESOLVER = 'extensions.web-collection.material.v1'
 export const MATERIAL_BYTE_LIMIT = 32 * 1024 * 1024
 export const MATERIAL_WIRE_LIMIT = 48 * 1024 * 1024
 
@@ -19,41 +17,21 @@ export const CONTENT_RESOLVERS = {
   pdf: 'core.pdf.v1',
 } as const
 export type MaterialFormat = keyof typeof CONTENT_RESOLVERS
-export const PART_RELATION = 'extensions.web-collection.part.'
-const encodedContent = z.string().min(1)
-const ContentPartSchema = z.strictObject({
+const MaterialPartSchema = z.strictObject({
   role: z.enum(['original', 'body']),
   format: z.enum(['text', 'html', 'markdown', 'pdf']),
-  base64: encodedContent,
+  base64: z.string().min(1),
 })
-const LegacyPartSchema = z.strictObject({
-  role: z.enum(['html', 'text', 'pdf']),
-  base64: encodedContent,
-})
-export const MaterialPartSchema = z.union([ContentPartSchema, LegacyPartSchema])
+export const MaterialPartsSchema = z
+  .array(MaterialPartSchema)
+  .min(1)
+  .max(2)
+  .refine((parts) => parts.some((part) => part.role === 'body'), '材料需要唯一可用正文')
+  .refine(
+    (parts) => new Set(parts.map((part) => part.role)).size === parts.length,
+    '正文类型不能重复'
+  )
 
-export function partRole(part: { role: string }): 'original' | 'body' {
-  return part.role === 'original' || part.role === 'html' ? 'original' : 'body'
-}
-export function partFormat(part: MaterialPart): MaterialFormat {
-  return 'format' in part ? part.format : part.role
-}
-
-export function selectMaterialParts<T extends { content: string; to_: number | null }>(
-  relations: readonly T[]
-): Partial<Record<'original' | 'body', T>> {
-  const selected: Partial<Record<'original' | 'body', T>> = {}
-  for (const relation of relations) {
-    if (!relation.content.startsWith(PART_RELATION)) continue
-    const role = relation.content.slice(PART_RELATION.length)
-    if (!['original', 'body', 'html', 'text', 'pdf'].includes(role)) continue
-    const use = partRole({ role })
-    if (selected[use] || relation.to_ === null)
-      throw new Error('材料关联有歧义，请保留待办并检查图。')
-    selected[use] = relation
-  }
-  return selected
-}
 export const MaterialMetadataSchema = z
   .object({
     captured_at: z.iso.datetime(),
@@ -72,12 +50,7 @@ const submission = {
 const captured = {
   ...submission,
   material: MaterialMetadataSchema,
-  parts: z
-    .array(MaterialPartSchema)
-    .min(1)
-    .max(3)
-    .refine((parts) => parts.some((part) => partRole(part) === 'body'), '材料需要唯一可用正文')
-    .refine((parts) => new Set(parts.map(partRole)).size === parts.length, '正文类型不能重复'),
+  parts: MaterialPartsSchema,
 }
 const absent = z.undefined({ error: '来源记录不能携带正文' }).optional()
 export const SubmitMaterialSchema = z.discriminatedUnion('mode', [
@@ -104,22 +77,13 @@ export const MaterialReceiptSchema = z.object({
 })
 export type MaterialReceipt = z.infer<typeof MaterialReceiptSchema>
 
-export const MaterialReadSchema = z.object({
-  root_id: z.number().int(),
-  requested_id: z.number().int(),
-  mode: z.enum(['record', 'fixed', 'current']),
-  source: SourceRecordSchema,
-  material: MaterialMetadataSchema.optional(),
-  part_ids: z.record(z.string(), z.number().int()),
-  parts: z.array(
-    z.union([
-      ContentPartSchema.extend({ id: z.number().int() }),
-      LegacyPartSchema.extend({ id: z.number().int() }),
-    ])
-  ),
-  notes: z.array(z.object({ id: z.number().int(), text: z.string() })),
-})
-export type MaterialRead = z.infer<typeof MaterialReadSchema>
+export type MaterialRead = Pick<SubmitMaterial, 'mode' | 'source' | 'material'> & {
+  root_id: number
+  requested_id: number
+  part_ids: Partial<Record<MaterialPart['role'], number>>
+  parts: (MaterialPart & { id: number })[]
+  notes: { id: number; text: string }[]
+}
 
 export function encodeBytes(bytes: Uint8Array): string {
   let binary = ''
@@ -130,11 +94,8 @@ export function encodeBytes(bytes: Uint8Array): string {
 export function decodeBytes(base64: string): Uint8Array {
   return Uint8Array.from(atob(base64), (character) => character.charCodeAt(0))
 }
-export function textPart(role: 'html' | 'text', text: string): MaterialPart {
-  return { role, base64: encodeBytes(new TextEncoder().encode(text)) }
-}
 export function contentPart(
-  role: 'original' | 'body',
+  role: MaterialPart['role'],
   format: Exclude<MaterialFormat, 'pdf'>,
   content: string
 ): MaterialPart {

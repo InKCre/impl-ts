@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict'
 import { collectionSender, dbTest as test, expect } from './browser-extension-fixture'
 import { createServer } from 'node:http'
-import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { SignJWT } from 'jose'
 import { WebMaterialClient } from '../../apps/webext/logic/collection/material'
-import {
-  textPart,
-  contentPart,
-  WEB_MATERIAL_RESOLVER,
-  WEB_RECORD_RESOLVER,
-} from '../../apps/webext/logic/collection/schema'
+import { contentPart, validateSubmission } from '../../apps/webext/logic/collection/schema'
+import { CAPTURE, sourceLink } from '../../apps/webext/logic/collection/source-link'
 import {
   Block,
   DBAPIClient,
@@ -49,21 +44,25 @@ test('material collection uses existing graph CRUD and byte storage without a we
     mode: 'fixed' as const,
     source,
     material,
-    parts: [textPart('text', '主动保存原文')],
+    parts: [contentPart('body', 'text', '主动保存原文')],
     note: '独立附注',
   }
+  const [bodyPart] = fixed.parts
+  for (const parts of [
+    [{ role: 'text', base64: bodyPart!.base64 }],
+    [contentPart('original', 'html', '<p>缺少正文</p>')],
+    [bodyPart, bodyPart],
+  ])
+    expect(() => validateSubmission({ ...fixed, parts })).toThrow()
+
+  // An earlier attempt may have committed just the source link.
   const partial = await client.blocks
     .insert({
-      resolver: WEB_MATERIAL_RESOLVER,
+      resolver: 'core.html.v1',
       storage: null,
-      content: JSON.stringify({
-        key: fixed.request_id,
-        ...fixed,
-        parts: undefined,
-        note: undefined,
-      }),
+      content: sourceLink({ ...fixed, key: fixed.request_id }),
     })
-    .select()
+    .select('id')
     .single()
   expect(partial.error).toBeNull()
   const saved = await client.submit(fixed)
@@ -81,26 +80,12 @@ test('material collection uses existing graph CRUD and byte storage without a we
     mode: 'current' as const,
     note: undefined,
   }
-  const oldCurrent = await client.blocks
-    .insert({
-      resolver: WEB_MATERIAL_RESOLVER,
-      storage: null,
-      content: JSON.stringify({
-        key: createHash('sha256')
-          .update(JSON.stringify([source.scope, source.key]))
-          .digest('hex'),
-        ...current,
-        parts: undefined,
-      }),
-    })
-    .select('id')
-    .single()
   const first = await client.submit(current)
-  expect(first.source_id).toBe(oldCurrent.data!.id)
+  expect(first.source_id).not.toBe(saved.source_id)
   const next = await client.submit({
     ...current,
     request_id: crypto.randomUUID(),
-    parts: [textPart('text', '更新后的正文')],
+    parts: [contentPart('body', 'text', '更新后的正文')],
   })
   expect(next.root_id).toBe(first.root_id)
   expect(
@@ -114,11 +99,9 @@ test('material collection uses existing graph CRUD and byte storage without a we
     .from()
     .select()
     .eq('from_', next.source_id!)
-    .eq('content', 'extensions.web-collection.part.body')
+    .like('content', CAPTURE + '%')
     .single()
-  await client.relations
-    .update({ content: 'extensions.web-collection.part.text' })
-    .eq('id', partRow.data!.id)
+  expect(partRow.data?.to_).toBe(bodyID)
   const reference = await client.relations
     .insert({ from_: saved.root_id, to_: bodyID, content: 'synthetic-reference' })
     .select()
@@ -137,14 +120,14 @@ test('material collection uses existing graph CRUD and byte storage without a we
   })
   expect(upgraded.part_ids.body).toBe(bodyID)
   expect(
-    (await client.relations.from().select().eq('id', partRow.data!.id).single()).data!.content
-  ).toBe('extensions.web-collection.part.body')
+    (await client.relations.from().select().eq('id', partRow.data!.id).single()).data?.to_
+  ).toBe(bodyID)
   expect(
     (await client.relations.from().select().eq('id', reference.data!.id).single()).data!.to_
   ).toBe(bodyID)
   const body = (await client.read(upgraded.root_id)).parts[0]!
   expect(body.role).toBe('body')
-  expect('format' in body && body.format).toBe('html')
+  expect(body.format).toBe('html')
   const projected = await new HtmlResolver(
     Block.parse({
       id: bodyID,
@@ -164,81 +147,33 @@ test('material collection uses existing graph CRUD and byte storage without a we
         .from()
         .select()
         .eq('from_', replay.source_id!)
-        .like('content', 'extensions.web-collection.part.%')
+        .like('content', CAPTURE + '%')
     ).data
   ).toHaveLength(1)
   const partialRead = await client.read(replay.root_id)
-  expect('format' in partialRead.parts[0]! && partialRead.parts[0]!.format).toBe('text')
+  expect(partialRead.parts[0]!.format).toBe('text')
   expect(
     (await client.submit({ ...current, parts: [contentPart('body', 'html', '<p>重试正文</p>')] }))
       .part_ids.body
   ).toBe(bodyID)
-  await client.relations
-    .update({ content: 'extensions.web-collection.part.text' })
-    .eq('from_', saved.source_id!)
-    .eq('content', 'extensions.web-collection.part.body')
   const fixedRetry = await client.submit({
     ...fixed,
     material: { ...material, title: '不应覆盖' },
-    parts: [textPart('text', '不应覆盖')],
+    parts: [contentPart('body', 'text', '不应覆盖')],
   })
-  expect(fixedRetry.part_ids.text).toBe(saved.part_ids.body)
+  expect(fixedRetry.part_ids.body).toBe(saved.part_ids.body)
   const retained = await client.read(saved.root_id)
   expect(retained.material!.title).toBe(material.title)
   expect(Buffer.from(retained.parts[0]!.base64, 'base64').toString()).toBe('主动保存原文')
-  const incomplete = {
-    ...fixed,
-    request_id: crypto.randomUUID(),
-    parts: [textPart('html', '<p>原材料</p>'), textPart('text', '冻结正文')],
-  }
-  const oldRoot = await client.blocks
-    .insert({
-      resolver: WEB_MATERIAL_RESOLVER,
-      storage: null,
-      content: JSON.stringify({
-        key: incomplete.request_id,
-        ...incomplete,
-        parts: undefined,
-        note: undefined,
-      }),
-    })
-    .select()
-    .single()
-  const original = await client.blocks
-    .insert({ resolver: 'core.html.v1', storage: null, content: '<p>原材料</p>' })
-    .select()
-    .single()
-  await client.relations.insert({
-    from_: oldRoot.data!.id,
-    to_: original.data!.id,
-    content: 'extensions.web-collection.part.html',
-  })
-  await expect(
-    client.submit({ ...incomplete, parts: [contentPart('body', 'html', '<p>不同格式</p>')] })
-  ).rejects.toThrow('原格式')
-  expect((await client.relations.from().select().eq('from_', oldRoot.data!.id)).data).toHaveLength(
-    1
-  )
-  const completed = await client.submit(incomplete)
-  expect(completed.part_ids.html).toBe(original.data!.id)
-  expect(completed.part_ids.text).toBeDefined()
-  expect(
-    (await client.blocks.from().select().eq('id', completed.part_ids.text!).single()).data!.resolver
-  ).toBe('core.text.v1')
-  const conflicting = await client.blocks
-    .insert({ storage: null, resolver: 'core.text.v1', content: 'conflicting body' })
-    .select()
-    .single()
+  // A second edge conflicts both at its source and at its destination.
   const ambiguous = await client.relations
-    .insert({
-      from_: next.source_id!,
-      to_: conflicting.data!.id,
-      content: 'extensions.web-collection.part.text',
-    })
-    .select()
+    .insert({ from_: next.source_id!, to_: saved.root_id, content: partRow.data!.content })
+    .select('id')
     .single()
+  expect(ambiguous.error).toBeNull()
   await expect(client.submit(current)).rejects.toThrow('歧义')
-  await expect(client.read(next.root_id)).rejects.toThrow('歧义')
+  await expect(client.read(next.source_id!)).rejects.toThrow('歧义')
+  await expect(client.read(saved.root_id)).rejects.toThrow('歧义')
   await client.relations.from().delete().eq('id', ambiguous.data!.id)
   const record = {
     request_id: crypto.randomUUID(),
@@ -272,30 +207,32 @@ test('material collection uses existing graph CRUD and byte storage without a we
   expect(await new HtmlResolver(Block.parse(siblingRow)).getText()).toBe(
     '名 " <img src=x> &quot; (' + source.key + ')'
   )
-  const oldRecord = await client.blocks
+  // The retired JSON root and material edge must not shadow a new import.
+  const request_id = crypto.randomUUID()
+  const legacy = await client.blocks
     .insert({
-      resolver: WEB_RECORD_RESOLVER,
+      resolver: 'extensions.web-collection.material.v1',
       storage: null,
       content: JSON.stringify({
-        ...record,
-        key: 'old',
-        source: { ...record.source, key: 'old' },
+        key: request_id,
+        request_id,
+        mode: 'fixed',
+        source: record.source,
+        material,
       }),
     })
-    .select()
+    .select('id')
     .single()
-  expect((await client.read(oldRecord.data!.id)).source.key).toBe('old')
-  await client.relations.insert({
-    from_: oldRecord.data!.id,
-    to_: oldRoot.data!.id,
+  expect(legacy.error).toBeNull()
+  const oldLink = await client.relations.insert({
+    from_: recordSaved.root_id,
+    to_: legacy.data!.id,
     content: 'extensions.web-collection.material',
   })
-  expect(await client.hasMaterial(oldRecord.data!.id)).toBe(true)
-  const imported = await client.submit({
-    ...fixed,
-    request_id: crypto.randomUUID(),
-    source: record.source,
-  })
+  expect(oldLink.error).toBeNull()
+  await expect(client.read(legacy.data!.id)).rejects.toThrow('未找到明确的网页材料')
+  expect(await client.hasMaterial(recordSaved.root_id)).toBe(false)
+  const imported = await client.submit({ ...fixed, request_id, source: record.source })
   expect(imported.source_id).toBe(recordSaved.root_id)
   expect(imported.root_id).toBe(imported.part_ids.body)
   expect(await client.hasMaterial(sibling.root_id)).toBe(false)
@@ -375,7 +312,7 @@ test('material collection uses existing graph CRUD and byte storage without a we
     request_id: crypto.randomUUID(),
     note: undefined,
     storage_id: -4,
-    parts: [{ role: 'pdf' as const, base64: pdf.toString('base64') }],
+    parts: [{ role: 'body', format: 'pdf', base64: pdf.toString('base64') }],
   })
   expect(pdfSaved.root_id).toBe(pdfSaved.part_ids.body)
   expect(Buffer.from((await client.read(pdfSaved.root_id)).parts[0]!.base64, 'base64')).toEqual(pdf)
@@ -1123,7 +1060,7 @@ test('restored automatic work can pause without blocking a manual excerpt', asyn
           captured_at: new Date().toISOString(),
           coverage: [],
         },
-        parts: [textPart('text', '恢复后的当前材料')],
+        parts: [contentPart('body', 'text', '恢复后的当前材料')],
       },
     }
   })
@@ -1540,7 +1477,7 @@ test('extension retains an incomplete graph and continues after browser restart'
       .from()
       .select()
       .eq('from_', receipt.source_id)
-      .like('content', 'extensions.web-collection.capture.%')
+      .like('content', CAPTURE + '%')
     expect(captures.data).toHaveLength(1)
     expect(captures.data![0]!.to_).toBe(receipt.root_id)
     const shared = await anotherPeer.read(receipt.root_id)
@@ -1550,7 +1487,7 @@ test('extension retains an incomplete graph and continues after browser restart'
     expect(deletion.error).toBeNull()
     const independent = await new WebMaterialClient(endpoint, async () => jwt).read(receipt.root_id)
     const body = independent.parts.find((part) => part.role === 'body')!
-    expect('format' in body && body.format).toBe('html')
+    expect(body.format).toBe('html')
     expect(Buffer.from(body.base64, 'base64').toString()).toContain('需要留下的原句。')
     expect(independent.parts.some((part) => part.role === 'original')).toBe(false)
     expect(publicAuthHeaders).toBe(0)

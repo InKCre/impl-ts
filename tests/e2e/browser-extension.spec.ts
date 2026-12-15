@@ -334,7 +334,7 @@ test('local data survives an identity transfer and a relocated fixed-identity up
             coverage: [],
           },
           storage_id: -4,
-          parts: [{ role: 'pdf', base64: 'JVBERi0xLjcK' }],
+          parts: [{ role: 'body', format: 'pdf', base64: 'JVBERi0xLjcK' }],
         },
       },
     ],

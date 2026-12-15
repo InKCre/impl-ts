@@ -214,8 +214,12 @@ async function nextImportStep() {
       if (!item.recordAccepted) run.counts.records++
       item.recordAccepted = true
       if (run.fetchContent) {
-        const sourceId = pending.receipt.source_id ?? pending.receipt.root_id
-        await saveRun({ ...run, stage: 'fetch', sourceId, error: undefined })
+        await saveRun({
+          ...run,
+          stage: 'fetch',
+          sourceId: pending.receipt.root_id,
+          error: undefined,
+        })
         return true
       }
     } else run.counts.content++

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { InkButton, InkContentReader } from '@inkcre/ui-web'
-import { decodeBytes, partRole, partFormat, type MaterialRead } from '../../logic/collection/schema'
+import { decodeBytes, type MaterialRead } from '../../logic/collection/schema'
 const props = defineProps<{ material: MaterialRead }>()
-const body = computed(() => props.material.parts.find((part) => partRole(part) === 'body'))
-const format = computed(() => (body.value ? partFormat(body.value) : null))
+const body = computed(() => props.material.parts.find((part) => part.role === 'body'))
+const format = computed(() => body.value?.format)
 const content = computed(() =>
   body.value && format.value !== 'pdf'
     ? new TextDecoder('utf-8', { fatal: true }).decode(decodeBytes(body.value.base64))
@@ -12,12 +12,12 @@ const content = computed(() =>
 )
 const html = computed(() => {
   const part = props.material.parts.find(
-    (part) => partRole(part) === 'original' && partFormat(part) === 'html'
+    (part) => part.role === 'original' && part.format === 'html'
   )
   return part ? new TextDecoder('utf-8', { fatal: true }).decode(decodeBytes(part.base64)) : ''
 })
 function download() {
-  const part = props.material.parts.find((part) => partFormat(part) === 'pdf')!
+  const part = props.material.parts.find((part) => part.format === 'pdf')!
   const data = decodeBytes(part.base64)
   const url = URL.createObjectURL(
     new Blob([data as Uint8Array<ArrayBuffer>], { type: 'application/pdf' })
@@ -59,7 +59,7 @@ function download() {
     />
     <pre v-else-if="format === 'text'">{{ content }}</pre>
     <InkButton
-      v-if="material.parts.some((part) => partFormat(part) === 'pdf')"
+      v-if="material.parts.some((part) => part.format === 'pdf')"
       text="下载已保存的 PDF 原始内容"
       @click="download"
     />
