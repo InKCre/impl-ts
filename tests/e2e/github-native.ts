@@ -61,6 +61,8 @@ export function registerGitHubNativeTests(): void {
         jobScans++
     })
     let githubApiCalls = 0
+    const sibling = Promise.withResolvers<void>()
+    let siblingPending = false
     let remoteEntryPending = false
     let remoteEntryGate: Promise<void> | undefined
     let releaseRemoteEntry: (() => void) | undefined
@@ -249,7 +251,25 @@ export function registerGitHubNativeTests(): void {
         [list, 'Fixture Favorites'],
       ] as const) {
         blockReads.length = 0
-        if (!registryOrigin && id === user) holdRemoteEntry()
+        if (!registryOrigin && id === user) {
+          holdRemoteEntry()
+          // Add an unrelated selection that stalls until the GitHub view is visible.
+          await page.route(`${postgrestUrl}extensions?*`, async (route) => {
+            const params = new URL(route.request().url()).searchParams
+            if (params.get('name') === 'eq.fixture/slow') {
+              siblingPending = true
+              await sibling.promise
+              await route.fulfill({ headers: cors, json: [] })
+            } else if (params.has('installations')) {
+              const response = await route.fetch()
+              const rows = await response.json()
+              await route.fulfill({
+                response,
+                json: [...rows, { ...rows[0], name: 'fixture/slow' }],
+              })
+            } else await route.continue()
+          })
+        }
         await page.goto(`/info-base/list/blocks/${id}/content`, { waitUntil: 'domcontentloaded' })
         if (!registryOrigin && id === user) {
           const popup = page.locator('.solved-content-popup')
@@ -264,6 +284,11 @@ export function registerGitHubNativeTests(): void {
             .getByRole('heading', { name: title, exact: true })
         ).toBeVisible()
         if (id === user) {
+          if (!registryOrigin) {
+            expect(siblingPending).toBe(true)
+            sibling.resolve()
+            await page.unroute(`${postgrestUrl}extensions?*`)
+          }
           // Stars and lists share one lookup, even though both Lists and Owned use "owns".
           expect(blockReads).toEqual([`eq.${user}`, `in.(${repository},${list})`])
         }
@@ -487,6 +512,7 @@ export function registerGitHubNativeTests(): void {
       }
       expect(githubApiCalls).toBe(0)
     } finally {
+      sibling.resolve()
       releaseRemoteEntry?.()
       if (!page.isClosed()) await page.goto('about:blank').catch(() => {})
       for (const id of createdRelations)

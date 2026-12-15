@@ -1,10 +1,9 @@
 <script setup lang="ts">
-import { onUnmounted, ref, shallowRef, watch } from 'vue'
+import { ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkLoading, InkPopup } from '@inkcre/ui-web'
 import {
   Block,
-  type BlockRef,
   CORE_RESOLVER_IDS,
   getInfoBaseRouter,
   Relation,
@@ -12,7 +11,7 @@ import {
   UnknownResolverError,
 } from '@inkcre/core'
 
-import { extensionHostRestoreState, startExtensionHost } from '@/core'
+import { extensionHostRestoreState } from '@/core'
 import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
 import type { SolvedContentPopupProps } from './SolvedContentPopup'
 
@@ -27,87 +26,101 @@ const solvedContent = shallowRef<unknown>(null)
 const error = shallowRef<Error | null>(null)
 const relatedContent = shallowRef<Relation[]>([])
 const relatedContentFailed = ref(false)
-let generation = 0
+const loaded = shallowRef<{ block: Block; refresh: boolean }>()
+const refreshCount = ref(0)
 
-async function loadRelatedContent(block: BlockRef, current: number): Promise<void> {
+async function loadRelatedContent(owner: Resolver): Promise<void> {
   try {
     const relations = await Relation.getEndpointPage({
-      blockIds: [block],
+      blockIds: [owner.block.id],
       endpoint: 'from_',
       contents: ['origin', 'annotation'],
       limit: 20,
     })
-    if (current === generation) relatedContent.value = relations
+    if (owner === resolver.value) relatedContent.value = relations
   } catch {
-    if (current === generation) relatedContentFailed.value = true
+    if (owner === resolver.value) relatedContentFailed.value = true
   }
 }
 
-async function load(refresh = false): Promise<void> {
-  const current = ++generation
-  const previous = resolver.value
-  resolver.value = null
-  solvedContent.value = null
-  error.value = null
-  relatedContent.value = []
-  relatedContentFailed.value = false
-  status.value = 'loading'
-  await previous?.dispose()
-
-  let next: Resolver | null = null
-  try {
-    const block = await Block.find(props.block)
-    if (current !== generation) return
-    if (!block) {
-      status.value = 'missing'
-      return
-    }
-    let resolverClass
-    try {
-      resolverClass = Resolver.getClass(block.resolver)
-    } catch (cause) {
-      if (
-        !(cause instanceof UnknownResolverError) ||
-        !['idle', 'restoring'].includes(extensionHostRestoreState.value)
-      )
-        throw cause
-
-      status.value = 'restoring'
-      // Another extension may have failed while this resolver became available.
-      await startExtensionHost().catch(() => {})
-      if (current !== generation) return
-      resolverClass = Resolver.getClass(block.resolver)
-      status.value = 'loading'
-    }
-    next = new resolverClass(block)
-    const solved = await next.getSolvedContent({ refresh, materializeMissing: false })
-    if (current !== generation) {
-      await next.dispose()
-      return
-    }
-    resolver.value = next
-    solvedContent.value = solved
-    status.value = 'success'
-    if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) {
-      void loadRelatedContent(block.id, current)
-    }
-  } catch (cause) {
-    await next?.dispose()
-    if (current !== generation) return
-    error.value = cause instanceof Error ? cause : new Error(String(cause))
-    status.value = 'error'
-  }
+function failed(cause: unknown): void {
+  error.value = cause instanceof Error ? cause : new Error(String(cause))
+  status.value = 'error'
 }
 
+// Keep the fetched block while its extension starts or the registration changes.
 watch(
-  () => props.block,
-  () => void load(),
+  [() => props.block, refreshCount],
+  async ([id], [previousId], onCleanup) => {
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    loaded.value = undefined
+    status.value = 'loading'
+    error.value = null
+    try {
+      const block = await Block.find(id)
+      if (!active) return
+      if (block) loaded.value = { block, refresh: id === previousId }
+      else status.value = 'missing'
+    } catch (cause) {
+      if (active) failed(cause)
+    }
+  },
   { immediate: true }
 )
-onUnmounted(() => {
-  generation += 1
-  void resolver.value?.dispose()
-})
+
+watch(
+  () => {
+    const request = loaded.value
+    if (!request) return
+    const reader = Resolver.findClass(request.block.resolver)
+    if (!reader && ['idle', 'restoring'].includes(extensionHostRestoreState.value))
+      return 'restoring'
+    return { ...request, reader }
+  },
+  async (request, _, onCleanup) => {
+    if (!request) return
+    if (request === 'restoring') {
+      status.value = 'restoring'
+      return
+    }
+    const { block, refresh, reader } = request
+    if (!reader) {
+      failed(new UnknownResolverError(block.resolver))
+      return
+    }
+
+    status.value = 'loading'
+    let active = true
+    onCleanup(() => {
+      active = false
+      void resolver.value?.dispose()
+      resolver.value = null
+      solvedContent.value = null
+      relatedContent.value = []
+      relatedContentFailed.value = false
+    })
+
+    let next: Resolver | undefined
+    try {
+      next = new reader(block)
+      const solved = await next.getSolvedContent({ refresh, materializeMissing: false })
+      if (!active) {
+        await next.dispose()
+        return
+      }
+      resolver.value = next
+      solvedContent.value = solved
+      status.value = 'success'
+      if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) void loadRelatedContent(next)
+    } catch (cause) {
+      await next?.dispose()
+      if (active) failed(cause)
+    }
+  }
+)
 
 function close(): void {
   void router.back()
@@ -139,7 +152,7 @@ function onOpenChange(value: boolean): void {
             theme="subtle"
             type="square"
             :disabled="status === 'loading' || status === 'restoring'"
-            @click="load(true)"
+            @click="refreshCount++"
           />
           <InkButton
             icon="i-mdi-close"
