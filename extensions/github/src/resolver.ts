@@ -41,6 +41,7 @@ interface Relationship {
 }
 // Keep PostgREST ID filters small even for accounts with thousands of stars.
 const RELATED_BATCH_SIZE = 200
+const RELATED_BATCH_CONCURRENCY = 3
 
 async function relatedGroups(
   resolver: Resolver,
@@ -60,11 +61,20 @@ async function relatedGroups(
 
   const ids = [...new Set(groups.flatMap((group) => group.refs))]
   const records = new Map<number, RelatedRecord>()
-  for (let i = 0; i < ids.length; i += RELATED_BATCH_SIZE) {
-    const blocks = await Block.getMany(ids.slice(i, i + RELATED_BATCH_SIZE))
-    for (const block of blocks) {
-      const record = relatedRecord(block)
-      if (record) records.set(block.id, record)
+  let offset = 0
+  while (offset < ids.length) {
+    const batches: Promise<Block[]>[] = []
+    for (let batch = 0; batch < RELATED_BATCH_CONCURRENCY && offset < ids.length; batch++) {
+      batches.push(Block.getMany(ids.slice(offset, offset + RELATED_BATCH_SIZE)))
+      offset += RELATED_BATCH_SIZE
+    }
+    // Finish the in-flight reads and report the first failure in batch order.
+    for (const result of await Promise.allSettled(batches)) {
+      if (result.status === 'rejected') throw result.reason
+      for (const block of result.value) {
+        const record = relatedRecord(block)
+        if (record) records.set(block.id, record)
+      }
     }
   }
 
