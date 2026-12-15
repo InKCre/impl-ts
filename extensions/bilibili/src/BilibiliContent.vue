@@ -3,24 +3,19 @@ import { computed, ref, watch } from 'vue'
 import { InkButton } from '@inkcre/ui-web'
 import { getInfoBaseRouter, type SolvedContentRendererProps } from '@inkcre/core'
 import BilibiliCover from './BilibiliCover.vue'
-import { recordTitle, safeWebUrl, videoUrl } from './schema.ts'
+import { recordDescription, recordTitle, videoUrl } from './schema.ts'
 import type { BilibiliResolver, RelatedGroup, SolvedBilibili } from './resolver.ts'
 
 const props = defineProps<SolvedContentRendererProps<SolvedBilibili, BilibiliResolver>>()
 const router = getInfoBaseRouter()
 const value = computed(() => props.solvedContent.value)
 const title = computed(() => recordTitle(value.value))
-const description = computed(() =>
-  value.value.kind === 'video' || value.value.kind === 'folder'
-    ? value.value.record.description
-    : undefined
-)
+const description = computed(() => recordDescription(value.value))
 const original = computed(() => {
   const current = value.value
   if (current.kind === 'video') return videoUrl(current.record)
   if (current.kind === 'user') return `https://space.bilibili.com/${current.record.mid}`
-  if (current.kind === 'folder') return `https://www.bilibili.com/list/ml${current.record.id}`
-  return null
+  return `https://www.bilibili.com/list/ml${current.record.id}`
 })
 const groups = ref<RelatedGroup[]>([])
 const loading = ref('')
@@ -76,23 +71,10 @@ async function more(group: RelatedGroup) {
         · {{ value.record.duration_seconds }} 秒</span
       >
     </p>
-    <p v-if="value.kind === 'membership'" class="bilibili-meta">
-      {{
-        value.record.availability === 'unavailable'
-          ? '来源显示此收藏条目已失效，保留已知资料。'
-          : '已保存的收藏条目'
-      }}
-    </p>
     <p v-if="description !== undefined" class="bilibili-description">
       {{ description || '简介为空' }}
     </p>
-    <a
-      v-if="original && safeWebUrl(original)"
-      :href="original"
-      target="_blank"
-      rel="noopener noreferrer"
-      >在 B 站打开</a
-    >
+    <a :href="original" target="_blank" rel="noopener noreferrer">在 B 站打开</a>
     <BilibiliCover
       v-if="value.kind === 'video'"
       :video-id="resolver.block.id"

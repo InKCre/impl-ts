@@ -1,6 +1,12 @@
 import { markRaw } from 'vue'
 import { Resolver, type ProjectionOptions } from '@inkcre/core'
-import { parseRecord, recordTitle, resolverTypes, type BilibiliRecord } from './schema.ts'
+import {
+  parseRecord,
+  recordDescription,
+  recordTitle,
+  resolverTypes,
+  type BilibiliRecord,
+} from './schema.ts'
 import { groupsByKind, readRelated, type RelatedGroup } from './related.ts'
 import BilibiliContent from './BilibiliContent.vue'
 import BilibiliPreview from './BilibiliPreview.vue'
@@ -16,9 +22,7 @@ export abstract class BilibiliResolver extends Resolver<string, SolvedBilibili> 
   static readonly solvedContentRenderer = markRaw(BilibiliContent)
 
   private async readValue(options: ProjectionOptions = {}) {
-    const value = parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options)))
-    if (!value) throw new Error('无法识别 B 站资料类型。')
-    return value
+    return parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options)))
   }
 
   async readGroup(role: RelatedGroup['role'], offset = 0): Promise<RelatedGroup> {
@@ -38,9 +42,7 @@ export abstract class BilibiliResolver extends Resolver<string, SolvedBilibili> 
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
     const value = await this.readValue(options)
-    const description =
-      value.kind === 'video' || value.kind === 'folder' ? value.record.description : undefined
-    return [recordTitle(value), description].filter(Boolean).join('\n')
+    return [recordTitle(value), recordDescription(value)].filter(Boolean).join('\n')
   }
 }
 
@@ -52,7 +54,4 @@ export class FolderResolver extends BilibiliResolver {
 }
 export class VideoResolver extends BilibiliResolver {
   static readonly type = resolverTypes.video
-}
-export class MembershipResolver extends BilibiliResolver {
-  static readonly type = resolverTypes.membership
 }

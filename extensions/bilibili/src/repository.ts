@@ -1,19 +1,18 @@
+import { z } from 'zod'
 import { Block, Relation, Source } from '@inkcre/core'
-import { resolverTypes, type Membership } from './schema.ts'
+import { favoriteType, readMembership, resolverTypes, type Membership } from './schema.ts'
 import { nativeKey, type favoriteGraph } from './graph.ts'
-import { favoriteSchema, favorites, links, rows, type Favorite } from './queries.ts'
+import { linkQuery, rows } from './queries.ts'
 import type { Progress } from './progress.ts'
 
 type StoredBlock = Pick<Block, 'id' | 'content' | 'resolver' | 'storage'>
 
-function objectContent(content: string): Record<string, unknown> | null {
+const ContentSchema = z.record(z.string(), z.unknown())
+function objectContent(content: string) {
   try {
-    const value: unknown = JSON.parse(content)
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null
+    return ContentSchema.safeParse(JSON.parse(content)).data
   } catch {
-    return null
+    return undefined
   }
 }
 
@@ -61,30 +60,33 @@ export class BilibiliRepository {
     return result.data
   }
 
-  private async saveFavorite(
-    folder: number,
-    video: number,
-    patch: Membership,
-    existing: Favorite[]
-  ) {
-    const matches = existing.filter((entry) => entry.folder === folder && entry.video === video)
-    const previous = matches[0]
-    if (matches.length > 1 || (previous && 'legacy' in previous && previous.ambiguous))
-      throw new Error('收藏条目存在多个归属或重复记录，未覆盖该条目。')
-    if (previous && 'legacy' in previous) {
-      await this.saveContent(previous.legacy, resolverTypes.membership, patch)
-      return
+  private async saveFavorites(folder: number, videos: Map<number, Membership>) {
+    if (!videos.size) return
+    const ids = [...videos.keys()]
+    const edges = await rows((start, end) =>
+      linkQuery('favorites').eq('from_', folder).in('to_', ids).range(start, end).throwOnError()
+    )
+    const existing = new Map<number, Relation>()
+    for (const row of edges) {
+      const edge = Relation.parse(row)
+      if (existing.has(edge.to_))
+        throw new Error('同一收藏夹内的视频存在重复收藏关系，未覆盖该条目。')
+      existing.set(edge.to_, edge)
     }
-    const content = JSON.stringify({ schema: favoriteSchema, ...previous?.membership, ...patch })
-    if (!previous) {
-      await Relation.dbApi.insert({ from_: folder, to_: video, content }).throwOnError()
-    } else if (previous.relation.content !== content) {
-      await Relation.dbApi
-        .update({ content })
-        .eq('id', previous.relation.id)
-        .select('id')
-        .single()
-        .throwOnError()
+    for (const [video, patch] of videos) {
+      const edge = existing.get(video)
+      const previous = edge && readMembership(edge.content)
+      const content = JSON.stringify({ schema: favoriteType, ...previous, ...patch })
+      if (!edge) {
+        await Relation.dbApi.insert({ from_: folder, to_: video, content }).throwOnError()
+      } else if (edge.content !== content) {
+        await Relation.dbApi
+          .update({ content })
+          .eq('id', edge.id)
+          .select('id')
+          .single()
+          .throwOnError()
+      }
     }
   }
 
@@ -97,7 +99,7 @@ export class BilibiliRepository {
       .eq('content', content)
       .limit(1)
       .throwOnError()
-    if (existing.data?.length) return
+    if (existing.data.length) return
     await Relation.dbApi.insert({ from_: from, to_: to, content }).throwOnError()
   }
 
@@ -152,21 +154,12 @@ export class BilibiliRepository {
       return block.id
     }
     const folder = id(graph.folder)
-    const videos = [...graph.memberships.keys()].map(id)
-    const existing: Favorite[] = []
-    const edges = await links(videos, 'favorites', true)
-    for (let i = 0; i < edges.length; i += 100) {
-      const batch = await favorites(edges.slice(i, i + 100), {
-        incoming: true,
-        partial: edges.length > 100,
-        folder,
-      })
-      existing.push(...batch)
-    }
     const root = id(graph.owner)
     await this.link(root, folder, 'owns')
-    for (const [key, membership] of graph.memberships)
-      await this.saveFavorite(folder, id(key), membership, existing)
+    await this.saveFavorites(
+      folder,
+      new Map(Array.from(graph.memberships, ([key, membership]) => [id(key), membership]))
+    )
     for (const { video, user } of graph.authors) await this.link(id(video), id(user), 'author')
     const anchor = await this.anchor(source)
     await this.link(anchor.id, root, 'collects')

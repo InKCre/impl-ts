@@ -7,9 +7,7 @@ import {
   type User,
 } from './schema.ts'
 
-type FavoriteRecord = Exclude<BilibiliRecord, { kind: 'membership' }>
-
-const identities = new Map<string, [FavoriteRecord['kind'], string]>([
+const identities = new Map<string, [BilibiliRecord['kind'], string]>([
   [resolverTypes.user, ['user', 'mid']],
   [resolverTypes.folder, ['folder', 'id']],
   [resolverTypes.video, ['video', 'aid']],
@@ -30,10 +28,10 @@ function merge<T extends object>(current: T, previous?: object): T {
 }
 
 export function favoriteGraph(account: User, page: FavoritePage) {
-  const records = new Map<string, FavoriteRecord>()
+  const records = new Map<string, BilibiliRecord>()
   const memberships = new Map<string, Membership>()
   const authors = new Map<string, { video: string; user: string }>()
-  function add(value: FavoriteRecord) {
+  function add(value: BilibiliRecord) {
     const key = nativeKey(resolverTypes[value.kind], value.record)
     if (!key) throw new Error('B 站对象缺少可确认的原生身份。')
     value.record = merge(value.record, records.get(key)?.record)
