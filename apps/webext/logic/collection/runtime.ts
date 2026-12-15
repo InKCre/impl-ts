@@ -49,7 +49,8 @@ export function wakeWork(): Promise<void> {
   return work
 }
 export async function refreshPeers(): Promise<void> {
-  await Promise.all((await connections()).map(refreshPeer))
+  if (!(await settings()).renewPeerLease) return
+  await Promise.all((await connections()).map((target) => refreshPeer(target, true)))
 }
 function httpURL(value: unknown): string {
   const url = z.url().parse(value)
@@ -260,9 +261,16 @@ const pageHandlers = {
     await refreshPeer(await connection(z.uuid().parse(message.connectionId)))
   },
   async 'collection-settings'(message: Payload) {
-    await coordinate(() => setSettings(SettingsSchema.parse(message.settings)))
+    const updated = SettingsSchema.omit({ renewPeerLease: true }).parse(message.settings)
+    await coordinate(async () =>
+      setSettings({ ...updated, renewPeerLease: (await settings()).renewPeerLease })
+    )
     await syncAutomaticScripts()
     void wakeWork()
+  },
+  async 'collection-renew-peer-lease'(message: Payload) {
+    const renewPeerLease = z.boolean().parse(message.enabled)
+    await coordinate(async () => setSettings({ ...(await settings()), renewPeerLease }))
   },
   async 'collection-enable-origin'(message: Payload) {
     const origin = new URL(httpURL(message.origin)).origin
