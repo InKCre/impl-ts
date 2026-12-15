@@ -17,6 +17,7 @@ import {
   HtmlResolver,
   MetaConfigSchema,
   WebPeerRuntime,
+  signDatabaseToken,
 } from '../../packages/core/dist/index.js'
 
 test('material collection uses existing graph CRUD and byte storage without a web RPC', async ({
@@ -533,6 +534,72 @@ test('joining shares Web authentication and credential updates preserve this Pee
   } finally {
     web.runtime.stop()
   }
+})
+
+test('WebExt renews only when opted in and preserves opt-out across upgrades', async ({
+  db,
+  page,
+  extensionId,
+  restartContext,
+}) => {
+  const optionsURL = `chrome-extension://${extensionId}/options.html`
+  const renewalSwitch = (options: typeof page) =>
+    options.getByRole('switch', { name: '自动续约 Peer 租约' })
+  await page.goto(optionsURL)
+  await expect(renewalSwitch(page)).not.toBeChecked()
+  await page.getByLabel('PostgREST 地址').fill(db.endpoint)
+  await page.getByLabel('数据库 JWT 密钥').fill(db.secret)
+  await page.getByRole('button', { name: '加入信息库', exact: true }).click()
+  const peerId = await page.getByLabel('本 Peer ID').textContent()
+  const token = await signDatabaseToken(db.secret)
+  const expiry = async () => {
+    const response = await fetch(`${db.endpoint}/peers?id=eq.${peerId}&select=lease_expires_at`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    expect(response.ok).toBe(true)
+    const [peer] = (await response.json()) as { lease_expires_at: string | null }[]
+    return peer?.lease_expires_at
+  }
+  await expect.poll(expiry).toBeNull()
+
+  await renewalSwitch(page).click()
+  await expect(renewalSwitch(page)).toBeChecked()
+  const optedIn = await (await restartContext()).newPage()
+  await optedIn.goto(optionsURL)
+  await expect.poll(expiry).toEqual(expect.any(String))
+  const lastLease = await expiry()
+  const { config, version } = await optedIn.evaluate(async () => {
+    const api = (globalThis as any).chrome.runtime
+    const status = await api.sendMessage({ type: 'collection-status' })
+    return { config: status.value.config, version: api.getManifest().version as string }
+  })
+  await renewalSwitch(optedIn).click()
+  await expect(renewalSwitch(optedIn)).not.toBeChecked()
+  // A popup opened before opt-out can submit a capture setting using its older snapshot.
+  const saved = await optedIn.evaluate(
+    (snapshot) =>
+      (globalThis as any).chrome.runtime.sendMessage({
+        type: 'collection-settings',
+        settings: { ...snapshot, paused: true },
+      }),
+    config
+  )
+  expect(saved.ok).toBe(true)
+
+  const nextVersion = version.replace(/\d+$/, (patch) => String(Number(patch) + 1))
+  const upgraded = await (await restartContext({ version: nextVersion })).newPage()
+  await upgraded.goto(optionsURL)
+  await expect(renewalSwitch(upgraded)).not.toBeChecked()
+  const { ok } = await upgraded.evaluate(
+    (connectionId) =>
+      (globalThis as any).chrome.runtime.sendMessage({
+        type: 'collection-check-connection',
+        connectionId,
+      }),
+    config.activeConnectionId
+  )
+  expect(ok).toBe(true)
+  expect(await expiry()).toBe(lastLease)
 })
 
 test('native bookmarks, history and PDF import preserve content and partial progress', async ({

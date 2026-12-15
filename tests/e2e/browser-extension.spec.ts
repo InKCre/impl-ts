@@ -376,8 +376,9 @@ test('local data survives an identity transfer and a relocated fixed-identity up
   await expect(previous.page.getByRole('alert')).toContainText('缺少')
   await restore(previous.page, data)
   await expect(previous.page.getByRole('status')).toContainText('数据已迁入')
+  await expect(previous.page.getByRole('switch', { name: '自动续约 Peer 租约' })).not.toBeChecked()
   const saved = await exported(previous.page)
-  expect(saved).toEqual(data)
+  expect(saved).toEqual({ ...data, settings: { ...data.settings, renewPeerLease: false } })
   const current = await open(await restartContext({ legacyIdentity: false }))
   expect(current.id).not.toBe(previous.id)
   await restore(current.page, saved)
@@ -397,6 +398,7 @@ test('local data survives an identity transfer and a relocated fixed-identity up
   await expect(
     upgraded.page.getByText(`InKCre / WebExt ${nextVersion}`, { exact: true })
   ).toBeVisible()
+  await expect(upgraded.page.getByRole('switch', { name: '自动续约 Peer 租约' })).not.toBeChecked()
   expect(await exported(upgraded.page)).toEqual(saved)
 })
 

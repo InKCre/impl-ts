@@ -37,6 +37,7 @@ const pageTypes = new Set([
   'collection-connect',
   'collection-check-connection',
   'collection-settings',
+  'collection-renew-peer-lease',
   'collection-enable-origin',
   'collection-save',
   'collection-read',
@@ -63,7 +64,8 @@ export function wakeWork(): Promise<void> {
   return work
 }
 export async function refreshPeers(): Promise<void> {
-  await Promise.all((await connections()).map(refreshPeer))
+  if (!(await settings()).renewPeerLease) return
+  await Promise.all((await connections()).map((target) => refreshPeer(target, true)))
 }
 function httpURL(value: unknown): string {
   const url = z.url().parse(value)
@@ -312,9 +314,17 @@ export async function handleCollectionMessage(
     return
   }
   if (type === 'collection-settings') {
-    await coordinate(() => setSettings(SettingsSchema.parse(message.settings)))
+    const updated = SettingsSchema.omit({ renewPeerLease: true }).parse(message.settings)
+    await coordinate(async () =>
+      setSettings({ ...updated, renewPeerLease: (await settings()).renewPeerLease })
+    )
     await syncAutomaticScripts()
     void wakeWork()
+    return
+  }
+  if (type === 'collection-renew-peer-lease') {
+    const renewPeerLease = z.boolean().parse(message.enabled)
+    await coordinate(async () => setSettings({ ...(await settings()), renewPeerLease }))
     return
   }
   if (type === 'collection-enable-origin') {
