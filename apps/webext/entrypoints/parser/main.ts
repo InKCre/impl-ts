@@ -1,4 +1,4 @@
-import { extractPage } from '@inkcre/web-collection/extract'
+import { extractPage } from '../../logic/collection/extract'
 import { browser } from 'wxt/browser'
 
 browser.runtime.onMessage.addListener((message, sender) => {

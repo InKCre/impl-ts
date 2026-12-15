@@ -233,9 +233,6 @@ importers:
       '@inkcre/ui-web':
         specifier: https://github.com/InKCre/ui/releases/download/%40inkcre%2Fui-web%402.7.0/inkcre-ui-web-2.7.0.tgz
         version: https://github.com/InKCre/ui/releases/download/%40inkcre%2Fui-web%402.7.0/inkcre-ui-web-2.7.0.tgz(unocss@66.7.5(vite@7.3.6(@types/node@22.17.2)(jiti@2.7.0)(lightningcss@1.33.0)(sass-embedded@1.90.0)(sass@1.101.6)(yaml@2.9.0)))(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
-      '@inkcre/web-collection':
-        specifier: workspace:*
-        version: link:../../packages/web-collection
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
@@ -279,9 +276,6 @@ importers:
       '@inkcre/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@inkcre/web-collection':
-        specifier: workspace:*
-        version: link:../../packages/web-collection
       '@vueuse/core':
         specifier: ^14.0.0
         version: 14.4.0(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
@@ -669,22 +663,6 @@ importers:
       vue-tsc:
         specifier: 'catalog:'
         version: 3.3.8(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2)
-
-  packages/web-collection:
-    dependencies:
-      '@inkcre/core':
-        specifier: workspace:*
-        version: link:../core
-      '@mozilla/readability':
-        specifier: ^0.6.0
-        version: 0.6.0
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      typescript:
-        specifier: npm:typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2
-        version: typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2
 
 packages:
 

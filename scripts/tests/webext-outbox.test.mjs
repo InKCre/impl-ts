@@ -39,8 +39,6 @@ function fixture(failure) {
   const submitted = []
   const receipt = { request_id: command.request_id, mode: command.mode }
   const modules = {
-    '@inkcre/web-collection': {},
-    'wxt/browser': {},
     './permissions': {},
     './store': {
       outbox: async () => [structuredClone(item)],

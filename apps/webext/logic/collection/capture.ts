@@ -3,9 +3,9 @@ import {
   MaterialPartSchema,
   contentPart,
   MATERIAL_BYTE_LIMIT,
-} from '@inkcre/web-collection'
+} from './schema'
 import { z } from 'zod'
-import { extractPage } from '@inkcre/web-collection/extract'
+import { extractPage } from './extract'
 
 export const PageCaptureSchema = z.object({
   material: MaterialMetadataSchema,

@@ -22,8 +22,11 @@ import {
   TextResolver,
   DBAPIClient,
   PostgreSQLBinaryStorage,
+  Storage,
+  WritableStorage,
   rawPostgrestFetch,
 } from '../../packages/core/dist/index.js'
+import { WritableStorageCatalog } from '../../packages/core/dist/sdk/sdk.js'
 
 void test('SDK 0.4 preserves the legacy JWT default without changing database admission truth', async () => {
   const generated = JSON.parse(
@@ -331,4 +334,43 @@ void test('target discovery performs one search, preserves ordered evidence and 
     calls.slice(5).map(([path]) => path),
     ['/lexical.v1', '/lexical.v1']
   )
+})
+
+void test('a pool follows the host registry and archived blocks keep their physical target', async () => {
+  const type = 'fixture.custom-archive'
+  const rows = [
+    { id: 3, type, config: {} },
+    { id: 4, type: 'writable_pool', config: { storage_ids: [3] } },
+  ]
+  const catalog = new WritableStorageCatalog(
+    {
+      baseUrl: 'https://archive.example',
+      tokenProvider: async () => 'fixture',
+      fetch: async (input) => {
+        const url = new URL(input)
+        if (url.pathname === '/storage_types')
+          return Response.json(rows.map((row) => ({ id: row.type })))
+        const id = url.searchParams.get('id')
+        return Response.json(id ? rows.find((row) => id === 'eq.' + row.id) : rows)
+      },
+    },
+    WritableStorage
+  )
+  assert.deepEqual(await catalog.listTargets(), [])
+  class Archive extends WritableStorage {
+    async _getRawContent(block) {
+      return new TextEncoder().encode(block.content)
+    }
+  }
+  Storage.register(type, Archive)
+  assert.deepEqual(
+    (await catalog.listTargets()).map((row) => row.id),
+    [3, 4]
+  )
+  const target = await catalog.openWriteTarget(4)
+  assert.equal(target.id, 3)
+  assert.ok(target.storage instanceof Archive)
+  rows.pop()
+  const bytes = await catalog.getRawContent({ id: 1, storage: target.id, content: 'archived' })
+  assert.equal(new TextDecoder().decode(bytes), 'archived')
 })

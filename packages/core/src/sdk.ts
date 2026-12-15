@@ -18,3 +18,4 @@ export {
 export { StorageContentTooLargeError } from './info-base/storages/http-body'
 export * from './obsrv/contracts'
 export { ObservabilityClient } from './obsrv/client'
+export { WritableStorageCatalog } from './info-base/storages/catalog'

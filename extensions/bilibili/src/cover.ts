@@ -1,11 +1,12 @@
 import {
   BrowserAccess,
   DBAPIClient,
+  WritableStorage,
   ImageResolver,
   type BrowserPage,
   type DatabaseTokenProvider,
 } from '@inkcre/core'
-import { BinaryStorageClient } from '@inkcre/web-collection/binary-storage'
+import { WritableStorageCatalog } from '@inkcre/core/sdk'
 import { resolverTypes, safeWebUrl, VideoSchema } from './schema.ts'
 
 const coverRelation = 'extensions.bilibili.cover'
@@ -41,12 +42,15 @@ export async function readCoverBytes(page: Pick<BrowserPage, 'goto'>, url: strin
 export class CoverArchive {
   private readonly blocks: DBAPIClient<'blocks'>
   private readonly relations: DBAPIClient<'relations'>
-  readonly storage: BinaryStorageClient
+  readonly storage: WritableStorageCatalog
 
   constructor(url: string, token: DatabaseTokenProvider) {
     this.blocks = new DBAPIClient('blocks', undefined, 'inkcre', url, token)
     this.relations = new DBAPIClient('relations', undefined, 'inkcre', url, token)
-    this.storage = new BinaryStorageClient(url, token)
+    this.storage = new WritableStorageCatalog(
+      { baseUrl: url, tokenProvider: token },
+      WritableStorage
+    )
   }
 
   async find(videoId: number): Promise<number | null> {

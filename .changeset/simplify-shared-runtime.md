@@ -3,7 +3,6 @@
 '@inkcre/ext-dev-utils': patch
 '@inkcre/web': patch
 '@inkcre/webext': patch
-'@inkcre/web-collection': patch
 '@inkcre/ext-bilibili': minor
 '@inkcre/ext-caldav': minor
 '@inkcre/ext-github': patch

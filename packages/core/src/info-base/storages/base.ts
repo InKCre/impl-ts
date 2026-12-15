@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Z } from 'zod-class'
 import { DBAPIClient } from '../../base/db-api'
 import type { RelationRow } from '../../database'
+import { readStorageRecord } from './catalog'
 
 export type StorageTypeRef = string
 export const StorageTypeRefZ = z.string()
@@ -65,9 +66,7 @@ export class Storage<RawContentT = unknown> {
   }
 
   static async get<RawContentT = unknown>(id: StorageRef): Promise<Storage<RawContentT>> {
-    const storageRecord = Storage.fromRow(
-      (await this.dbApi.from().select().eq('id', id).single()).data
-    )
+    const storageRecord = Storage.fromRow(await readStorageRecord(this.dbApi, id))
     const Handler = Storage.getHandler(storageRecord.type)
     if (!Handler) {
       throw new Error(`No handler registered for storage type: ${storageRecord.type}`)

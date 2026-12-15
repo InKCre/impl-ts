@@ -16,11 +16,7 @@
   ],
   "overrides": [
     {
-      "files": [
-        "packages/core/src/**/*.ts",
-        "packages/web-collection/src/**/*.ts",
-        "apps/webext/**/*.{ts,vue}"
-      ],
+      "files": ["packages/core/src/**/*.ts", "apps/webext/**/*.{ts,vue}"],
       "rules": { "typescript/no-unnecessary-type-assertion": "error" }
     },
     {

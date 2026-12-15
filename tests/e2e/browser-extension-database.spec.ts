@@ -4,13 +4,13 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { SignJWT } from 'jose'
-import { WebMaterialClient } from '../../packages/web-collection/src/material'
+import { WebMaterialClient } from '../../apps/webext/logic/collection/material'
 import {
   textPart,
   contentPart,
   WEB_MATERIAL_RESOLVER,
   WEB_RECORD_RESOLVER,
-} from '../../packages/web-collection/src/index'
+} from '../../apps/webext/logic/collection/schema'
 import {
   Block,
   DBAPIClient,

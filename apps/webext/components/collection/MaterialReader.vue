@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { InkButton, InkContentReader } from '@inkcre/ui-web'
-import { decodeBytes, partRole, partFormat, type MaterialRead } from '@inkcre/web-collection'
+import { decodeBytes, partRole, partFormat, type MaterialRead } from '../../logic/collection/schema'
 const props = defineProps<{ material: MaterialRead }>()
 const body = computed(() => props.material.parts.find((part) => partRole(part) === 'body'))
 const format = computed(() => (body.value ? partFormat(body.value) : null))

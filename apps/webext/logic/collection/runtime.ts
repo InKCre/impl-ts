@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { MetaConfigSchema, readConnectionSettings } from '@inkcre/core'
 import { browser, type Browser } from 'wxt/browser'
-import { contentPart, type SubmitMaterial } from '@inkcre/web-collection'
+import { contentPart, type SubmitMaterial } from './schema'
 import { PageCaptureSchema, type PageCapture } from './capture'
 import { refreshPeer, peerErrors, databaseURL, materialClient } from './database'
 import { fetchMaterial } from './fetch'

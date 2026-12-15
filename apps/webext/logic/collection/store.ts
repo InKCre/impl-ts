@@ -4,7 +4,7 @@ import {
   SubmitMaterialSchema,
   validateSubmission,
   type SubmitMaterial,
-} from '@inkcre/web-collection'
+} from './schema'
 import type { ImportRun } from './imports'
 
 export const ConnectionSchema = z.object({
