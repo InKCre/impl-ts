@@ -1,5 +1,5 @@
 import { APIError, MetaConfigSchema, WebPeerRuntime, signDatabaseToken } from '@inkcre/core'
-import { WebMaterialClient } from '@inkcre/web-collection/client'
+import { WebMaterialClient } from './material'
 import { browser } from 'wxt/browser'
 import { siteMatchPattern } from './permissions'
 import { settings, type Connection } from './store'
