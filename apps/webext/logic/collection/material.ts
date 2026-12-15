@@ -1,11 +1,11 @@
 import {
   APIError,
   DBAPIClient,
-  type WritableStorage,
+  WritableStorage,
   type DatabaseTokenProvider,
   type RelationRow,
 } from '@inkcre/core'
-import { BinaryStorageClient } from './binary-storage'
+import { WritableStorageCatalog } from '@inkcre/core/sdk'
 import {
   WEB_RECORD_RESOLVER,
   WEB_MATERIAL_RESOLVER,
@@ -22,7 +22,7 @@ import {
   type MaterialReceipt,
   type MaterialRead,
   type MaterialPart,
-} from './index'
+} from './schema'
 import {
   CAPTURE,
   linkPrefix,
@@ -55,16 +55,15 @@ function unique(edges: Edge[]) {
 export class WebMaterialClient {
   readonly blocks: DBAPIClient<'blocks'>
   readonly relations: DBAPIClient<'relations'>
-  private readonly binaryStorage: BinaryStorageClient
+  private readonly storages: WritableStorageCatalog
 
   constructor(url: string, token: DatabaseTokenProvider) {
     this.blocks = new DBAPIClient('blocks', undefined, 'inkcre', url, token)
     this.relations = new DBAPIClient('relations', undefined, 'inkcre', url, token)
-    this.binaryStorage = new BinaryStorageClient(url, token)
-  }
-
-  async storage(id = -4): Promise<WritableStorage<Uint8Array>> {
-    return this.binaryStorage.openStorage(id)
+    this.storages = new WritableStorageCatalog(
+      { baseUrl: url, tokenProvider: token },
+      WritableStorage
+    )
   }
 
   private async key(command: SubmitMaterial): Promise<string> {
@@ -136,14 +135,12 @@ export class WebMaterialClient {
     if (id !== undefined && command.mode === 'fixed') return id
     const format = partFormat(part)
     const bytes = decodeBytes(part.base64)
-    const storage =
-      format === 'pdf'
-        ? (await this.binaryStorage.openWriteTarget(command.storage_id ?? -4)).storage
-        : null
-    const content = storage
-      ? await storage.createRawContent(bytes)
+    const target =
+      format === 'pdf' ? await this.storages.openWriteTarget(command.storage_id ?? -4) : null
+    const content = target
+      ? await target.storage.createRawContent(bytes)
       : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    const values = { content, storage: storage?.id ?? null, resolver: CONTENT_RESOLVERS[format] }
+    const values = { content, storage: target?.id ?? null, resolver: CONTENT_RESOLVERS[format] }
     const saved =
       id === undefined
         ? await this.blocks.insert(values).select('id').single()
@@ -346,7 +343,7 @@ export class WebMaterialClient {
       const bytes =
         part.storage === null
           ? new TextEncoder().encode(part.content)
-          : await (await this.storage(part.storage)).getRawContent(part)
+          : await this.storages.getRawContent(part)
       result.part_ids[role] = part.id
       result.parts.push({
         id: part.id,

@@ -37,12 +37,6 @@ const workspaces = [
     buildExemption: 'source-only Vue support package; consuming Vite applications own output',
   },
   {
-    path: 'packages/web-collection',
-    name: '@inkcre/web-collection',
-    requiredScripts: ['type-check'],
-    buildExemption: 'source-only browser material contract; consuming peers own output',
-  },
-  {
     path: 'apps/web',
     name: '@inkcre/web',
     requiredScripts: ['build', 'dev', 'type-check'],

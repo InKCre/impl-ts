@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { browser } from 'wxt/browser'
 import { InkButton, InkDropdown, InkForm, InkInput, InkSwitch, InkTextarea } from '@inkcre/ui-web'
-import type { MaterialRead } from '@inkcre/web-collection'
+import type { MaterialRead } from '../../logic/collection/schema'
 import MaterialReader from '~/components/collection/MaterialReader.vue'
 import BrowserAutomationSettings from '~/components/BrowserAutomationSettings.vue'
 import logo from '@inkcre/ui-web/logo/svg/original-transparent/inkcre-original-transparent-32.svg?url'

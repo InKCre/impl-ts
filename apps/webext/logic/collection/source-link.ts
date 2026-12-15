@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MaterialMetadataSchema, SourceRecordSchema, type SubmitMaterial } from './index'
+import { MaterialMetadataSchema, SourceRecordSchema, type SubmitMaterial } from './schema'
 
 export const CAPTURE = 'extensions.web-collection.capture.'
 const CaptureSchema = z.object({
