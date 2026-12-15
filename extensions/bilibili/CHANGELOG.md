@@ -1,5 +1,14 @@
 # Bilibili Extension
 
+## 0.4.2
+
+### Patch Changes
+
+- b661a7f: WebExt 直接维护网页采集、正文提取和历史材料读取。PDF 与 B 站封面使用 Core SDK 提供的按连接选择可写存储和存储池成员的能力，旧材料沿用原存储地址。
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
 ## 0.4.1
 
 ### Patch Changes
