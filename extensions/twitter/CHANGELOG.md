@@ -1,5 +1,12 @@
 # @inkcre/ext-twitter
 
+## 0.6.5
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+
 ## 0.6.4
 
 ### Patch Changes

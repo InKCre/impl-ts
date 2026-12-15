@@ -1,5 +1,13 @@
 # @inkcre/client-web
 
+## 0.3.4
+
+### Patch Changes
+
+- 641cf6c: Web 列表和图检索按阅读目标加载完整资料，命中证据只传输块编号和解释器标识，并保留摘要、排序及打开入口。兼容仍返回完整证据或仅支持逐块检索的 Peer。Core SDK 新增可选的精简检索，原有检索继续返回完整证据。
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+
 ## 0.3.3
 
 ### Patch Changes

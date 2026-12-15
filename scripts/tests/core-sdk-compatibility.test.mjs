@@ -197,7 +197,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
   const calls = []
   let response = { groups: [group] }
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    calls.push([url.pathname, JSON.parse(init.body)])
+    calls.push([url.pathname + url.search, JSON.parse(init.body)])
     if (!response) throw new Error('unknown outcome')
     return Response.json(response)
   })
@@ -209,32 +209,92 @@ void test('target discovery performs one search, preserves ordered evidence and 
   assert.equal(result.label, group.label)
   assert.equal(result.readable, false)
   assert.equal(result.excerpt, 'Hit 8')
+  assert.equal(result.matches[0].block instanceof Block, true)
+  assert.equal(result.matches[0].block.content, 'raw')
   assert.deepEqual(
     result.matches.map(({ block }) => block.id),
     [8, 2]
   )
-  assert.deepEqual(calls, [['/lexical.targets.v1', { query: 'Hit', limit: 2 }]])
+
+  const compactMatches = matches.map(({ block: { id, resolver }, ...evidence }) => ({
+    ...evidence,
+    block: { id, resolver },
+  }))
+  // A Peer that ignores compact still has the same search and reading targets.
+  const [oldPeer] = await presentRecallGroups(
+    await LexicalRetrievalManager.retrieveCompactRecall(request, peer)
+  )
+  assert.equal(oldPeer.block.id, group.block.id)
+  assert.equal(oldPeer.readable, false)
+  assert.deepEqual(oldPeer.matches, compactMatches)
+
+  class Reader extends Resolver {
+    static type = 'example.reader'
+    static previewRenderer = { render: () => null }
+    static solvedContentRenderer = this.previewRenderer
+    async getRecallTarget(match) {
+      assert.equal(this.block instanceof Block, true)
+      assert.deepEqual(match, compactMatches[0])
+      return {
+        block: this.block,
+        label: this.block.content,
+        description: '',
+        excerpt: match.excerpt,
+      }
+    }
+  }
+  Resolver.register(Reader.type, Reader)
+  try {
+    response = {
+      groups: [
+        {
+          ...group,
+          block: { ...group.block, resolver: Reader.type, content: 'Full reading target' },
+          matches: compactMatches,
+        },
+      ],
+    }
+    const [modernPeer] = await presentRecallGroups(
+      await LexicalRetrievalManager.retrieveCompactRecall(request, peer)
+    )
+    assert.equal(modernPeer.label, 'Full reading target')
+    assert.equal(modernPeer.readable, true)
+    assert.deepEqual(modernPeer.matches, compactMatches)
+  } finally {
+    Resolver.unregister(Reader.type, Reader)
+  }
+  assert.deepEqual(calls, [
+    ['/lexical.targets.v1', { query: 'Hit', limit: 2 }],
+    ['/lexical.targets.v1?compact=true', { query: 'Hit', limit: 2 }],
+    ['/lexical.targets.v1?compact=true', { query: 'Hit', limit: 2 }],
+  ])
+
   response = { groups: [{ ...group, matches: [] }] }
   await assert.rejects(
-    LexicalRetrievalManager.retrieveRecall(request, peer),
+    LexicalRetrievalManager.retrieveCompactRecall(request, peer),
     LexicalRetrievalDelegationError
   )
   response = null
-  await assert.rejects(LexicalRetrievalManager.retrieveRecall(request, peer), PeerOutcomeUnknown)
-  assert.equal(calls.length, 3)
+  await assert.rejects(
+    LexicalRetrievalManager.retrieveCompactRecall(request, peer),
+    PeerOutcomeUnknown
+  )
+  assert.equal(calls.length, 5)
   response = { matches }
   // Path selection always addresses the raw Block interface, even on a modern Peer.
-  await LexicalRetrievalManager.retrieve(request, peer)
+  const path = await LexicalRetrievalManager.retrieve(request, peer)
+  assert.equal(path.matches[0].block instanceof Block, true)
   capabilities.pop()
   const legacy = await presentRecallGroups(
-    await LexicalRetrievalManager.retrieveRecall(request, peer)
+    await LexicalRetrievalManager.retrieveCompactRecall(request, peer)
   )
   assert.deepEqual(
     legacy.map(({ block }) => block.id),
     [8, 2]
   )
+  assert.equal(legacy[0].matches[0].block instanceof Block, true)
   assert.deepEqual(
-    calls.slice(3).map(([path]) => path),
+    calls.slice(5).map(([path]) => path),
     ['/lexical.v1', '/lexical.v1']
   )
 })
