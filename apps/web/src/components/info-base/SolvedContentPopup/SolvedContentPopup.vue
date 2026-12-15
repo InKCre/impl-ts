@@ -12,7 +12,7 @@ import {
   UnknownResolverError,
 } from '@inkcre/core'
 
-import { extensionHostRestoreState } from '@/core'
+import { extensionHostRestoreState, startExtensionHost } from '@/core'
 import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
 import type { SolvedContentPopupProps } from './SolvedContentPopup'
 
@@ -21,14 +21,13 @@ const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
-const status = ref<'loading' | 'success' | 'missing' | 'error'>('loading')
+const status = ref<'loading' | 'restoring' | 'success' | 'missing' | 'error'>('loading')
 const resolver = shallowRef<Resolver | null>(null)
 const solvedContent = shallowRef<unknown>(null)
 const error = shallowRef<Error | null>(null)
 const relatedContent = shallowRef<Relation[]>([])
 const relatedContentFailed = ref(false)
 let generation = 0
-let lookupBeforeRestore = false
 
 async function loadRelatedContent(block: BlockRef, current: number): Promise<void> {
   try {
@@ -53,7 +52,6 @@ async function load(refresh = false): Promise<void> {
   relatedContent.value = []
   relatedContentFailed.value = false
   status.value = 'loading'
-  lookupBeforeRestore = false
   await previous?.dispose()
 
   let next: Resolver | null = null
@@ -64,8 +62,23 @@ async function load(refresh = false): Promise<void> {
       status.value = 'missing'
       return
     }
-    lookupBeforeRestore = ['idle', 'restoring'].includes(extensionHostRestoreState.value)
-    const resolverClass = Resolver.getClass(block.resolver)
+    let resolverClass
+    try {
+      resolverClass = Resolver.getClass(block.resolver)
+    } catch (cause) {
+      if (
+        !(cause instanceof UnknownResolverError) ||
+        !['idle', 'restoring'].includes(extensionHostRestoreState.value)
+      )
+        throw cause
+
+      status.value = 'restoring'
+      // Another extension may have failed while this resolver became available.
+      await startExtensionHost().catch(() => {})
+      if (current !== generation) return
+      resolverClass = Resolver.getClass(block.resolver)
+      status.value = 'loading'
+    }
     next = new resolverClass(block)
     const solved = await next.getSolvedContent({ refresh, materializeMissing: false })
     if (current !== generation) {
@@ -91,15 +104,6 @@ watch(
   () => void load(),
   { immediate: true }
 )
-watch([extensionHostRestoreState, error], ([state, cause]) => {
-  if (
-    ['restored', 'failed'].includes(state) &&
-    lookupBeforeRestore &&
-    cause instanceof UnknownResolverError
-  ) {
-    void load()
-  }
-})
 onUnmounted(() => {
   generation += 1
   void resolver.value?.dispose()
@@ -134,7 +138,7 @@ function onOpenChange(value: boolean): void {
             :aria-label="t('common.refresh')"
             theme="subtle"
             type="square"
-            :disabled="status === 'loading'"
+            :disabled="status === 'loading' || status === 'restoring'"
             @click="load(true)"
           />
           <InkButton
@@ -147,12 +151,27 @@ function onOpenChange(value: boolean): void {
         </div>
       </header>
 
-      <div v-if="status === 'loading'" class="solved-content-popup__state"><InkLoading /></div>
+      <div
+        v-if="status === 'loading' || status === 'restoring'"
+        class="solved-content-popup__state"
+      >
+        <InkLoading
+          :label="
+            status === 'restoring'
+              ? t('infoBase.solvedContent.loadingExtension')
+              : t('infoBase.solvedContent.loadingContent')
+          "
+        />
+      </div>
       <div v-else-if="status === 'missing'" class="solved-content-popup__state">
         {{ t('infoBase.solvedContent.missing', { block: props.block }) }}
       </div>
       <div v-else-if="status === 'error'" class="solved-content-popup__state">
-        {{ error?.message }}
+        {{
+          error instanceof UnknownResolverError
+            ? t('infoBase.solvedContent.unavailable', { resolver: error.resolverId })
+            : error?.message
+        }}
       </div>
       <template v-else-if="resolver">
         <SolvedContentRenderer

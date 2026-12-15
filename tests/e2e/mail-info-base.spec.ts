@@ -137,9 +137,9 @@ test('Mail is used through the generic InfoBase navigation host', async ({ page 
   })
   try {
     await page.goto(`/info-base/graph/blocks/${graph.email}/content`)
-    await expect(page.locator('.solved-content-popup')).toContainText(
-      'Unknown resolver ID: extensions.mail.email.v1'
-    )
+    const popup = page.locator('.solved-content-popup')
+    await expect(popup.getByRole('status', { name: 'Loading extension…' })).toBeVisible()
+    await expect(popup).not.toContainText('Unknown resolver ID')
     releaseNativeModule()
     await expect(
       page.getByRole('heading', {
