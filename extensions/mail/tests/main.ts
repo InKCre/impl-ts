@@ -98,6 +98,7 @@ block(17, 'extensions.mail.newsletter_html.v1', '<h1>Orphan body</h1>')
 block(18, 'uninstalled.type.v1', 'Unknown decoder')
 
 const ordinary = new URLSearchParams(location.search).get('ordinary')
+const recallMode = new URLSearchParams(location.search).get('recall')
 if (ordinary) {
   block(
     31,
@@ -122,7 +123,21 @@ if (archive === 'long') {
   )
 }
 
+const headers = new URLSearchParams(location.search).has('headers')
+if (headers) {
+  for (const index of [10, 2]) {
+    block(40 + index, 'extensions.mail.email.v1', JSON.stringify({ subject: 'Reference ' + index }))
+    block(
+      60 + index,
+      'extensions.mail.email_address.v1',
+      JSON.stringify({ address: index + '@example.org' })
+    )
+  }
+}
+const embedded = new URLSearchParams(location.search).has('embedded')
+if (embedded) block(77, 'extensions.mail.mime_part.v1', JSON.stringify({ media_type: 'image/png' }))
 const flags = new URLSearchParams(location.search).has('flags')
+const partialFlags = new URLSearchParams(location.search).get('flags') === 'partial'
 if (flags) {
   for (const [index, name] of ['INBOX', 'Archive', 'Legacy', 'Cleared'].entries()) {
     block(21 + index, 'extensions.mail.mailbox.v1', JSON.stringify({ name }))
@@ -132,6 +147,21 @@ if (flags) {
 }
 block(30, 'extensions.mail.email.v1', JSON.stringify({ message_id: 'fallback@example.org' }))
 const relations = [
+  ...(headers
+    ? [10, 2].flatMap((order) => [
+        { from_: 2, to_: 40 + order, content: 'reference:' + order },
+        { from_: 2, to_: 60 + order, content: JSON.stringify({ role: 'from', order }) },
+      ])
+    : []),
+  ...(embedded
+    ? [
+        { from_: 2, to_: 77, content: JSON.stringify({ role: 'inline', part_id: '7' }) },
+        { from_: 11, to_: 77, content: JSON.stringify({ type: 'embeds', reference: 'cid:logo' }) },
+      ]
+    : []),
+  ...(archive === 'paged'
+    ? Array.from({ length: 100 }, () => ({ from_: 5, to_: 4, content: 'publishes' }))
+    : []),
   ...(flags
     ? [
         ...[
@@ -145,6 +175,7 @@ const relations = [
           content: JSON.stringify({ type: 'contains', uid_validity: 3, uid: 1, flags }),
         })),
         { from_: 23, to_: 25, content: 'has' },
+        ...(partialFlags ? [{ from_: 24, to_: 25, content: 'has' }] : []),
         { from_: 25, to_: 2, content: 'tags' },
         { from_: 24, to_: 26, content: 'has' },
         { from_: 26, to_: 2, content: 'tags' },
@@ -202,8 +233,26 @@ Block.dbApi.from = (() => ({
   }),
 })) as typeof Block.dbApi.from
 Relation.getByBlock = async (id) => {
+  if (id === 11 || id === 15) throw new Error('Unexpected per-body relation read')
   if (id === 30) throw new Error('Email lexical projection read its neighbors')
   return archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
+}
+let pages = 0
+Relation.getEndpointPage = async ({ blockIds, endpoint, contents, cursor, limit }) => {
+  const ids = new Set(blockIds)
+  document.body.dataset.pages = String(++pages)
+  const allowed = new Set(contents)
+  return archive === 'empty'
+    ? []
+    : relations
+        .filter(
+          (row) =>
+            ids.has(row[endpoint]) &&
+            (!allowed.size || allowed.has(row.content)) &&
+            (cursor === undefined || row.id < cursor)
+        )
+        .reverse()
+        .slice(0, limit)
 }
 let relationReads = 0
 Relation.dbApi.from = (() => {
@@ -216,20 +265,31 @@ Relation.dbApi.from = (() => {
       return query
     },
     in: (column: keyof Relation, values: unknown[]) => {
-      if (ordinary === 'offline') throw new Error('Relationship service unavailable')
+      if (ordinary === 'offline' || recallMode === 'offline')
+        throw new Error('Relationship service unavailable')
       rows = rows.filter((row) => values.includes(row[column]))
       return query
     },
     // oxlint-disable-next-line unicorn/no-thenable
     then: (resolve: (value: unknown) => unknown) =>
-      resolve({ data: rows, count: rows.length + Number(ordinary === 'truncated'), error: null }),
+      resolve({
+        data: recallMode === 'partial' || partialFlags ? rows.slice(0, 1) : rows,
+        count: rows.length + Number(ordinary === 'truncated'),
+        error: null,
+      }),
   }
   return query
 }) as typeof Relation.dbApi.from
 
-if (new URLSearchParams(location.search).has('recall')) {
+if (recallMode !== null) {
   const ids =
-    ordinary === 'html' ? [33] : ordinary ? [33, 32, 31, 34, 35] : [11, 2, 10, 4, 16, 17, 18, 15]
+    recallMode === 'partial' || recallMode === 'offline'
+      ? [16]
+      : ordinary === 'html'
+        ? [33]
+        : ordinary
+          ? [33, 32, 31, 34, 35]
+          : [11, 2, 10, 4, 16, 17, 18, 15]
   const matches: LexicalRetrievalMatch[] = ids.map((id, index) => ({
     block: blocks.get(id)!,
     label: `Raw ${id}`,
@@ -238,6 +298,16 @@ if (new URLSearchParams(location.search).has('recall')) {
     rank: 10 - index,
   }))
   const grouped = new URLSearchParams(location.search).has('targets')
+  if (recallMode === 'direct') {
+    const direct = await Promise.all(
+      [matches[0]!, matches[2]!, matches[4]!].map(
+        async (match) =>
+          (await (await ResolverCache.getResolver(match.block)).getRecallTarget(match))?.block.id ??
+          null
+      )
+    )
+    document.body.dataset.direct = JSON.stringify(direct)
+  }
   const recall = grouped
     ? presentRecallGroups({
         groups: [
@@ -294,6 +364,14 @@ watch(
     const target = blocks.get(route.block)!
     const resolver = await ResolverCache.getResolver(target)
     const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
+    if (
+      embedded &&
+      solvedContent &&
+      typeof solvedContent === 'object' &&
+      'embedded' in solvedContent
+    ) {
+      document.body.dataset.embedded = JSON.stringify(solvedContent.embedded)
+    }
     const renderer = (
       resolver.constructor as {
         solvedContentRenderer: Parameters<typeof markRaw>[0]

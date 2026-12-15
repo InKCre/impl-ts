@@ -193,10 +193,13 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
 
   abstract getText(options?: ProjectionOptions): Promise<string | null>
 
-  /** With Peer-selected targets, evidence Blocks carry only their identity. */
+  /** Peer targets keep their selected owners and may carry identity-only evidence.
+   * Local batches pass their reading candidates separately so older readers can still
+   * distinguish local evidence from Peer-selected groups. */
   async getRecallTarget(
     _match: LexicalRecallMatch,
-    _targets?: readonly Block[]
+    _targets?: readonly Block[],
+    _localTargets?: readonly Block[]
   ): Promise<RecallTarget | null> {
     return null
   }

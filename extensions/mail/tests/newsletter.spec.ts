@@ -143,11 +143,13 @@ test('recall groups one email while preserving ambiguous, orphan and unavailable
 }) => {
   await page.goto('/?recall')
   const result = page.locator('#recall-result')
-  await expect(result).toBeVisible()
+  await expect(result).toHaveAttribute('data-relation-reads', '2')
   const groups = JSON.parse((await result.textContent())!)
   expect(groups.map((group: { id: number }) => group.id)).toEqual([2, 4, 16, 17, 18])
   expect(groups[1].evidence.map((match: { id: number }) => match.id)).toEqual([4, 15])
   expect(groups[0].label).toBe('Weekly research')
+  expect(groups[0].description).toContain('Research Weekly')
+  expect(groups[1].description).toContain('Research Weekly')
   expect(groups[0].readable).toBe(true)
   expect(groups[0].excerpt).toBe('Article 11 tracker.invalid')
   expect(groups[0].evidence.map((match: { id: number }) => match.id)).toEqual([11, 2, 10])
@@ -160,6 +162,22 @@ test('recall groups one email while preserving ambiguous, orphan and unavailable
     )
   ).toBe(true)
   expect(groups.slice(2).every((group: { readable: boolean }) => !group.readable)).toBe(true)
+})
+
+test('an incomplete owner lookup never hides a shared newsletter body', async ({ page }) => {
+  for (const mode of ['partial', 'offline']) {
+    await page.goto('/?recall=' + mode)
+    const result = page.locator('#recall-result')
+    await expect(result).toHaveAttribute('data-relation-reads', '1')
+    expect(JSON.parse((await result.textContent())!)).toMatchObject([
+      { id: 16, readable: false, evidence: [{ id: 16, unchanged: true }] },
+    ])
+  }
+})
+
+test('direct newsletter readers still resolve only unique owners', async ({ page }) => {
+  await page.goto('/?recall=direct')
+  await expect(page.locator('body')).toHaveAttribute('data-direct', '[2,2,null]')
 })
 
 test('lexical text excludes derived links while reading and default projections retain them', async ({
@@ -239,6 +257,31 @@ test('desktop outline scrolls the reader, restores position and retains script i
   await expect(outline).toBeVisible()
 })
 
+test('partial header replays respect numeric order and skip unrelated body reads', async ({
+  page,
+}) => {
+  await page.goto('/?headers')
+  await expect(page.locator('.content-email__sender')).toHaveText('2@example.org, 10@example.org')
+  await page.getByText('Related messages · 2').click()
+  await expect(page.locator('.content-email__message-link')).toHaveText([
+    'Reference 2',
+    'Reference 10',
+  ])
+  await expect(page.locator('body')).not.toHaveAttribute('data-pages')
+  await page.goto('/?embedded')
+  await expect(page.locator('body')).toHaveAttribute('data-embedded', /cid:logo/)
+  await expect(page.locator('body')).toHaveAttribute('data-pages', '1')
+})
+
+test('publication history spans pages and retains deliveries from both sources', async ({
+  page,
+}) => {
+  await page.goto('/?archive=paged')
+  await expect(page.getByRole('listitem')).toHaveCount(2)
+  await expect(page.locator('body')).toHaveAttribute('data-pages', '2')
+  await expect(page.getByText('2 份投递副本')).toBeVisible()
+})
+
 test('message details keep flags scoped to the mailbox, including legacy tags', async ({
   page,
 }) => {
@@ -256,6 +299,10 @@ test('message details keep flags scoped to the mailbox, including legacy tags', 
     'The message has been read.'
   )
   await expect(details).not.toContainText('StaleKeyword')
+  await page.goto('/?flags=partial')
+  await page.getByText('Message details', { exact: true }).click()
+  await expect(details.locator('dd > div')).not.toContainText(['Legacy · OldKeyword'])
+  await expect(details).toContainText('OldKeyword')
 })
 
 test('ordinary mail opens once with all original evidence, including a rich-only hit', async ({

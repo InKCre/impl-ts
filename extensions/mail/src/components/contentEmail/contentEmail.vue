@@ -24,9 +24,7 @@ watch(
 
 const participants = computed(() => {
   const grouped = new Map<string, SolvedEmail['participants']>()
-  for (const participant of [...email.value.participants].sort(
-    (left, right) => left.relation.order - right.relation.order
-  )) {
+  for (const participant of email.value.participants) {
     const { role } = participant.relation
     const values = grouped.get(role) ?? []
     values.push(participant)
