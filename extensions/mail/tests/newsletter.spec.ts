@@ -178,6 +178,8 @@ test('an incomplete owner lookup never hides a shared newsletter body', async ({
 test('direct newsletter readers still resolve only unique owners', async ({ page }) => {
   await page.goto('/?recall=direct')
   await expect(page.locator('body')).toHaveAttribute('data-direct', '[2,2,null]')
+  await page.goto('/?recall=direct-offline')
+  await expect(page.locator('body')).toHaveAttribute('data-direct', '[null,null,null]')
 })
 
 test('lexical text excludes derived links while reading and default projections retain them', async ({

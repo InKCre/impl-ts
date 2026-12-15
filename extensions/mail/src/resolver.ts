@@ -389,8 +389,11 @@ abstract class NewsletterBodyResolver extends Resolver<string, string> {
   ): Promise<RecallTarget | null> {
     // A batch already resolved ownership, including ambiguous and unavailable results.
     if (targets || localTargets) return null
-    const owners = await EmailResolver.findRecallOwners([this])
-    const email = owners.get(this.block.id)
+    const owners = await EmailResolver.findRecallOwners([this]).catch((error: unknown) => {
+      console.warn('[Mail] Newsletter owner unavailable', error)
+      return null
+    })
+    const email = owners?.get(this.block.id)
     return email ? emailRecallTarget(email, match) : null
   }
 }

@@ -265,7 +265,7 @@ Relation.dbApi.from = (() => {
       return query
     },
     in: (column: keyof Relation, values: unknown[]) => {
-      if (ordinary === 'offline' || recallMode === 'offline')
+      if (ordinary === 'offline' || recallMode?.endsWith('offline'))
         throw new Error('Relationship service unavailable')
       rows = rows.filter((row) => values.includes(row[column]))
       return query
@@ -298,7 +298,7 @@ if (recallMode !== null) {
     rank: 10 - index,
   }))
   const grouped = new URLSearchParams(location.search).has('targets')
-  if (recallMode === 'direct') {
+  if (recallMode.startsWith('direct')) {
     const direct = await Promise.all(
       [matches[0]!, matches[2]!, matches[4]!].map(
         async (match) =>
