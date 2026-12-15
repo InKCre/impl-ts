@@ -131,7 +131,6 @@ try {
   })
   await cp(join(root, 'apps/webext/.output/chrome-mv3'), extension, { recursive: true })
   const manifest = JSON.parse(await readFile(join(extension, 'manifest.json'), 'utf8'))
-  // This isolated fixture pregrants only its synthetic host. Native permission UX is separate evidence.
   manifest.host_permissions = ['http://127.0.0.1/*']
   manifest.background.service_worker = 'automation-fixture-background.js'
   manifest.background.type = 'module'
@@ -167,8 +166,6 @@ throw new Error('Web fixture timed out');
     executable,
     [
       '--headless=new',
-      // Hosted Linux CI disallows Chromium's user-namespace sandbox. This browser
-      // uses a disposable profile and serves only this fixture's synthetic pages.
       ...(process.platform === 'linux' && process.env.CI ? ['--no-sandbox'] : []),
       '--no-first-run',
       '--no-default-browser-check',
@@ -220,6 +217,5 @@ throw new Error('Web fixture timed out');
     if (browserProcess.exitCode === null) browserProcess.kill('SIGKILL')
   }
   for (const server of servers) server.close()
-  // Chromium helpers can still flush the disposable profile after the main process exits.
   await rm(temporary, { recursive: true, force: true, maxRetries: 5 })
 }

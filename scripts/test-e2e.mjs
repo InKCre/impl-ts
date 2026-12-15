@@ -74,9 +74,7 @@ async function waitForWeb(url) {
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(1000) })
       if (response.ok) return
-    } catch {
-      // Vite preview is still starting.
-    }
+    } catch {}
     await new Promise((resolve) => setTimeout(resolve, 250))
   }
   throw new Error(`built web artifact did not become ready at ${url}`)
@@ -117,7 +115,6 @@ await withE2eDatabase('web', async (state, jwtSecret) => {
       'pnpm',
       ['exec', 'playwright', 'test', '--project', 'web-database', ...process.argv.slice(2)],
       {
-        // Playwright owns its suite deadline so reporters and teardown can finish.
         timeout: 0,
         env: {
           ...process.env,

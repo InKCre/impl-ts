@@ -1,4 +1,3 @@
-/** Preserve facts explicitly present in loaded Discourse posts. */
 export function discourseHTML(document: Document): string | null {
   const generator = document.querySelector('meta[name="generator"]')?.getAttribute('content')
   if (!generator || !/^Discourse(?:\s|$)/i.test(generator)) return null
@@ -33,7 +32,6 @@ export function discourseHTML(document: Document): string | null {
     label.textContent = heading
     article.append(label, body.cloneNode(true))
     const section = article.outerHTML
-    // Responsive copies may repeat a post; conflicting copies need the generic path.
     if (sections.has(number) && sections.get(number) !== section) return null
     sections.set(number, section)
   }

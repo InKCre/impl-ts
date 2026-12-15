@@ -52,7 +52,6 @@ export function projectName(instance) {
 }
 
 function localSecret(instance, purpose) {
-  // Keep existing browser credentials valid when this worktree's disposable database is rebuilt.
   return createHash('sha256').update(`inkcre-client-web/${instance}/${purpose}`).digest('hex')
 }
 

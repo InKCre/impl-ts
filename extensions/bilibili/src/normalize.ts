@@ -87,7 +87,6 @@ export function parseFolder(
   return {
     owner,
     folder: FolderSchema.parse({
-      // info.fid is the original folder number; info.id is the full media_id used by the site.
       id: nativeId(info.id),
       title: text(info.title),
       description: text(info.intro),
@@ -151,9 +150,7 @@ export function parseFavoritePage(
       if (value.upper != null) {
         try {
           uploader = parseUser(value.upper)
-        } catch {
-          /* A missing uploader must not discard an identified video. */
-        }
+        } catch {}
       }
       items.push({
         video: VideoSchema.parse({

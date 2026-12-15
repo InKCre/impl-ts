@@ -1,15 +1,7 @@
-/**
- * Twitter Extension Dev Entry Point
- *
- * This file is the entry point for development mode.
- * It bootstraps the extension in a standalone playground environment.
- */
-
 import { bootstrapExtension } from '@inkcre/ext-dev-utils'
 import Extension from './index'
 import App from './DevApp.vue'
 
-// Import design system styles
 import '@inkcre/ui-web/styles'
 
 void bootstrapExtension({

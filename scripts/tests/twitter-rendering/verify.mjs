@@ -2,7 +2,6 @@ import { chromium, expect } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-// Standalone candidate check: no test-runner configuration, shared database, or daily browser profile.
 const output = resolve(process.argv[2] || '.runtime/twitter-rendering')
 mkdirSync(output, { recursive: true })
 const browser = await chromium.launch({

@@ -165,7 +165,6 @@ async function ruminate(): Promise<void> {
 <style lang="scss" scoped src="./BlockInspectorPopup.scss" />
 
 <style lang="scss">
-/* Side panel styling - applied globally to override InkPopup */
 .info-base-side-panel {
   top: 0 !important;
   right: 0 !important;

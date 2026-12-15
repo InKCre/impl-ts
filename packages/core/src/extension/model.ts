@@ -36,7 +36,6 @@ export const ExtensionVersionSchema = z.string().refine(
 export const NativeDistributionSchema = z.string().min(1)
 export type NativeDistribution = z.infer<typeof NativeDistributionSchema>
 
-/** Shared identity and configuration; native versions belong to individual Peers. */
 export const InstalledExtensionSchema = z.object({
   name: ExtensionNameSchema,
   nickname: z.string().nullable(),
@@ -134,7 +133,6 @@ export class ExtensionModel implements InstalledExtension {
     const name = ExtensionNameSchema.parse(input.name)
     const existing = await this.get(name)
     if (existing) return existing
-    // A competing Peer can create the shared identity; never overwrite its configuration.
     const response = await this.#dbApi
       .from()
       .upsert(
@@ -178,7 +176,6 @@ export class ExtensionModel implements InstalledExtension {
   }
 }
 
-/** One exact native selection. Runtime facts are obtained from the hosting Peer. */
 export class ExtensionParticipationModel implements ExtensionParticipation {
   static readonly #dbApi = new DBAPIClient<'extensions'>('extensions')
 
@@ -224,7 +221,6 @@ export class ExtensionParticipationModel implements ExtensionParticipation {
     return row === null ? null : new ExtensionParticipationModel(row)
   }
 
-  /** Read a selection snapshot from the original connection, without creating a cross-connection mutator. */
   static async readForConnection(
     meta: MetaConfig,
     peerId: string,
@@ -381,12 +377,10 @@ function assertSuccess(response: { error?: { message: string } | null }, operati
     )
 }
 
-/** Setup UI contributed by one already-running Web Extension. */
 export interface ExtensionSetupContribution {
   component: Component
 }
 
-/** Default export exposed by a Web Extension's native Module Federation Remote. */
 export interface ExtensionModule {
   initialize?(): Promise<void>
   activate?(): Promise<void>

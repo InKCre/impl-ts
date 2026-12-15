@@ -1,7 +1,6 @@
 import { type PropType } from 'vue'
 import type { InstalledExtension, ExtensionParticipation, Peer } from '@inkcre/core'
 
-// --- Props ---
 export const extensionCardProps = {
   extension: { type: Object as PropType<InstalledExtension>, required: true },
   participations: { type: Array as PropType<ExtensionParticipation[]>, required: true },
@@ -11,7 +10,6 @@ export const extensionCardProps = {
   peerSelectionDisabled: { type: Boolean, default: false },
 } as const
 
-// --- Emits ---
 export const extensionCardEmits = {
   updated: (_extension: InstalledExtension) => true,
   participationChanged: () => true,

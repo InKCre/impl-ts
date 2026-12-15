@@ -57,7 +57,6 @@ async function runDeclaredTarget() {
     }
   }
 
-  // Browser settings belong to this origin; a source/package rename must not strand them.
   const routePrefix =
     target === 'web-ui' ? 'client-web-ui' : target === 'web' ? 'client-web' : 'webext'
   const name = `${routePrefix}-${instance}`

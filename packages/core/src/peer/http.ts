@@ -105,7 +105,6 @@ export class PeerHTTPOutbound {
         try {
           response = await this.fetcher(url, {
             method: this.parameters.method,
-            // A redirect could disclose deployment context beyond the configured Peer endpoint.
             ...(propagating ? { redirect: 'error' as const } : {}),
             headers,
             body,

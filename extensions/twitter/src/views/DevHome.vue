@@ -9,10 +9,6 @@
   </div>
 </template>
 
-<script setup lang="ts">
-// Dev home component for testing extension functionality
-</script>
-
 <style scoped lang="scss">
 @use '@inkcre/ui-web/styles/mixins' as *;
 .dev-home {

@@ -26,7 +26,6 @@ export async function preparePagesPreview(directory, { sourceRevision, buildId }
     if (typeof manifest.metaData?.publicPath !== 'string') {
       throw new Error(`Missing Module Federation publicPath: ${path}`)
     }
-    // The locked MF runtime resolves "auto" from the fetched manifest, not the moving PR alias.
     manifest.metaData.publicPath = 'auto'
     await writeFile(join(root, path), `${JSON.stringify(manifest, null, 2)}\n`)
 

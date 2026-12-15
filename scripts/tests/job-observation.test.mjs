@@ -178,7 +178,7 @@ void test('submission closes the saved draft and another Peer can read it when d
     form.jobKind.value = 'backfill'
     form.jobConfig.value = '{"limit":20}'
     await form.onCreateJob()
-    form.onCloseJob() // The native dialog close event can arrive after saving finishes.
+    form.onCloseJob()
     assert.equal(form.newJobOpen.value, false)
     assert.equal(form.jobConfig.value, '{}')
     assert.equal(form.jobError.value, '')

@@ -93,9 +93,7 @@ try {
 try {
   await access(`${coreRoot}/dist/index.cjs`)
   errors.push('unexpected CommonJS output: packages/core/dist/index.cjs')
-} catch {
-  // ESM-only is the intended package contract.
-}
+} catch {}
 
 async function builtFiles(directory) {
   const entries = await readdir(directory, { withFileTypes: true })
@@ -129,9 +127,7 @@ const webextDist = `${repoRoot}/apps/webext/.output/chrome-mv3`
 try {
   await access(`${webDist}/_worker.js`)
   errors.push('unexpected Worker output: apps/web/dist/_worker.js')
-} catch {
-  // The web application is a static Pages artifact.
-}
+} catch {}
 
 for (const [label, directory] of [
   ['static web', webDist],

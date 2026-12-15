@@ -150,8 +150,6 @@ export class JobManager {
     if (!this.accepting || !prepared) return false
     const claimed = await this.claim(candidate)
     if (!claimed) return false
-    // stopWorker may have run while claim was in flight. Do not start a handler
-    // after its Extension resources have been disposed.
     if (!this.accepting || claimed.abort_requested) {
       await this.observeExecution(claimed, () => this.close(claimed, JobStatus.ABORTED))
       return true
@@ -214,8 +212,6 @@ export class JobManager {
       claimed.timeout_seconds * 1000
     )
     try {
-      // An abort signal is only a request. Await actual handler settlement;
-      // Promise.race would report closure while side effects were still running.
       await handler.handle(claimed, parameters, controller.signal)
       await this.close(
         claimed,
@@ -284,7 +280,6 @@ export class JobManager {
     this.abortWatcher = null
     const active = [...this.active.values()]
     for (const execution of active) execution.controller.abort(JobStatus.ABORTED)
-    // Admission can still be reading or claiming a Job; drain it before changing its connection.
     await Promise.allSettled(this.admissions.values())
   }
 }

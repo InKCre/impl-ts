@@ -1,10 +1,6 @@
 import type { ConfigAdapterWithWrite } from './types'
 import { CONFIG_STORAGE_KEY } from './types'
 
-/**
- * localStorage config adapter, compatible with zod-config.
- * Stores configuration in browser's localStorage.
- */
 export const localStorageAdapter: ConfigAdapterWithWrite = {
   name: 'localStorage',
   read: async () => {
@@ -55,8 +51,6 @@ export function createWebextAdapter(storageBackend: WebextStorageLike): ConfigAd
     name: 'webext',
     read: async () => {
       try {
-        // Read from webext storage
-        // The storage API is expected to have a getItem method
         const config = await storageBackend.getItem(CONFIG_STORAGE_KEY)
         if (config) {
           console.log('[Config] Loaded config from webext storage')
@@ -69,7 +63,6 @@ export function createWebextAdapter(storageBackend: WebextStorageLike): ConfigAd
     },
     write: async (config) => {
       try {
-        // Write to webext storage
         await storageBackend.setItem(CONFIG_STORAGE_KEY, JSON.stringify(config))
         console.log('[Config] Saved config to webext storage')
       } catch (error) {

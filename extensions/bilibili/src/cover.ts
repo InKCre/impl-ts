@@ -26,7 +26,6 @@ export function coverAddress(value: string | undefined): string | null {
 export async function readCoverBytes(page: Pick<BrowserPage, 'goto'>, url: string) {
   const address = coverAddress(url)
   if (!address) throw new Error('这条记录没有可保存的 B 站封面地址。')
-  // Read the navigation response in the authorized browser, independent of CDN CORS headers.
   const response = await page.goto(address, { timeout: 20_000, waitUntil: 'load' })
   if (!response || response.status() !== 200 || response.url() !== address)
     throw new Error('B 站封面无法读取，可能已失效。')
@@ -80,7 +79,6 @@ export class CoverArchive {
       { provider, target: { kind: 'new' }, signal: AbortSignal.timeout(30_000) },
       (page) => readCoverBytes(page, url)
     )
-    // The download can overlap another save. Reuse a cover published in the meantime.
     const existing = await this.find(videoId)
     if (existing !== null) return existing
     const pointer = await storage.createRawContent(bytes)
@@ -89,7 +87,6 @@ export class CoverArchive {
       .select('id')
       .single()
     if (created.error) {
-      // An unknown result can already have published the pointer. Delete only on a known rejection.
       if (created.status >= 400 && created.status < 500 && created.status !== 408)
         await storage.deleteRawContent(pointer).catch(() => undefined)
       throw new Error('封面图片块写入失败，请重新打开视频核对后重试。')
@@ -100,7 +97,6 @@ export class CoverArchive {
         .insert({ from_: videoId, to_: coverId, content: coverRelation })
         .throwOnError()
     } catch {
-      // Keep the independent image if link admission is unknown; retries first check the graph.
       const linked = await this.find(videoId).catch(() => null)
       if (linked === null) throw new Error(`封面图片已保存为 #${coverId}，但无法确认与视频的关联。`)
       return linked

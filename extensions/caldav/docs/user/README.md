@@ -1,3 +1,3 @@
-# CalDAV and CardDAV
+# CalDAV 与 CardDAV
 
-See [the Web guide](../module-federation/index.md) to connect a calendar or contacts client and view the collected data.
+[同步和回写](https://github.com/InKCre/impl-py/blob/main/docs/30-unit-tdd/caldav-extension.md)

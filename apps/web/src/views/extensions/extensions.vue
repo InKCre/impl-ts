@@ -51,16 +51,13 @@ const browseUrl = ref<string | null>(null)
 const browseError = ref<string | null>(null)
 const showRepositories = ref(false)
 
-// Helper to format user-friendly error messages
 function formatErrorMessage(error: unknown, fallbackKey: string): string {
   const message = error instanceof Error ? error.message : String(error)
 
-  // Don't expose raw HTML or technical details to users
   if (message.includes('<!doctype') || message.includes('<html') || message.length > 200) {
     return t(fallbackKey)
   }
 
-  // Clean up common technical error patterns
   if (message.includes('prepared statement')) {
     return t('common.databaseError')
   }
@@ -148,13 +145,11 @@ async function refreshExtensions(): Promise<void> {
     } catch (error) {
       lastError = error instanceof Error ? error : new Error(String(error))
 
-      // If it's a prepared statement conflict, wait and retry
       if (lastError.message.includes('prepared statement') && attempt < maxRetries - 1) {
         await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)))
         continue
       }
 
-      // For other errors, fail immediately
       break
     }
   }
@@ -176,7 +171,6 @@ async function loadBrowseUrl(): Promise<void> {
   try {
     const url = new URL(await getExtensionRegistryOrigin())
     url.searchParams.set('app_origin', window.location.origin)
-    // Existing Registry deployments still read this alias; both identify the same App.
     url.searchParams.set('client_origin', window.location.origin)
     browseUrl.value = url.href
   } catch (error) {
@@ -314,7 +308,6 @@ watch(
   { immediate: true }
 )
 
-// Watch for connection state changes and reload when connected
 watch(
   connected,
   (isConnected) => {

@@ -1,5 +1,4 @@
 export const logsViewerProps = {
-  /** Business Job correlation also includes legacy job.N log records. */
   jobId: { type: Number, default: undefined },
   traceId: { type: String, default: undefined },
   createdAt: { type: String, default: undefined },

@@ -13,7 +13,6 @@ export default defineConfig({
       use: {
         baseURL: process.env.INKCRE_E2E_WEB_URL,
         storageState: { cookies: [], origins: [] },
-        // Connection inputs and signed credentials must not enter trace artifacts.
         trace: 'off',
       },
     },

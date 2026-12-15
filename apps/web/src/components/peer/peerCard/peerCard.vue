@@ -182,7 +182,6 @@ const formatCapability = (cap: unknown): string => {
       {{ saveError }}
     </p>
 
-    <!-- Readiness warning -->
     <div v-if="diagnostics && hasIssues" class="peer-card__readiness-warning" role="alert">
       <p>{{ t('peer.readinessIssues') }}</p>
     </div>
@@ -190,7 +189,6 @@ const formatCapability = (cap: unknown): string => {
       <p>{{ t(`peer.readinessUnavailable.${readiness.reason}`) }}</p>
     </div>
 
-    <!-- Config dialog -->
     <InkDialog v-model="configPopupOpen" :title="t('peer.editConfig')" :is-loading="savingConfig">
       <SchemaConfigEditor
         v-model="configModel"
@@ -212,7 +210,6 @@ const formatCapability = (cap: unknown): string => {
       </template>
     </InkDialog>
 
-    <!-- Capabilities dialog -->
     <InkDialog
       v-model="capabilitiesOpen"
       :title="t('peer.capabilitiesList')"
@@ -229,20 +226,17 @@ const formatCapability = (cap: unknown): string => {
         </button>
       </div>
 
-      <!-- Formatted view -->
       <ul v-if="!showRawCapabilities" class="peer-card__capabilities-list">
         <li v-for="(cap, index) in peer.capabilities" :key="index">
           <code>{{ formatCapability(cap) }}</code>
         </li>
       </ul>
 
-      <!-- Raw JSON view -->
       <pre v-else class="peer-card__capabilities-raw">{{
         JSON.stringify(peer.capabilities, null, 2)
       }}</pre>
     </InkDialog>
 
-    <!-- Delete dialog -->
     <InkDialog
       v-model="deleteOpen"
       :title="t('peer.delete')"

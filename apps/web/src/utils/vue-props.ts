@@ -44,15 +44,6 @@ export const makeObjectProp = <T>(defaultVal: T) => ({
   default: () => defaultVal,
 })
 
-/**
- * useOptionalVModel
- *
- * Creates a writable computed that mirrors a v-model prop if provided by parent,
- * otherwise falls back to an internal state. It always emits `update:<propName>`
- * so parents can start controlling later without breaking the internal state.
- *
- * Keep the API tiny and obvious for reusability across components.
- */
 export function useOptionalVModel<T>(options: {
   props: Record<string, unknown>
   emit: (...args: any[]) => void
@@ -81,10 +72,4 @@ export function useOptionalVModel<T>(options: {
   })
 }
 
-/**
- * XOR type
- *
- * Used to create mutually exclusive types
- * e.g. a type that can be either A or B, but not both
- */
 export type XOR<A, B> = (A & { [K in keyof B]?: never }) | (B & { [K in keyof A]?: never })

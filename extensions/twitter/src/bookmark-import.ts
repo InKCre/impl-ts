@@ -14,6 +14,7 @@ const resolvers = {
   media: ArchiveMediaResolver.type,
 }
 const kinds = ['posts', 'users', 'media'] as const
+const importedKinds = ['posts', 'media'] as const
 const referenceSchema = 'extensions.twitter.reference.v1'
 const batchSize = 100
 const pageSize = 200
@@ -32,23 +33,19 @@ function* batches<T>(values: readonly T[]) {
 
 function readRecord(content: string, legacy: boolean): NativeRecord | undefined {
   try {
-    // Keep the exact decimal identity of a legacy numeric snowflake through JSON.parse.
     const json = legacy ? content.replace(/("id"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"') : content
     const value: unknown = JSON.parse(json)
     if (value && typeof value === 'object' && 'id' in value) {
       const id = IdSchema.safeParse(value.id).data
       if (id) return { ...value, id }
     }
-  } catch {
-    // A text filter can also return a row with an invalid or unrelated JSON payload.
-  }
+  } catch {}
 }
 
 async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
   const types = kind === 'posts' ? [resolvers.posts, TweetResolver.type] : [resolvers[kind]]
   for (const group of batches(ids)) {
     const wanted = new Set(group)
-    // Block content is text. Filter candidates on the server and check the top-level ID here.
     const pattern = `[{,][[:space:]]*"id"[[:space:]]*:[[:space:]]*"?(${group.join('|')})"?[[:space:]]*[,}]`
     let after = 0
     while (true) {
@@ -81,7 +78,6 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
 function supplement(previous: NativeRecord, incoming: NativeRecord): NativeRecord {
   const hasCounts = previous.counts !== undefined || previous.countsObservedAt !== undefined
   const additions = Object.entries(incoming).filter(([key, value]) => {
-    // Counter values and their observation times describe the same capture.
     if (hasCounts && (key === 'counts' || key === 'countsObservedAt')) return false
     return value !== undefined && previous[key] === undefined
   })
@@ -128,11 +124,11 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
   for (const [post, refs] of posts) {
     const from = roots.posts.get(post)!.id
     for (const { kind, id, content } of refs) {
+      if (kind === 'users' && !roots.users.has(id)) continue
       const to = roots[kind].get(id)!.id
       desired.set(referenceKey(from, to, content), {
         from_: from,
         to_: to,
-        // Keep the stable key order used when the collector compares persisted references.
         content: JSON.stringify(content, ['position', 'schema', 'type']),
       })
       fromIds.add(from)
@@ -166,9 +162,8 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
   }
 }
 
-/** A failed response ends this attempt. An explicit retry reads the shared graph again. */
 export async function importBookmarkBatch(
-  batch: Pick<BookmarkExport, 'posts' | 'users' | 'media'>
+  batch: Pick<BookmarkExport, 'posts' | 'media'>
 ): Promise<void> {
   const records: Record<Kind, Map<Id, NativeRecord>> = {
     posts: new Map(),
@@ -180,12 +175,11 @@ export async function importBookmarkBatch(
     users: new Map(),
     media: new Map(),
   }
-  for (const kind of kinds) {
+  for (const kind of importedKinds) {
     for (const record of batch[kind]) {
       const known = Object.fromEntries(
         Object.entries(record).filter(([, value]) => value !== undefined)
       )
-      // The parser puts bookmark rows after the surrounding context for the same ID.
       records[kind].set(record.id, { ...records[kind].get(record.id), ...known, id: record.id })
     }
   }
@@ -203,7 +197,7 @@ export async function importBookmarkBatch(
   )
 
   const updates: { root: Root; content: string }[] = []
-  for (const kind of kinds) {
+  for (const kind of importedKinds) {
     for (const [id, incoming] of records[kind]) {
       const root = roots[kind].get(id)
       if (!root || root.resolver === TweetResolver.type) continue
@@ -222,7 +216,9 @@ export async function importBookmarkBatch(
       if (!pendingLookups[ref.kind].has(ref.id) && !records[ref.kind].has(ref.id)) {
         retained[ref.kind].add(ref.id)
       }
-      if (!records[ref.kind].has(ref.id)) records[ref.kind].set(ref.id, { id: ref.id })
+      if (ref.kind !== 'users' && !records[ref.kind].has(ref.id)) {
+        records[ref.kind].set(ref.id, { id: ref.id })
+      }
     }
   }
   await Promise.all(kinds.map((kind) => findRoots(kind, [...retained[kind]], roots[kind])))
@@ -235,7 +231,7 @@ export async function importBookmarkBatch(
         : update.eq('updated_at', root.updated_at)
     await unchanged.select('id').single().throwOnError()
   }
-  for (const kind of kinds) {
+  for (const kind of importedKinds) {
     const missing = [...records[kind].values()].filter((record) => !roots[kind].has(record.id))
     for (const group of batches(missing)) {
       const { data } = await Block.dbApi

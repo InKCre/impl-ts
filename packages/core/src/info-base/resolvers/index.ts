@@ -1,8 +1,5 @@
-// Base resolver and utilities
 export {
-  // Main resolver class and helpers
   Resolver,
-  // Protocol interfaces
   type ResolverContentState,
   type RecallTarget,
   type SolvedContentRendererProps,
@@ -20,10 +17,8 @@ export {
   type TextProjectionContext,
 } from './contracts'
 
-// Cache system
 export { ResolverCache } from './cache'
 
-// Concrete resolver implementations
 export { TextResolver } from './text'
 export { MarkdownResolver } from './markdown'
 export { HtmlResolver, type HtmlRawContent } from './html'

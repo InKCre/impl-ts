@@ -36,7 +36,6 @@ const refreshPeers = async () => {
     readiness.value = new Map(
       await Promise.all(all.map(async (peer) => [peer.id, await probePeerReadiness(peer)] as const))
     )
-    // Public requests can wake hosted Peers; read their leases after the probes finish.
     const live = await PeerManager.listLive()
     livePeers.value = new Set(live.map((peer) => peer.id))
   } catch (cause) {
@@ -47,7 +46,6 @@ const refreshPeers = async () => {
 }
 
 const getPeerStatus = (peer: Peer): 'online' | 'offline' | 'unknown' => {
-  // Current browser is always online
   if (peer.id === currentPeerId) return 'online'
   if (livePeers.value.has(peer.id)) return 'online'
   if (peer.lease_expires_at === null) return 'unknown'

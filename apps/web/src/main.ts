@@ -6,7 +6,6 @@ import router from './router'
 import { setInfoBaseRouter, store } from '@inkcre/core'
 import { createInfoBaseRouterAdapter } from './router'
 
-// 样式
 import 'uno.css'
 import '@inkcre/ui-web/styles'
 import '@vue-flow/core/dist/style.css'

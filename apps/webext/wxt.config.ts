@@ -10,7 +10,6 @@ const portlessUrl = process.env.PORTLESS_URL
 const chromiumProfile = process.env.INKCRE_WXT_PROFILE_DIR
 const chromiumBinary = process.env.INKCRE_CHROMIUM_BINARY
 
-// See https://wxt.dev/api/config.html
 export default defineConfig({
   modules: ['@wxt-dev/module-vue'],
   hooks: {
@@ -53,7 +52,6 @@ export default defineConfig({
     name: 'InKCre WebExt',
     ...(browser !== 'firefox' && mode !== 'migration' ? { key: chromiumKey } : {}),
     action: {
-      // A 16-DIP toolbar mark needs optical geometry at every pixel density.
       default_icon: {
         16: 'toolbar/canvas-16.png',
         32: 'toolbar/canvas-32.png',
@@ -89,7 +87,6 @@ export default defineConfig({
   }),
   zip: {
     artifactTemplate: 'inkcre-webext-{{version}}-{{browser}}-{{mode}}.zip',
-    // AMO needs the workspace and its private dependency sources, not an app-only ZIP.
     zipSources: false,
   },
   dev: Number.isInteger(devPort)

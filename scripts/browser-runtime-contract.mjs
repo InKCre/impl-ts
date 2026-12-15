@@ -17,7 +17,6 @@ function nameOf(node) {
   return undefined
 }
 
-// TypeScript owns lexical binding, including shadowed names; imports remain outside this file.
 function sourceStringInspector(file) {
   let checker
   function constantInitializer(identifier) {
@@ -80,7 +79,6 @@ function sourceStringInspector(file) {
       if (['default', 'catch'].includes(node.expression.name.text))
         return fixedStrings(node.arguments[0], seen)
       if (node.expression.name.text === 'preprocess') return fixedStrings(node.arguments[1], seen)
-      // Schema metadata and transforms do not turn help text into configuration defaults.
       return fixedStrings(node.expression.expression, seen)
     }
     if (ts.isNewExpression(node) && nameOf(node.expression) === 'URL') {
@@ -104,7 +102,6 @@ function sourceStringInspector(file) {
   return fixedStrings
 }
 
-/** Inspect configuration writes and InKCre infrastructure arguments, never arbitrary URLs. */
 export function inspectBrowserRuntimeSource(source, filename) {
   const errors = []
   const scripts = filename.endsWith('.vue')
@@ -199,7 +196,6 @@ export function inspectBrowserRuntimeSource(source, filename) {
   return [...new Set(errors)]
 }
 
-/** Deployment leak fingerprints survive minification; public hosting domains are not fingerprints. */
 export function inspectBrowserArtifact(content) {
   const forbiddenTerms = new Map([
     ['VITE_INKCRE_JWT_SECRET', 'build-supplied JWT credential channel'],

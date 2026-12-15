@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-/**
- * Locale key coverage check.
- *
- * Every literal `t('a.b.c')` call in the Web App source must resolve in BOTH
- * locale catalogs (en and zh-CN). The overhaul batch that reorganized the
- * locale files dropped a few keys whose usages survived (sidePanel.managing,
- * sidePanel.infoBase, source.saveFailed), which rendered raw i18n keys in
- * production. This check makes that class of mistake fail CI.
- *
- * Dynamic keys (template literals, variables) are skipped — they cannot be
- * verified statically.
- */
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -44,7 +32,6 @@ function* walk(dir) {
   }
 }
 
-// Literal t('...') calls only; template literals and dynamic keys are skipped.
 const T_CALL = /\bt\(\s*'([a-zA-Z][\w.]*)'/g
 const missing = []
 for (const file of walk(srcDir)) {

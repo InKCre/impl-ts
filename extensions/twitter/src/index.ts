@@ -1,15 +1,3 @@
-/**
- * Twitter Extension
- *
- */
-
-/**
- * Twitter Extension Entry Point
- *
- * Module Federation remote entry that implements ExtensionModule.
- * This is the main export loaded by the host application.
- */
-
 import { Resolver, type ExtensionModule } from '@inkcre/core'
 import {
   ArchiveMediaResolver,

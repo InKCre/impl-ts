@@ -8,9 +8,7 @@ export type DatabaseTokenProvider = () => Promise<string>
 export interface DatabaseConnection {
   readonly baseUrl: string
   readonly tokenProvider: DatabaseTokenProvider
-  /** Optional request-bound authorization; ordinary providers remain zero-argument. */
   readonly authorizeRequest?: (requestUrl: string) => Promise<string>
-  /** Borrowed transport; the SDK does not close caller resources. */
   readonly fetch?: typeof globalThis.fetch
 }
 
@@ -26,9 +24,6 @@ function normalizePostgrestBaseUrl(value: string): string {
   return value.replace(/\/+$/, '')
 }
 
-/**
- * API Error class for handling API request errors
- */
 export class APIError extends Error {
   constructor(
     message: string,
@@ -48,12 +43,6 @@ export type RawPostgrestRequestOptions = RequestInit & {
   fetch?: typeof globalThis.fetch
 }
 
-/**
- * Execute a PostgREST request whose body or response is not JSON.
- *
- * The regular PostgREST client remains the owner of relational/JSON queries;
- * this seam exists for admitted media contracts such as raw bytea RPCs.
- */
 export async function rawPostgrestFetch(
   path: string,
   options: RawPostgrestRequestOptions
@@ -99,7 +88,6 @@ export async function rawPostgrestFetch(
   return response
 }
 
-/** Typed PostgREST operations bound to a caller-owned connection. */
 export class DatabaseClient<
   Relation extends RelationName,
   DT = RelationRow<Relation>,
@@ -132,10 +120,6 @@ export class DatabaseClient<
     })
   }
 
-  /**
-   * Get a query builder for the configured relation
-   * (PostgREST method)
-   */
   public override from() {
     return super.from(this.relation)
   }

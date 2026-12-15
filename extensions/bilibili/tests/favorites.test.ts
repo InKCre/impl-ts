@@ -11,7 +11,6 @@ import { SourceConfigSchema, nativeId } from '../src/schema.ts'
 import { startProgress, type Progress } from '../src/progress.ts'
 import { collectFavorites, type FavoriteSessionPort } from '../src/collect.ts'
 
-// Invented identities and text; only response field shapes come from observed browser responses.
 const account = { mid: '1001', name: '测试账号' }
 const info = {
   id: 900123,
@@ -106,9 +105,9 @@ void test('short pages follow has_more, unavailable placeholders preserve unknow
   )
 })
 
-void test('a shared video has one identity and separate stable membership records in each folder', () => {
+void test('each folder describes the same video on its own relation', () => {
   const sharedUploader = favoriteGraph(account, page([11, 12], false))
-  assert.equal(sharedUploader.records.length, 7)
+  assert.equal(sharedUploader.records.length, 5)
   assert.equal(
     new Set(sharedUploader.records.map((entry) => entry.key)).size,
     sharedUploader.records.length
@@ -120,14 +119,25 @@ void test('a shared video has one identity and separate stable membership record
     first.records.find((entry) => entry.resolver.endsWith('.video.v1'))!.key,
     second.records.find((entry) => entry.resolver.endsWith('.video.v1'))!.key
   )
-  assert.notEqual(
-    first.records.find((entry) => entry.resolver.endsWith('.membership.v1'))!.key,
-    second.records.find((entry) => entry.resolver.endsWith('.membership.v1'))!.key
+  assert.deepEqual(first.relations[1], {
+    from_key: 'folder:900123',
+    to_key: 'video:11',
+    content: page([11], false).items[0]!.membership,
+  })
+  assert.deepEqual(second.relations[1], { ...first.relations[1], from_key: 'folder:900124' })
+  assert.equal(
+    first.records.some((entry) => entry.resolver.endsWith('.membership.v1')),
+    false
   )
-  assert.deepEqual(
-    first.relations.map((entry) => entry.content),
-    ['owns', 'contains', 'item', 'author']
-  )
+  assert.equal(first.relations.length, 3)
+  const duplicates = page([11, 11], false)
+  duplicates.items[1]!.membership.favored_at = undefined
+  const repeated = favoriteGraph(account, duplicates)
+  assert.equal(repeated.relations.length, 3)
+  assert.deepEqual(repeated.relations[1]!.content, {
+    ...duplicates.items[0]!.membership,
+    position_in_page: 1,
+  })
 })
 
 void test('optional malformed uploader and time do not discard an identified video', () => {

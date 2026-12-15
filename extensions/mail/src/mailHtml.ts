@@ -32,7 +32,6 @@ export function isolateMailHtml(
     for (const table of document.querySelectorAll(
       'table[role="none"],table[role="presentation"]'
     )) {
-      // Declared layout tables can reflow; nested data tables keep their own geometry.
       for (const element of [table, ...table.querySelectorAll('tr,td,th')]) {
         if (element.closest('table') !== table) continue
         for (const name of [

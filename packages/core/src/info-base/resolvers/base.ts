@@ -1,41 +1,18 @@
-/**
- * Info-Base Resolver System
- *
- * Resolvers provide a unified interface for block content display.
- * Each block specifies its resolver via the `resolver` field.
- * Resolvers can be extended through extensions (Module Federation).
- *
- * Architecture:
- * - Resolver instances are created per-block with optional relations
- * - Each resolver has explicit preview and solved-content presentation contracts
- * - Resolver stores resolver classes statically and provides factory methods
- * - This implementation integrates with Block, Relation, and Storage models
- */
-
 import { ref, type Component, type Ref } from 'vue'
 import type { Block } from '../block'
 import type { Relation } from '../relation'
-import type { LexicalRetrievalMatch } from '../../lexical-retrieval/main'
+import type { LexicalRecallMatch, LexicalRetrievalMatch } from '../../lexical-retrieval/main'
 import {
   DuplicateResolverRegistrationError,
   type ProjectionOptions,
   UnknownResolverError,
 } from './contracts'
 
-// ============================================================================
-// Resolver Content State
-// ============================================================================
-
-/**
- * State of resolver content fetching.
- * Used by UI wrappers to show loading/error states.
- */
 export interface ResolverContentState {
   status: 'idle' | 'loading' | 'success' | 'error'
   error: Error | null
 }
 
-/** A reading destination; the original retrieval match remains the evidence. */
 export interface RecallTarget {
   block: Block
   label: string
@@ -43,30 +20,19 @@ export interface RecallTarget {
   excerpt: string
 }
 
-// ============================================================================
-// Content Component Props
-// ============================================================================
-
-/**
- * Props passed to presentation-neutral solved-content renderers.
- * Components receive the resolver instance and pre-resolved content.
- */
 export interface SolvedContentRendererProps<
   SolvedContentT = any,
   ResolverT extends Resolver<any, SolvedContentT> = Resolver<any, SolvedContentT>,
 > {
-  /** The resolver instance (provides access to block and relations) */
   resolver: ResolverT
   solvedContent: SolvedContentT
 }
 
-// ============================================================================
-// Resolver Base Class (with DB Integration)
-// ============================================================================
-
 export interface ResolverClass {
   new (block: Block, relations?: Relation[]): Resolver
   readonly type: string
+  /** Map matching parts to unambiguous reading targets owned by this resolver. */
+  findRecallOwners?(matches: readonly LexicalRetrievalMatch[]): Promise<Map<number, Block>>
   previewRenderer: Component
   solvedContentRenderer: Component
 }
@@ -85,13 +51,10 @@ export interface ResolverClass {
  * @template SolvedContentT - The type of content after processing
  */
 export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawContentT> {
-  /** Resolver type identifier */
   static readonly type: string
 
-  /** Vue component for rendering - settable by applications */
   static solvedContentRenderer: Component
 
-  /** Interaction-free bounded renderer for InfoBase view previews. */
   static previewRenderer: Component
 
   private static resolverClasses: Map<string, ResolverClass> = new Map()
@@ -114,7 +77,6 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     this.resolverClasses.set(type, resolverClass)
   }
 
-  /** Release only the exact class registered by this native module. */
   static unregister(type: string, resolverClass: ResolverClass): boolean {
     if (this.resolverClasses.get(type) !== resolverClass) return false
     this.resolverClasses.delete(type)
@@ -125,6 +87,29 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     const resolverClass = this.resolverClasses.get(type)
     if (!resolverClass) throw new UnknownResolverError(type)
     return resolverClass
+  }
+
+  static async collectRecallOwners(matches: readonly LexicalRetrievalMatch[]) {
+    const owners = new Map<number, Block | null>()
+    if (!matches.length) return owners
+    const readers = [...this.resolverClasses.values()].filter(
+      (reader) => 'findRecallOwners' in reader
+    )
+    const claims = await Promise.all(
+      readers.map((reader) => reader.findRecallOwners!(matches))
+    ).catch((error: unknown) => {
+      // The optional ownership lookup cannot make raw search results unavailable.
+      console.warn('[Recall] Reading targets unavailable', error)
+      return []
+    })
+    for (const claim of claims) {
+      for (const [part, owner] of claim) {
+        // Conflicting reading targets leave the original evidence directly accessible.
+        if (owners.has(part) && owners.get(part)?.id !== owner.id) owners.set(part, null)
+        else owners.set(part, owner)
+      }
+    }
+    return owners
   }
 
   static matchMediaType(mediaType: string | null | undefined): string | null {
@@ -173,7 +158,7 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
    */
   constructor(block: Block, relations?: Relation[]) {
     this.block = block as Block
-    this._relations = relations ?? null // null means not loaded yet
+    this._relations = relations ?? null
   }
 
   /**
@@ -188,12 +173,10 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     const { refresh = false, includeIn = true, includeOut = true } = options
 
     if (this._relations === null || refresh) {
-      // Dynamic import to avoid circular dependency
       const { Relation } = await import('../relation')
       this._relations = (await Relation.getByBlock(this.block.id)) as Relation[]
     }
 
-    // Filter by direction if needed
     if (!includeIn || !includeOut) {
       return this._relations!.filter((rel) => {
         const isIncoming = rel.to_ === this.block.id
@@ -207,24 +190,15 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     return this._relations as Relation[]
   }
 
-  /**
-   * Get raw content (lazy-loaded).
-   * Fetches from Storage if block.storage is set, otherwise returns block.content.
-   */
   async getRawContent(options: Pick<ProjectionOptions, 'refresh'> = {}): Promise<RawContentT> {
     return this.block.getHydratedContent(options) as Promise<RawContentT>
   }
 
-  /**
-   * Get solved content (lazy-loading).
-   * Manages content state transitions.
-   */
   async getSolvedContent(options: ProjectionOptions = {}): Promise<SolvedContentT> {
     if (this._hasSolvedContent && !options.refresh) {
       return this._solvedContent
     }
     if (this.solvedContentState.value.status === 'loading') {
-      // Prevent concurrent loads
       throw new Error('Content is already loading')
     }
     try {
@@ -242,26 +216,19 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     }
   }
 
-  /**
-   * Transform raw content into solved content.
-   * Override in subclasses to implement specific logic.
-   */
   protected _getSolvedContent(options: ProjectionOptions): Promise<SolvedContentT> {
     return this.getRawContent(options) as unknown as Promise<SolvedContentT>
   }
 
   abstract getText(options?: ProjectionOptions): Promise<string | null>
 
-  /** Return null when this match has no unambiguous contextual reading destination. */
-  async getRecallTarget(_match: LexicalRetrievalMatch): Promise<RecallTarget | null> {
+  /** With Peer-selected targets, evidence Blocks carry only their identity. */
+  async getRecallTarget(
+    _match: LexicalRecallMatch,
+    _targets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
     return null
   }
 
-  /**
-   * Cleanup when resolver is no longer needed.
-   * Override in subclasses if cleanup is required.
-   */
-  async dispose(): Promise<void> {
-    // Override in subclasses if needed
-  }
+  async dispose(): Promise<void> {}
 }

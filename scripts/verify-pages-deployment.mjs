@@ -1,6 +1,5 @@
 const deploymentId = process.env.CLOUDFLARE_PAGES_DEPLOYMENT_ID
 const deploymentUrl = process.env.CLOUDFLARE_PAGES_DEPLOYMENT_URL
-// Retain the old deployment variable for externally owned invocation scripts.
 const productionUrl = process.env.INKCRE_WEB_ORIGIN ?? process.env.INKCRE_CLIENT_WEB_ORIGIN
 const expectedPagesOrigin = process.env.INKCRE_EXPECTED_PAGES_ORIGIN
 const previewProducer = process.env.INKCRE_PREVIEW_PRODUCER

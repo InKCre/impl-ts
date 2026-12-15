@@ -74,7 +74,6 @@ async function currentMain() {
 }
 
 async function findRelease(tag) {
-  // The tag lookup omits unpublished drafts, so inspect authenticated inventory too.
   const pages = JSON.parse(
     gh(['api', `repos/${repository}/releases?per_page=100`, '--paginate', '--slurp'])
   )
@@ -162,7 +161,6 @@ export async function main(command) {
   if (command === 'plan') {
     await currentMain()
     const release = await findRelease(tag)
-    // Public versions are history; a matching unpublished draft can be completed.
     const publish = (await versionPrepared(version)) && (!release || release.draft)
     if (publish && release) assertDraft(release, tag, process.env.SOURCE_REVISION)
     await appendFile(process.env.GITHUB_OUTPUT, `publish=${publish}\n`)
@@ -230,7 +228,6 @@ export async function main(command) {
     release = await createDraftRelease({ tag, source: receipt.source_revision, version, news })
   }
   assertDraft(release, tag, receipt.source_revision)
-  // Only an unpublished same-source draft may be completed/rebuilt after an interrupted upload.
   gh([
     'release',
     'upload',

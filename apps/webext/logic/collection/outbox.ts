@@ -13,7 +13,6 @@ import {
   updateOutbox,
 } from './store'
 
-// All background mutations share one order, including pause/exclusion and dispatch.
 let coordination = Promise.resolve()
 export function coordinate<T>(action: () => Promise<T>): Promise<T> {
   const work = coordination.then(action)
@@ -61,7 +60,6 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
   for (const candidate of candidates) {
     if (dispatched >= 3) break
     const item = await coordinate(async () => {
-      // A queued observation can be replaced while the previous request is in flight.
       const item = await outboxItem(candidate.id)
       if (!item || (item.state !== 'pending' && item.state !== 'sending')) return
       if (item.automatic) {
@@ -84,8 +82,6 @@ export async function deliverBatch(attempted: Set<string>): Promise<number> {
         updateOutbox({ ...item, state: 'confirmed', receipt, command: undefined, error: undefined })
       )
     } catch (error) {
-      // Keep the captured command and target; graph-level recovery is best effort.
-      // Timeouts and rate limits recover on a later wake; other 4xx need owner action.
       const blocked =
         error instanceof DatabaseFailure &&
         error.status >= 400 &&

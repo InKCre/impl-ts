@@ -6,7 +6,6 @@ const runtimeSourceMaps: TsdownPlugin = {
   generateBundle(_options, bundle) {
     for (const chunk of Object.values(bundle)) {
       if (chunk.type !== 'chunk' || !chunk.fileName.endsWith('.js')) continue
-      // Facades and the generated bundler runtime have no source code to map.
       const hasSource = Object.entries(chunk.modules).some(
         ([id, module]) => isAbsolute(id) && module.renderedLength > 0
       )
@@ -35,7 +34,6 @@ const common = {
   dts: { generator: 'tsc' as const, resolver: 'tsc' as const, sourcemap: true },
 }
 
-// Separate graphs keep the SDK's declarations independent of Vue peer dependencies.
 export default defineConfig([
   {
     ...common,

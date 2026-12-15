@@ -1,16 +1,3 @@
-/**
- * Twitter Resolver
- *
- * Handles Tweet content with inline media display.
- * Aligned with core-py's TweetResolver (rso_type="tweet")
- *
- * Features:
- * - Parses raw JSON to Tweet object
- * - Fetches attachment images/videos from relations
- * - Uses resolver cache to avoid redundant content loading
- * - Gracefully handles missing/invalid attachments
- */
-
 import { markRaw } from 'vue'
 import {
   Block,
@@ -127,12 +114,10 @@ export class TweetResolver extends Resolver<string, Tweet> {
     const rawContent = await this.getRawContent(options)
     const tweet = TweetSchema.parse(JSON.parse(rawContent))
 
-    // If attachments are already populated, return as-is
     if (tweet.attachments && tweet.attachments.length > 0) {
       return tweet
     }
 
-    // Fetch attachment relations (outgoing only: from_ = this block)
     const attachmentRelations = await this.getRelations({
       includeOut: true,
       includeIn: false,
@@ -148,17 +133,14 @@ export class TweetResolver extends Resolver<string, Tweet> {
       return tweet
     }
 
-    // Resolve attachment content
     try {
       const attachments: string[] = []
 
       for (const relation of filteredRelations) {
         try {
-          // Get the attachment block from relation
           const { Block } = await import('@inkcre/core')
           const attachmentBlock = await Block.get(relation.to_)
 
-          // Use ResolverCache to get resolver for attachment block
           const attachmentResolver = await ResolverCache.getResolver(attachmentBlock)
           const attachmentContent = await attachmentResolver.getSolvedContent(options)
 
@@ -171,7 +153,6 @@ export class TweetResolver extends Resolver<string, Tweet> {
             attachments.push(attachmentContent.objectUrl)
           }
         } catch (error) {
-          // Log error but continue with other attachments
           console.warn(
             `[TweetResolver] Failed to resolve attachment relation ${relation.id}:`,
             error
@@ -179,12 +160,10 @@ export class TweetResolver extends Resolver<string, Tweet> {
         }
       }
 
-      // Populate attachments array
       if (attachments.length > 0) {
         tweet.attachments = attachments
       }
     } catch (error) {
-      // Log error but return tweet without attachments
       console.warn('[TweetResolver] Failed to fetch attachments:', error)
     }
 
@@ -192,6 +171,9 @@ export class TweetResolver extends Resolver<string, Tweet> {
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
+    if (options.context === 'lexical') {
+      return TweetSchema.parse(parseJson(await this.getRawContent(options))).text
+    }
     return (await this.getSolvedContent(options)).text
   }
 }
@@ -229,22 +211,35 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
       }
       return { blockId: relation.to_, reference, record }
     })
+    const referencesForPost = resolvedReferences.filter(
+      ({ reference, record, blockId }) =>
+        reference.type !== 'author' ||
+        (isPost(post) &&
+          record?.id === post.authorId &&
+          blocksById.get(blockId)?.resolver === ArchiveUserResolver.type)
+    )
+    const author = referencesForPost.find(({ reference }) => reference.type === 'author')
     return {
       post,
-      references: resolvedReferences,
+      references: referencesForPost,
       author:
-        (resolvedReferences.find(({ reference }) => reference.type === 'author')
-          ?.record as UserRecord | null) ?? null,
+        (author?.record as UserRecord | undefined) ?? (isPost(post) ? { id: post.authorId } : null),
     }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
+    if (options.context === 'lexical') {
+      const post = PostRecordSchema.parse(parseJson(await this.getRawContent(options)))
+      const identity = [`https://x.com/i/status/${post.id}`, post.id]
+      if (isPost(post)) identity.push(`author: ${post.authorId}`, postIndexText(post))
+      return identity.filter(Boolean).join('\n')
+    }
     const content = await this.getSolvedContent(options)
     if (!isPost(content.post)) return null
     const author =
       content.author && isUser(content.author)
         ? `${content.author.name} @${content.author.handle}`
-        : ''
+        : `author: ${content.post.authorId}`
     return [author, postIndexText(content.post)].filter(Boolean).join('\n') || null
   }
 }

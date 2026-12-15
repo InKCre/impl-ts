@@ -16,7 +16,6 @@ const {
   error: jobsError,
   execute: loadJobs,
 } = useAsyncState(() => Job.getBySource(props.source.id), [], {
-  // Loading errors are shown on this row with an explicit retry action.
   onError: () => undefined,
 })
 const openJob = computed(() =>

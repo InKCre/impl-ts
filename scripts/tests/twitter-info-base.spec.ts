@@ -118,12 +118,9 @@ async function expectPostSearchResult(
   await search.fill(query)
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(page).toHaveURL((url) => url.searchParams.get('q') === query)
-  const result = page
-    .locator('.info-base-list-view__matches li')
-    // Excerpts vary with the query; the collapsed Details retain the exact Block identity.
-    .filter({
-      has: page.locator('details button').filter({ hasText: new RegExp(`^\\s*#${blockId}\\s+·`) }),
-    })
+  const result = page.locator('.info-base-list-view__matches li').filter({
+    has: page.locator('details button').filter({ hasText: new RegExp(`^\\s*#${blockId}\\s+·`) }),
+  })
   await expect(result).toBeVisible({ timeout: 30_000 })
   return result
 }
@@ -363,7 +360,6 @@ test('Core self-hosted connection writes native records that the real Twitter MF
     JSON.stringify(jwtSecret).slice(1, -1),
   ]
   context.on('request', (request) => {
-    // Fulfilled media routes may never deliver extra headers; audit these synchronously.
     const payload = [request.url(), JSON.stringify(request.headers()), request.postData() ?? '']
     secretTransmitted ||= payload.some((value) =>
       secretRepresentations.some((secret) => value.includes(secret))
@@ -380,7 +376,6 @@ test('Core self-hosted connection writes native records that the real Twitter MF
   const secretInput = page.getByLabel('JWT_SECRET', { exact: true })
   await expect(secretInput).toBeVisible()
   await expect(secretInput).toHaveAttribute('type', 'password')
-  // Avoid placing the secret in Playwright action names or failure call logs.
   await secretInput.evaluate((input: HTMLInputElement, secret) => {
     input.value = secret
   }, jwtSecret)
@@ -441,7 +436,7 @@ test('Core self-hosted connection writes native records that the real Twitter MF
       alternateMediaId,
     ],
   })
-  const submit = await archiveRequest(
+  const profile = await archiveRequest(
     page,
     new URL('api/v1/archive/submit', archiveBase).toString(),
     {
@@ -453,6 +448,14 @@ test('Core self-hosted connection writes native records that the real Twitter MF
           bio: { text: 'Profile bio retained for lookup.' },
         },
       ],
+    }
+  )
+  expect(profile.status, profile.body).toBe(200)
+  expect(JSON.parse(profile.body)).toMatchObject({ summary: { accepted: 1, failed: 0 } })
+  const submit = await archiveRequest(
+    page,
+    new URL('api/v1/archive/submit', archiveBase).toString(),
+    {
       posts: [
         {
           id: quoteId,
@@ -521,7 +524,7 @@ test('Core self-hosted connection writes native records that the real Twitter MF
   const submitted = JSON.parse(submit.body) as {
     summary: { accepted: number; failed: number; total: number }
   }
-  expect(submitted.summary).toMatchObject({ accepted: 8, failed: 0, total: 8 })
+  expect(submitted.summary).toMatchObject({ accepted: 7, failed: 0, total: 7 })
   await recordPhase('submitted', {
     submit_summary: submitted.summary,
   })

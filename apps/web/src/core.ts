@@ -1,10 +1,3 @@
-/**
- * Core Package Integration for web
- *
- * This file initializes @inkcre/core with web specific configuration.
- * Initialize from App.vue before mounting business views.
- */
-
 import {
   configStore,
   PeerConfigSchema,
@@ -94,7 +87,6 @@ export const WEB_PEER_IDENTITY = {
   defaultName: defaultWebPeerName(),
 }
 
-// Runtime identity for this browser; never persisted as a second copy of the Peer name.
 export const currentWebPeer = Vue.shallowRef<Pick<Peer, 'id' | 'name'> | null>(null)
 
 export async function refreshCurrentWebPeer(): Promise<void> {
@@ -109,19 +101,9 @@ export async function refreshCurrentWebPeer(): Promise<void> {
     ) {
       currentWebPeer.value = { id: peer.id, name: peer.name }
     }
-  } catch {
-    // A display name is best-effort; connection failure remains owned by the connection UI.
-  }
+  } catch {}
 }
 
-// ============================================================================
-// Resolver Component Registration
-// ============================================================================
-
-/**
- * Register content display components with resolver classes.
- * Each resolver needs a Vue component to render content.
- */
 export function setupResolvers(): void {
   MarkdownResolver.previewRenderer = ContentPreview
   MarkdownResolver.solvedContentRenderer = ContentHtml
@@ -149,8 +131,6 @@ export function setupResolvers(): void {
 
   console.log('[Core] Resolver components registered')
 }
-// Configuration
-// ============================================================================
 
 type AppExtensionModule = WebExtensionModule & ExtensionModule
 type AppExtensionManager = ExtensionManager<AppExtensionModule>
@@ -219,7 +199,6 @@ export function initializeExtensionHost(): AppExtensionManager {
   return extensionHost
 }
 
-/** Share one initial runtime restore across the app shell and management view. */
 export function startExtensionHost(): Promise<void> {
   if (!extensionHostConnectionReady.value) {
     return Promise.reject(
@@ -277,19 +256,16 @@ export function getExtensionRegistryOrigin(): Promise<string> {
   return extensionRegistryOrigin.resolve()
 }
 
-/** Project the running native module into the App-owned setup popup contract. */
 export function getExtensionSetupContribution(name: string): ExtensionSetupContribution | null {
   return getExtensionHost().getModule(name)?.setup ?? null
 }
 
-/** Replace the browser-owned lease runtime after a validated Settings cutover. */
 export async function adoptWebPeerRuntime(runtime: WebPeerRuntime): Promise<void> {
   if (webPeerRuntime !== runtime) webPeerRuntime?.stop()
   webPeerRuntime = runtime
   await applyWebPeerParticipation(runtime, { ...configStore.metaConfig })
 }
 
-/** Call only after this connection's canonical Peer was prepared or registered. */
 function prepareLocalExtensionHost(meta: MetaConfig): void {
   if (
     extensionHostConnection?.INKCRE_PEER_ID !== meta.INKCRE_PEER_ID ||
@@ -313,8 +289,6 @@ async function applyWebPeerParticipation(runtime: WebPeerRuntime, meta: MetaConf
     if (!ownsWebPeerConnection(runtime, meta)) return
     await shutdownTelemetry()
     if (!ownsWebPeerConnection(runtime, meta)) return
-    // Background participation does not own the local extension Host: keep it
-    // running so resolver identities and reader state survive participation toggles.
     webPeerConnectionState.value = 'disabled'
     return
   }
@@ -364,7 +338,6 @@ async function stopWebPeerBackgroundRuntime(): Promise<void> {
   webPeerConnectionState.value = 'idle'
   await JobManager.stopWorker()
   if (webPeerRuntime !== null) return
-  // Finish queued initialization before shutdown so a late read cannot reopen telemetry.
   await webPeerTelemetryInitialization?.catch(() => {
     console.error('[Core] Optional telemetry initialization failed during shutdown.')
   })
@@ -387,7 +360,6 @@ export async function stopWebPeerRuntime(): Promise<void> {
   ResolverCache.clear()
 }
 
-/** Drain work against the old connection before configuration changes its database authority. */
 export async function prepareWebPeerConfigurationChange(next: MetaConfig): Promise<void> {
   const current = configStore.metaConfig
   const sameConnection =
@@ -398,7 +370,6 @@ export async function prepareWebPeerConfigurationChange(next: MetaConfig): Promi
   else if (next.peer_lease_renew_interval_seconds === 0) await stopWebPeerBackgroundRuntime()
 }
 
-/** Settings can recover its connection independently of the business bootstrap. */
 export async function startConfiguredWebPeerRuntime(): Promise<void> {
   if (
     webPeerRuntime ||
@@ -424,14 +395,6 @@ export async function startConfiguredWebPeerRuntime(): Promise<void> {
   }
 }
 
-// ============================================================================
-// Module Federation
-// ============================================================================
-
-/**
- * Initialize Module Federation runtime.
- * Creates the MF instance consumed by the application-owned Extension manager.
- */
 export function initializeModuleFederation(): void {
   moduleFederation = createInstance({
     name: 'host',
@@ -499,14 +462,6 @@ export function initializeModuleFederation(): void {
   console.log('[Core] Module Federation initialized')
 }
 
-// ============================================================================
-// Full Initialization
-// ============================================================================
-
-/**
- * Initialize all core systems.
- * Call this from App.vue before mounting business views.
- */
 export function shouldLoadPeerConfigAtBootstrap(pathname: string): boolean {
   return !/^\/settings(?:\/|$)/.test(pathname)
 }
@@ -550,7 +505,6 @@ export async function shutdownCore(): Promise<void> {
   await stopWebPeerRuntime()
 }
 
-// Page termination is best effort; normal connection shutdown awaits bounded SDK drain.
 window.addEventListener('pagehide', () => {
   void flushTelemetry()
 })

@@ -35,7 +35,6 @@ const EndpointSchema = z.object({
 })
 const HISTORY = 'Only the selected backend is queried. Data from previous backends remains there.'
 
-/** One explicit deployment snapshot; queries never consult a selected App connection. */
 export class ObservabilityClient {
   private readonly connection: DatabaseConnection
   private readonly logs: DatabaseClient<'logs'>
@@ -58,7 +57,6 @@ export class ObservabilityClient {
     return this.selectedBackend
   }
 
-  /** Bind this instance once; changing the deployment selector requires a new instance. */
   async prepare(): Promise<void> {
     await this.backend()
   }
@@ -126,7 +124,6 @@ export class ObservabilityClient {
     body: unknown,
     timeoutMs = 30_000
   ): Promise<unknown> {
-    // After provider selection, dispatch once. Never redirect a failed write to another backend.
     const response = await (this.connection.fetch ?? globalThis.fetch)(endpoint.url, {
       method: endpoint.method,
       headers: {

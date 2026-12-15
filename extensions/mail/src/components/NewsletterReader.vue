@@ -188,7 +188,6 @@ onBeforeUnmount(() => {
         <InkButton v-if="resume !== null" class="newsletter-reader__resume" @click="jump(resume)">
           继续阅读：{{ headings[resume]?.label }}
         </InkButton>
-        <!-- Parent DOM access enables navigation; sandbox and CSP still prohibit all message scripts. -->
         <iframe
           ref="frame"
           title="Email HTML body"

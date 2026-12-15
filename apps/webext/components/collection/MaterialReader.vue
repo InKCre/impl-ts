@@ -63,7 +63,7 @@ function download() {
       text="下载已保存的 PDF 原始内容"
       @click="download"
     />
-    <p v-if="material.mode === 'record'" class="muted">链接和来源信息已保存，尚无正文。</p>
+    <p v-if="material.mode === 'record'" class="muted">已保存链接和来源信息。</p>
     <div v-for="note in material.notes" :key="note.id">
       <h3>附注</h3>
       <pre>{{ note.text }}</pre>

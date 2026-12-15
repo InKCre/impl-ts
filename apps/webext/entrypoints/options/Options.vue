@@ -214,7 +214,8 @@ onMounted(() => {
           aria-label="自动续约 Peer 租约"
           :is-switching="busy"
           @update:model-value="
-            (value) => action(() => updateSettings({ ...status!.config, renewPeerLease: value }))
+            (enabled) =>
+              action(() => collectionMessage({ type: 'collection-renew-peer-lease', enabled }))
           "
         />
       </div>

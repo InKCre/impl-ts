@@ -21,7 +21,6 @@ const {
 } = useAsyncState(() => Source.getAll(), [], {
   resetOnExecute: false,
   immediate: connected.value,
-  // The region renders error and retry; this handled failure must not reach reportError.
   onError: () => undefined,
   onSuccess: () => {
     void nextTick(() => {

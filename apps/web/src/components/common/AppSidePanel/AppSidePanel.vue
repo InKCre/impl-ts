@@ -11,16 +11,12 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 
-// --- data ---
-
 interface NavItem {
   name: string
   labelKey: string
   to: string
-  // Router paths that mark this item as current (exact match or prefix).
   matches: string[]
   requiresReady: boolean
-  // 'full-reload' forces a full navigation (used when the runtime is not ready).
   fallbackToFullReload?: boolean
 }
 
@@ -82,8 +78,6 @@ const NAV_ITEMS: NavItem[] = [
   },
 ]
 
-// --- methods ---
-
 function isActive(item: NavItem): boolean {
   const path = route.path
   return item.matches.some((match) => {
@@ -106,15 +100,12 @@ function onItemClick(item: NavItem, event: MouseEvent): void {
     window.location.assign(item.to)
     return
   }
-  // Allow cmd/ctrl+click to open in new tab; only intercept plain clicks.
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
   event.preventDefault()
   void router.push(item.to)
   close()
 }
 
-// Close panel whenever a navigation completes (covers back/forward and
-// programmatic pushes that did not go through onItemClick).
 watch(
   () => route.fullPath,
   () => close()

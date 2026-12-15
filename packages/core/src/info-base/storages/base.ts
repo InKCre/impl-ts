@@ -1,20 +1,7 @@
-/**
- * Info-Base Storage System
- *
- * Storages turn an opaque block pointer into bytes. Semantic interpretation belongs
- * to the block resolver rather than a storage implementation.
- *
- * This module defines the Storage class with DB integration and registry pattern.
- */
-
 import { z } from 'zod'
 import { Z } from 'zod-class'
 import { DBAPIClient } from '../../base/db-api'
 import type { RelationRow } from '../../database'
-
-// ============================================================================
-// Storage Type References
-// ============================================================================
 
 export type StorageTypeRef = string
 export const StorageTypeRefZ = z.string()
@@ -22,22 +9,11 @@ export const StorageTypeRefZ = z.string()
 export type StorageRef = number
 export const StorageRefZ = z.number()
 
-// ============================================================================
-// Block Interface (minimal, for type compatibility)
-// ============================================================================
-
-/**
- * Minimal block interface for storage compatibility.
- */
 export interface IStorageBlock {
   id: number
   storage: number | null
   content: string
 }
-
-// ============================================================================
-// Storage Type Model
-// ============================================================================
 
 export class StorageType extends Z.class({
   id: StorageTypeRefZ,
@@ -59,10 +35,6 @@ export class StorageType extends Z.class({
   }
 }
 
-// ============================================================================
-// Storage Class with DB Integration
-// ============================================================================
-
 /**
  * Storage class - provides registry pattern, interface, and DB persistence.
  *
@@ -71,15 +43,10 @@ export class StorageType extends Z.class({
  * @template RawContentT - The type of content this storage returns
  */
 export class Storage<RawContentT = unknown> {
-  // Storage record data
   readonly id?: StorageRef
   readonly type: StorageTypeRef
   readonly nickname: string | null
   readonly config: Record<string, unknown>
-
-  // ============================================================================
-  // Static Registry (Storage Manager)
-  // ============================================================================
 
   private static storageClasses: Map<StorageTypeRef, new (data: any) => Storage<any>> = new Map()
   private static dbApi: DBAPIClient<'storages'> = new DBAPIClient<'storages'>('storages')
@@ -102,21 +69,10 @@ export class Storage<RawContentT = unknown> {
     return this.storageClasses.get(type)
   }
 
-  /**
-   * Get all registered storage type identifiers.
-   */
   static getRegisteredTypes(): StorageTypeRef[] {
     return Array.from(this.storageClasses.keys())
   }
 
-  // ============================================================================
-  // DB Integration Methods
-  // ============================================================================
-
-  /**
-   * Get a storage record by ID from the database.
-   * Returns an instance of the registered handler class.
-   */
   static async get<RawContentT = unknown>(id: StorageRef): Promise<Storage<RawContentT>> {
     const storageRecord = Storage.fromRow(
       (await this.dbApi.from().select().eq('id', id).single()).data
@@ -128,9 +84,6 @@ export class Storage<RawContentT = unknown> {
     return new Handler(storageRecord) as Storage<RawContentT>
   }
 
-  /**
-   * Get all storage records from the database.
-   */
   static async getAll(): Promise<Storage[]> {
     return ((await this.dbApi.from().select()).data ?? []).map((row) => Storage.fromRow(row))
   }
@@ -143,10 +96,6 @@ export class Storage<RawContentT = unknown> {
     })
   }
 
-  // ============================================================================
-  // Constructor
-  // ============================================================================
-
   constructor(data: {
     id?: StorageRef
     type: StorageTypeRef
@@ -158,10 +107,6 @@ export class Storage<RawContentT = unknown> {
     this.nickname = data.nickname ?? null
     this.config = data.config ?? {}
   }
-
-  // ============================================================================
-  // Instance Methods
-  // ============================================================================
 
   /**
    * Retrieve raw content for a block.

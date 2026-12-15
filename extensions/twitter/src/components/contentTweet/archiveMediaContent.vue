@@ -6,7 +6,6 @@ import type { MediaRecord } from '../../schema'
 import { ArchiveMediaResolver, type ArchiveMediaContentModel } from '../../resolver'
 import TweetIcon from './tweetIcon.vue'
 
-// Also accepts the host renderer contract when a media Block is opened directly.
 const props = defineProps<{
   blockId?: number
   record?: MediaRecord | null

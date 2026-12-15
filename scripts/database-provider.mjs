@@ -280,9 +280,7 @@ export function closeDatabaseAccess(state) {
       stdio: ['ignore', 'ignore', 'ignore'],
       timeout: 5000,
     })
-  } catch {
-    // A missing control master is already stopped.
-  }
+  } catch {}
   if (existsSync(state.tunnel.control_socket)) {
     unlinkSync(state.tunnel.control_socket)
   }
@@ -353,7 +351,6 @@ export function configureOwnedCandidateProvider() {
       '--format',
       '{{.Endpoints.docker.Host}}',
     ])
-  // The SSH provider also makes loopback ports reachable by consumer processes.
   const target = endpoint.match(/^ssh:\/\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,127})$/)?.[1]
   if (target && (!process.env.INKCRE_DATABASE_PROVIDER || provider.kind === 'external')) {
     process.env.INKCRE_DATABASE_PROVIDER = 'ssh'

@@ -240,7 +240,6 @@ blocks.set(
 )
 models.set(121, { post: { id: '1848392839000000020' }, author: null, references: [] })
 
-// Replace only stored-record access; real renderers, media loading and host components run.
 class SpecimenPostResolver extends ArchivePostResolver {
   protected async _getSolvedContent(): Promise<ArchivePostContentModel> {
     return models.get(this.block.id)!

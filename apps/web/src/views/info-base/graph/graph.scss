@@ -157,17 +157,12 @@
   .vue-flow__pane.dragging {
     cursor: grabbing;
   }
-  /* Force GPU compositing on the transformation pane to prevent
-     ghost borders / flickering during rapid zoom changes. */
   :deep(.vue-flow__transformationpane) {
     will-change: transform;
   }
-  /* Ensure nodes are promoted to their own compositing layer so that
-     border artifacts don't leak between zoom levels. */
   :deep(.vue-flow__node) {
     will-change: transform;
   }
-  /* Fade in animation for newly added nodes. */
   :deep(.vue-flow__node-enter-active) {
     transition:
       opacity 0.3s ease,
@@ -177,7 +172,6 @@
     opacity: 0;
     transform: scale(0.8);
   }
-  /* Fade out animation for removed nodes. */
   :deep(.vue-flow__node-leave-active) {
     transition:
       opacity 0.2s ease,

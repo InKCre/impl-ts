@@ -1,3 +1,3 @@
 # Memos
 
-See [the Web guide](../module-federation/index.md) to connect a Memos client and create your access token.
+[接入兼容客户端](https://inkcre.dev/guide/sources/memos)

@@ -26,7 +26,6 @@ const ContentPartSchema = z.strictObject({
   format: z.enum(['text', 'html', 'markdown', 'pdf']),
   base64: encodedContent,
 })
-// Frozen outbox payloads retain their original bytes and role names.
 const LegacyPartSchema = z.strictObject({
   role: z.enum(['html', 'text', 'pdf']),
   base64: encodedContent,
@@ -40,7 +39,6 @@ export function partFormat(part: MaterialPart): MaterialFormat {
   return 'format' in part ? part.format : part.role
 }
 
-/** The graph reader and updater reject the same ambiguous body shapes. */
 export function selectMaterialParts<T extends { content: string; to_: number | null }>(
   relations: readonly T[]
 ): Partial<Record<'original' | 'body', T>> {

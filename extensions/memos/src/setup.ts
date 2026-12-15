@@ -53,7 +53,6 @@ export async function readSetup(): Promise<{ extension: ExtensionModel; peers: P
   }
 }
 
-/** An explicit connection-preparation action may create a native selection, never background restore. */
 export async function ensureMemosParticipation(peerId: string): Promise<void> {
   if (await ExtensionParticipationModel.get(peerId, extensionName)) return
   const release = await core.getGitHubPythonSetupRelease?.(

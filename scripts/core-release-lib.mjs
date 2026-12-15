@@ -99,11 +99,6 @@ export function validateRuntimeContract(contract, manifest) {
   return contract
 }
 
-/**
- * Project the image-owned runtime document into the compatibility facts consumed
- * by browser peers. Image provenance remains execution evidence, not a checked-in
- * database-consumer interface.
- */
 export function projectDatabaseCompatibilityContract(contract) {
   const compatibility = {
     format: contract?.format,
@@ -165,7 +160,6 @@ export function localDocker(args, options = {}) {
   }).trim()
 }
 
-/** A reviewed canonical candidate can advance consumer admission without moving stable. */
 export function resolveConfiguredCoreRelease(runDocker, config) {
   validateCoreReleaseConfig(config)
   const candidate = config.canonical_candidate

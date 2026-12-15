@@ -14,11 +14,6 @@ export type HydrationOptions = {
   refresh?: boolean
 }
 
-/**
- * Block represents a unit of information in the info-base.
- * Each block has a resolver that determines how to display/interpret its content.
- * Blocks can optionally be backed by a storage for retrieving external content.
- */
 export class Block extends Z.class({
   id: BlockRefZ,
   created_at: z.coerce

@@ -17,14 +17,6 @@ import { getExtensionHost, getExtensionRegistry, isCompatibleWithCurrentWebSdk }
 import { selectExtensionPeerVersion } from '@/extension-peer-control'
 import type { ExtensionCardData, useExtensionPeerRuntime } from './use-extension-peer-runtime'
 
-/**
- * Version picker dialog: which distribution and published release to run on a
- * peer. Catalog facts (`publishedFormats`) are owned by the peer runtime and
- * written here only on explicit version choices — never by mounting the card.
- *
- * `saveVersion` re-verifies an uncertain outcome (`PeerOutcomeUnknown`) with an
- * independent participation read; it never resends the select command.
- */
 export function useExtensionVersionDialog(options: {
   data: ExtensionCardData
   runtime: ReturnType<typeof useExtensionPeerRuntime>
@@ -123,7 +115,6 @@ export function useExtensionVersionDialog(options: {
           ? previous!.version
           : (preferredPublishedRelease(releases)?.version ?? '')
       if (!releases.length) {
-        // On explicit install, show another published native format without implying this Peer supports it.
         const other = distribution === 'python' ? 'module_federation' : 'python'
         if (runtime.publishedFormats.value[other] === undefined) await readPublished(other)
       }
@@ -171,7 +162,6 @@ export function useExtensionVersionDialog(options: {
     if (!commandError) {
       versionOpen.value = false
     } else if (commandError instanceof PeerOutcomeUnknown) {
-      // This independent read can verify selection through a target Peer restart; never resend select.
       try {
         const observed = await ExtensionParticipationModel.readForConnection(meta, peer.id, name)
         if (
@@ -182,9 +172,7 @@ export function useExtensionVersionDialog(options: {
         ) {
           versionOpen.value = false
         }
-      } catch {
-        // Keep the original unknown outcome until the exact selection can be observed.
-      }
+      } catch {}
     }
   }
 

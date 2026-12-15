@@ -143,7 +143,6 @@ export async function listGitHubExtensionReleases(
   return releases.sort((left, right) => rcompare(left.version, right.version))
 }
 
-/** Resolve the Python counterpart when setup starts from a repository-installed Web module. */
 export async function getGitHubPythonSetupRelease(
   name: string,
   webPeerId: string

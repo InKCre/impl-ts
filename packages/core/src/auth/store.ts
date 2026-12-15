@@ -5,7 +5,6 @@ import { configStore } from '../config'
 import { signDatabaseToken } from './sign'
 export { signDatabaseToken } from './sign'
 
-/** Create reactive authentication for the currently selected connection. */
 export function createAuthStore(configStoreIns = configStore) {
   const token = ref<string | undefined>(undefined)
   let current = snapshot()
@@ -45,7 +44,6 @@ export function createAuthStore(configStoreIns = configStore) {
       token.value = signedToken
       return signedToken
     } catch {
-      // Signing failures must not retain a usable cache or expose signing credentials.
       throw new Error('Failed to sign a new token')
     }
   }
@@ -65,7 +63,6 @@ export function createAuthStore(configStoreIns = configStore) {
     assertCurrent(connection, requestUrl)
     const signedToken =
       token.value && Date.now() < connection.expiresAt ? token.value : await newToken()
-    // A connection can change while WebCrypto signs or another caller awaits the same promise.
     assertCurrent(connection, requestUrl)
     return signedToken
   }
@@ -89,5 +86,4 @@ export function createAuthStore(configStoreIns = configStore) {
   return { token, newToken, getToken, refreshToken }
 }
 
-/** Global authentication for the application-selected connection. */
 export const authStore = createAuthStore()

@@ -12,7 +12,6 @@ export interface ObservationExplorerProps {
 
 const hour = 60 * 60 * 1000
 
-/** Job state and observation timestamps can come from different Peer clocks. */
 export function defaultObservationWindow(
   now: number,
   hours: number,

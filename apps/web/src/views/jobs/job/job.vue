@@ -12,7 +12,6 @@ import dayjs from 'dayjs'
 const route = useRoute()
 const { t } = useI18n()
 
-// --- data ---
 const jobId = computed(() => Number(route.params.id))
 const pollingInterval = computed(() => (isRunning.value ? 1500 : 5000))
 
@@ -47,10 +46,8 @@ const {
   { immediate: false, onError: () => {} }
 )
 
-// --- logs ---
 const enableLogsPolling = computed(() => isRunning.value)
 
-// --- computed ---
 const isRunning = computed(() => job.value?.status === JobStatus.RUNNING)
 
 const formattedState = computed(() => {
@@ -77,13 +74,11 @@ const statusColor = computed(() => {
   }
 })
 
-// --- methods ---
 const formatDate = (date: Date | null) => {
   if (!date) return t('job.notAvailable')
   return dayjs(date).format('YYYY-MM-DD HH:mm:ss')
 }
 
-// --- watchers ---
 watch(
   () => job.value?.parameters.source,
   () => void refetchSource(),
@@ -141,9 +136,7 @@ watch(
       />
       <InkButton :text="t('common.back')" theme="subtle" size="sm" @click="$router.back()" />
     </div>
-    <!-- Content -->
     <template v-if="job && !jobMissing">
-      <!-- Left Section: Metadata -->
       <section class="job-view__metadata">
         <div class="metadata__header">
           <h1 class="metadata__title">{{ t('navigation.job') }} #{{ job.id }}</h1>
@@ -218,7 +211,6 @@ watch(
         </InkField>
       </section>
 
-      <!-- Right Section: Logs -->
       <section class="job-view__logs">
         <h2 class="job-view__logs__title">{{ t('observability.records') }}</h2>
         <LogsViewer

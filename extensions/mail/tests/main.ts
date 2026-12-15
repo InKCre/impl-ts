@@ -8,6 +8,7 @@ import {
   HtmlResolver,
   setInfoBaseRouter,
   presentLexicalMatches,
+  presentRecallGroups,
   type InfoBaseRoute,
   type LexicalRetrievalMatch,
 } from '@inkcre/core'
@@ -96,6 +97,18 @@ block(16, 'extensions.mail.newsletter_html.v1', '<h1>Shared body</h1>')
 block(17, 'extensions.mail.newsletter_html.v1', '<h1>Orphan body</h1>')
 block(18, 'uninstalled.type.v1', 'Unknown decoder')
 
+const ordinary = new URLSearchParams(location.search).get('ordinary')
+if (ordinary) {
+  block(
+    31,
+    'extensions.mail.email.v1',
+    JSON.stringify({ message_id: 'weekly @ example', subject: 'Ordinary mail' })
+  )
+  block(32, 'core.text.v1', 'Weekly')
+  block(33, 'core.html.v1', '<p>Weekly reminder</p>')
+  block(34, 'core.text.v1', 'Independent attachment')
+  block(35, 'core.text.v1', 'Same text but shared')
+}
 const archive = new URLSearchParams(location.search).get('archive')
 if (archive === 'long') {
   block(
@@ -109,9 +122,56 @@ if (archive === 'long') {
   )
 }
 
+const flags = new URLSearchParams(location.search).has('flags')
+if (flags) {
+  for (const [index, name] of ['INBOX', 'Archive', 'Legacy', 'Cleared'].entries()) {
+    block(21 + index, 'extensions.mail.mailbox.v1', JSON.stringify({ name }))
+  }
+  block(25, 'extensions.mail.flag.v1', JSON.stringify({ name: 'OldKeyword' }))
+  block(26, 'extensions.mail.flag.v1', JSON.stringify({ name: 'StaleKeyword' }))
+}
+block(30, 'extensions.mail.email.v1', JSON.stringify({ message_id: 'fallback@example.org' }))
 const relations = [
+  ...(flags
+    ? [
+        ...[
+          [{ name: '\\Seen', description: 'The message has been read.' }],
+          [{ name: '\\Flagged' }, { name: 'Work' }],
+          undefined,
+          [],
+        ].map((flags, index) => ({
+          from_: 21 + index,
+          to_: 2,
+          content: JSON.stringify({ type: 'contains', uid_validity: 3, uid: 1, flags }),
+        })),
+        { from_: 23, to_: 25, content: 'has' },
+        { from_: 25, to_: 2, content: 'tags' },
+        { from_: 24, to_: 26, content: 'has' },
+        { from_: 26, to_: 2, content: 'tags' },
+      ]
+    : []),
   ...[2, 3].map((to_) => ({ from_: 1, to_, content: 'publishes' })),
   { from_: 5, to_: 4, content: 'publishes' },
+  ...(ordinary
+    ? [
+        {
+          from_: 31,
+          to_: 32,
+          content: JSON.stringify({ role: 'body', part_id: '1', alternative_groups: ['root'] }),
+        },
+        {
+          from_: 31,
+          to_: 33,
+          content: JSON.stringify({ role: 'body', part_id: '2', alternative_groups: ['root'] }),
+        },
+        { from_: 31, to_: 34, content: JSON.stringify({ role: 'attachment', part_id: '3' }) },
+        ...[31, 4].map((from_) => ({
+          from_,
+          to_: 35,
+          content: JSON.stringify({ role: 'body', part_id: '4' }),
+        })),
+      ]
+    : []),
   ...(new URLSearchParams(location.search).has('recall') ? [2, 4] : []).map((from_) => ({
     from_,
     to_: 16,
@@ -131,7 +191,6 @@ const relations = [
   })),
 ].map((value, index) => Relation.parse({ id: index + 1, ...value }))
 
-// Only persistence is replaced; resolvers, projections, routing and renderers are real.
 Block.find = async (id) => blocks.get(id) ?? null
 Block.getMany = async (ids) => [...ids].flatMap((id) => (blocks.has(id) ? [blocks.get(id)!] : []))
 Block.dbApi.from = (() => ({
@@ -142,9 +201,13 @@ Block.dbApi.from = (() => ({
     }),
   }),
 })) as typeof Block.dbApi.from
-Relation.getByBlock = async (id) =>
-  archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
+Relation.getByBlock = async (id) => {
+  if (id === 30) throw new Error('Email lexical projection read its neighbors')
+  return archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
+}
+let relationReads = 0
 Relation.dbApi.from = (() => {
+  relationReads++
   let rows = relations
   const query = {
     select: () => query,
@@ -152,31 +215,49 @@ Relation.dbApi.from = (() => {
       rows = rows.filter((row) => row[column] === value)
       return query
     },
-    // PostgREST query builders are deliberately awaitable after any filter.
+    in: (column: keyof Relation, values: unknown[]) => {
+      if (ordinary === 'offline') throw new Error('Relationship service unavailable')
+      rows = rows.filter((row) => values.includes(row[column]))
+      return query
+    },
     // oxlint-disable-next-line unicorn/no-thenable
-    then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, error: null }),
+    then: (resolve: (value: unknown) => unknown) =>
+      resolve({ data: rows, count: rows.length + Number(ordinary === 'truncated'), error: null }),
   }
   return query
 }) as typeof Relation.dbApi.from
 
 if (new URLSearchParams(location.search).has('recall')) {
-  const matches: LexicalRetrievalMatch[] = [11, 2, 10, 4, 16, 17, 18, 15].map((id, index) => ({
+  const ids =
+    ordinary === 'html' ? [33] : ordinary ? [33, 32, 31, 34, 35] : [11, 2, 10, 4, 16, 17, 18, 15]
+  const matches: LexicalRetrievalMatch[] = ids.map((id, index) => ({
     block: blocks.get(id)!,
     label: `Raw ${id}`,
     excerpt: `Article ${id} https://tracker.invalid/opaque-subscriber-token`,
     evidence: 'text_substring',
     rank: 10 - index,
   }))
-  void presentLexicalMatches(matches).then((groups) => {
+  const grouped = new URLSearchParams(location.search).has('targets')
+  const recall = grouped
+    ? presentRecallGroups({
+        groups: [
+          { block: blocks.get(2)!, label: 'Mail', matches: [matches[2]!, matches[0]!] },
+          { block: blocks.get(4)!, label: 'Mail', matches: [matches[7]!] },
+          { block: blocks.get(16)!, label: 'Shared', matches: [matches[4]!] },
+        ],
+      })
+    : presentLexicalMatches(matches)
+  void recall.then((groups) => {
     createApp({
       render: () =>
         h(
           'pre',
-          { id: 'recall-result' },
+          { id: 'recall-result', 'data-relation-reads': relationReads },
           JSON.stringify(
             groups.map((group) => ({
               id: group.block.id,
               label: group.label,
+              description: group.description,
               excerpt: group.excerpt,
               readable: group.readable,
               evidence: group.matches.map((match) => ({
@@ -225,7 +306,9 @@ watch(
 if (new URLSearchParams(location.search).has('projection')) {
   void (async () => {
     const resolver = await ResolverCache.getResolver(blocks.get(11)!)
+    const email = await ResolverCache.getResolver(blocks.get(30)!)
     const projection = {
+      email: await email.getText({ context: 'lexical', refresh: true }),
       lexical: await resolver.getText({ context: 'lexical' }),
       default: await resolver.getText(),
       raw: await resolver.getRawContent(),

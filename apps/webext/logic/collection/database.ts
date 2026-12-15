@@ -2,7 +2,7 @@ import { APIError, MetaConfigSchema, WebPeerRuntime, signDatabaseToken } from '@
 import { WebMaterialClient } from '@inkcre/web-collection/client'
 import { browser } from 'wxt/browser'
 import { siteMatchPattern } from './permissions'
-import type { Connection } from './store'
+import { settings, type Connection } from './store'
 
 export { APIError as DatabaseFailure }
 export function databaseURL(value: string): string {
@@ -29,7 +29,6 @@ export function peerErrors(): Record<string, string> {
     [...peers].filter(([, peer]) => peer.error).map(([id, peer]) => [id, peer.error!])
   )
 }
-/** Registration is presence information, not permission to use the database. */
 export function refreshPeer(target: Connection, renewLease = false): Promise<void> {
   let peer = peers.get(target.id)
   if (
@@ -57,7 +56,7 @@ export function refreshPeer(target: Connection, renewLease = false): Promise<voi
       if (!(await browser.permissions.contains({ origins: [siteMatchPattern(target.url)] })))
         throw new Error('尚未取得数据库地址的访问权限，请检查连接并授权。')
       await current.runtime.register()
-      if (renewLease) await current.runtime.renew()
+      if (renewLease && (await settings()).renewPeerLease) await current.runtime.renew()
       current.error = undefined
     } catch (error) {
       current.error =

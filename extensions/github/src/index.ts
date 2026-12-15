@@ -9,7 +9,6 @@ const extension: ExtensionModule = {
   async activate() {},
   async deactivate() {},
   async dispose() {
-    // The Host also disposes after a partially failed initialize.
     for (const resolver of resolvers) Resolver.unregister(resolver.type, resolver)
   },
 }

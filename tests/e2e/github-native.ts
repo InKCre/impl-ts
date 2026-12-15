@@ -3,7 +3,6 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { SignJWT } from 'jose'
 
-/** Exercises the real built MF module with the disposable suite database. */
 export function registerGitHubNativeTests(): void {
   test('GitHub MF reads three stored record types and current relationships through its real Host', async ({
     page,
@@ -313,7 +312,6 @@ export function registerGitHubNativeTests(): void {
       await expect(page.locator('.solved-content-popup__state')).toContainText(
         'invented_membership'
       )
-      // Inspect the public SDK shared by the actual MF Host; this adds no application hook.
       const lifecycle = await page.evaluate(async (blockId) => {
         type Sdk = typeof import('../../packages/core/src/index')
         const host = (
@@ -370,11 +368,7 @@ export function registerGitHubNativeTests(): void {
       await expect(
         content.getByRole('heading', { name: 'fixture-org/demo', exact: true })
       ).toBeVisible()
-      // Background participation does not own the local reader Host.
-      // Browser navigation keeps the document (and the MF host instance) alive.
       async function openSettings(): Promise<void> {
-        // The unified entity UI renders object views as modal popups; close any
-        // open one so the header controls are clickable.
         const contentPopup = page.getByRole('dialog', { name: 'Content' })
         if (await contentPopup.isVisible())
           await contentPopup.getByRole('button', { name: 'Close', exact: true }).click()
@@ -456,14 +450,10 @@ export function registerGitHubNativeTests(): void {
           )!
           const sdk = (await host.loadShare('@inkcre/core'))()
           return {
-            // The restored extension must keep serving reads through its resolver.
             resolverRegistered:
               sdk.Resolver.getClass('extensions.github.repository.v1') !== undefined,
           }
         })
-        // NOTE: MF host instance identity is not asserted here. The unified entity
-        // UI replaces the host-side MF instance while restoring extensions during a
-        // participation cycle, so identity no longer holds on this branch.
       ).toEqual({ resolverRegistered: true })
       if (registryOrigin) {
         expect([...registryResponses]).toEqual(
@@ -477,7 +467,6 @@ export function registerGitHubNativeTests(): void {
       expect(githubApiCalls).toBe(0)
     } finally {
       releaseRemoteEntry()
-      // Timeout teardown may already have closed the page; DB cleanup must still run.
       if (!page.isClosed()) await page.goto('about:blank').catch(() => {})
       for (const id of createdRelations)
         await fetch(`${postgrestUrl}relations?id=eq.${id}`, { method: 'DELETE', headers })

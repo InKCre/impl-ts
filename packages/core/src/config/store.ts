@@ -10,7 +10,6 @@ import {
 } from './connections'
 import type { WebPeerIdentity } from '../peer/runtime'
 
-// Lazy import Peer to avoid circular imports
 const lazyPeer = async () => (await import('../peer/peer')).Peer
 const lazyWebPeerRuntime = async () => (await import('../peer/runtime')).WebPeerRuntime
 
@@ -22,9 +21,6 @@ const unconfiguredAdapter: ConfigAdapterWithWrite = {
   },
 }
 
-/**
- * Config store, includes metaConfig and peerConfig, managing their loading and saving.
- */
 export const useConfigStore = defineStore('inkcre-config', () => {
   const metaAdapter = shallowRef<ConfigAdapterWithWrite>(unconfiguredAdapter)
   const metaConfig = ref<MetaConfig>(MetaConfigSchema.parse({}))

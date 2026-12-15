@@ -8,6 +8,7 @@ import {
   GraphNavigationRetrievalManager,
   LexicalRetrievalManager,
   presentLexicalMatches,
+  type LexicalRetrievalResult,
   ResolverCache,
   type Block,
   type GraphDirection,
@@ -43,14 +44,8 @@ const SCALE_LIMITS: Record<SceneScale, number> = { compact: 8, standard: 20, bro
 const EXPANSION_MODE_KEY = 'inkcre.graph.expansionMode'
 const LAYOUT_KEY = 'inkcre.graph.layout'
 
-/**
- * Layout/routing work that requires the Vue Flow instance. The view wires these
- * to its `useVueFlow()` helpers; the composable stays free of rendering concerns.
- */
 export interface GraphSceneHooks {
-  /** After a full graph replace: run the selected layout, refresh internals, re-route edges. */
   layoutAndRoute: () => void
-  /** After an incremental merge: position new nodes, refresh, re-route, then focus the camera. */
   layoutMergedAndRoute: (newBlockIds: number[], focusBlock: number | null) => void
 }
 
@@ -60,14 +55,6 @@ interface PendingPreview {
   owns: () => boolean
 }
 
-/**
- * Graph scene state: route-driven scene identity, data loading (full replace and
- * incremental merge), preview resolution, and focal presentation.
- *
- * Generation-guarded throughout: any async result that arrives after a newer
- * load has started is discarded, including preview workers that capture the
- * extension host and connection they belong to.
- */
 export function useGraphScene(hooks: GraphSceneHooks) {
   const { t } = useI18n()
   const infoBaseRouter = getInfoBaseRouter()
@@ -91,12 +78,10 @@ export function useGraphScene(hooks: GraphSceneHooks) {
   const skipLayout = ref(false)
   const selectedBlock = ref<number | null>(null)
 
-  /** User-dragged coordinates survive relayouts until the scene reloads. */
   const positionCache = new Map<string, { x: number; y: number }>()
   const draggedNodes = new Set<string>()
 
   let generation = 0
-  /** Increments on every scene load; the view uses it to abort stale async work. */
   const epoch = ref(0)
 
   watch(expansionMode, (mode) => {
@@ -148,10 +133,14 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     return t('infoBase.graph.scene.default')
   })
 
-  // Restore may register reading destinations after the initial query has already returned.
+  let pendingRecall: LexicalRetrievalResult | undefined
   watch(extensionHostRestoreState, (state) => {
-    if (['restored', 'failed'].includes(state) && sceneAddress.value?.type === 'recall') {
-      void loadScene()
+    if (
+      pendingRecall &&
+      ['restored', 'failed'].includes(state) &&
+      sceneAddress.value?.type === 'recall'
+    ) {
+      void loadScene(pendingRecall)
     }
   })
 
@@ -212,15 +201,10 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     )
     applyPresentation()
     void loadPreviews(graph.blocks, incident, generation)
-    // Layout after a short delay to allow Vue Flow to measure nodes.
     setTimeout(() => {
       hooks.layoutAndRoute()
     }, 100)
   }
-
-  // --------------------------------------------------------------------------
-  // Preview resolution
-  // --------------------------------------------------------------------------
 
   const pendingPreviews = shallowRef<PendingPreview[]>([])
 
@@ -257,7 +241,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     if (entry.owns()) updatePreviewReady()
   }
 
-  // Both registration completion and a late early-lookup failure can make a retry ready.
   watch([extensionHostRestoreState, pendingPreviews], ([state]) => {
     if (!['restored', 'failed'].includes(state) || pendingPreviews.value.length === 0) return
     const pending = pendingPreviews.value
@@ -295,16 +278,11 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     if (owns()) updatePreviewReady()
   }
 
-  // --------------------------------------------------------------------------
-  // Scene loading
-  // --------------------------------------------------------------------------
-
-  async function loadScene(): Promise<void> {
+  async function loadScene(restored?: LexicalRetrievalResult): Promise<void> {
+    pendingRecall = undefined
     const current = ++generation
     epoch.value = current
     pendingPreviews.value = []
-    // Only show full loading state when graph is empty (first load).
-    // During smooth transitions, keep the existing graph visible while new data loads.
     const isFirstLoad = nodes.value.length === 0
     if (isFirstLoad) {
       status.value = 'loading'
@@ -349,8 +327,18 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         if (result.status === 'found') graph = result.graph
         else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
       } else {
-        const result = await LexicalRetrievalManager.retrieve({ query: address.query, limit: 20 })
-        const groups = await presentLexicalMatches(result.matches)
+        const result =
+          restored ??
+          (await LexicalRetrievalManager.retrieveCompactRecall({ query: address.query, limit: 20 }))
+        if (current !== generation) return
+        if (
+          'matches' in result &&
+          ['idle', 'restoring'].includes(extensionHostRestoreState.value)
+        ) {
+          pendingRecall = result
+        }
+        const groups =
+          'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
         graph = { blocks: groups.map((group) => group.block), relations: [] }
       }
       if (current !== generation) return
@@ -374,10 +362,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     }
   }
 
-  // --------------------------------------------------------------------------
-  // Focus and incremental expansion
-  // --------------------------------------------------------------------------
-
   function setNodeFocusing(blockId: number | null): void {
     nodes.value = nodes.value.map((node) => ({
       ...node,
@@ -393,13 +377,11 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     selectedBlock.value = block
     setNodeFocusing(block)
     if (expansionMode.value === 'incremental') {
-      // Incremental: load new neighborhood and merge into existing graph.
       void loadIncrementalBlock(block).finally(() => {
         transitioning.value = false
         setNodeFocusing(null)
       })
     } else {
-      // Smooth: replace graph, animate camera to new focal.
       void infoBaseRouter.push({ name: 'overview', focal_block: block })
     }
   }
@@ -425,7 +407,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       })
       if (current !== generation || !result?.graph) return
       mergeGraph(result.graph, block)
-      // Update URL to reflect new focal without full reload
       void infoBaseRouter.push({ name: 'overview', focal_block: block })
     } catch (cause) {
       console.error('[InfoBase] Failed to load incremental neighborhood.', cause)
@@ -456,7 +437,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     const newRelations = graph.relations.filter((relation) => !existingRelationIds.has(relation.id))
 
     if (newBlocks.length === 0 && newRelations.length === 0) {
-      // Just update focal highlighting and move camera to focal block
       applyPresentation()
       if (newFocalBlock !== null) {
         setTimeout(() => {
@@ -472,7 +452,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       incident.set(relation.to_, [...(incident.get(relation.to_) ?? []), relation])
     }
 
-    // Add new nodes with temporary positions (positioned by the layout hook)
     const newNodes = newBlocks.map((block) =>
       blockNode(block, {
         focal: block.id === newFocalBlock,
@@ -487,11 +466,9 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       })
     )
 
-    // Merge into existing graph
     nodes.value = [...nodes.value, ...newNodes]
     edges.value = [...edges.value, ...newEdges]
 
-    // Update focal highlighting
     const targetFocal = newFocalBlock ?? focalBlock.value
     const targetFocalRelation = newFocalRelation ?? focalRelation.value
     nodes.value = nodes.value.map((node) => ({
@@ -509,18 +486,14 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       },
     }))
 
-    // Load previews for new blocks only
     void loadPreviews(newBlocks, incident, generation)
 
-    // Layout only new nodes around existing graph, then focus camera.
-    // Set skipLayout to prevent the view from re-layouting all nodes.
     skipLayout.value = true
     setTimeout(() => {
       hooks.layoutMergedAndRoute(
         newBlocks.map((block) => block.id),
         newFocalBlock
       )
-      // Reset skipLayout after a delay to allow the measurement watcher to fire
       setTimeout(() => {
         skipLayout.value = false
       }, 200)
@@ -528,7 +501,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
   }
 
   return {
-    // State
     nodes,
     edges,
     status,
@@ -545,14 +517,12 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     positionCache,
     draggedNodes,
     epoch,
-    // Derived scene identity
     currentRoute,
     sceneAddress,
     sceneKey,
     focalBlock,
     focalRelation,
     sceneDescription,
-    // Actions
     applyPresentation,
     loadScene,
     focusBlock,

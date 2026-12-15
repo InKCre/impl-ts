@@ -5,7 +5,6 @@ export class StorageContentTooLargeError extends Error {
   }
 }
 
-/** Bound both declared length and decoded bytes as the body arrives. */
 export async function readResponseBytes(
   response: Response,
   maximumBytes: number

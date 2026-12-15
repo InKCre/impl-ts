@@ -55,8 +55,6 @@ onMounted(async () => {
   startupState.value = 'ready'
 
   window.addEventListener('beforeunload', () => {
-    // Browsers may end the page before cleanup completes, but never deliberately
-    // dispose Extension resources while our Job handlers are still draining.
     void shutdownCore().catch((error: unknown) => console.error('[Core] Shutdown failed', error))
   })
 })
@@ -99,12 +97,8 @@ watchEffect(() => {
   document.title = [...parts, 'InKCre'].join(' - ')
 })
 
-// --- data ---
 const sidebarExpanded = ref(false)
 
-// --- connection notice ---
-// Dismissal is per-connection-state and persisted only for the session; a real
-// state change (e.g. disabled → connecting → failed) surfaces a fresh notice.
 const CONNECTION_NOTICE_DISMISS_KEY = 'inkcre.connectionNotice.dismissed'
 const dismissedNoticeStates = ref<ReadonlySet<string>>(readDismissedNoticeStates())
 
@@ -126,21 +120,16 @@ function dismissConnectionNotice(): void {
   dismissedNoticeStates.value = next
   try {
     window.sessionStorage.setItem(CONNECTION_NOTICE_DISMISS_KEY, JSON.stringify([...next]))
-  } catch {
-    // sessionStorage may be unavailable (private mode); dismissal is best-effort.
-  }
+  } catch {}
 }
 
 watch(webPeerConnectionState, (state) => {
-  // A peer that becomes ready clears its dismissal so future notices surface.
   if (state !== 'ready') return
   if (dismissedNoticeStates.value.size === 0) return
   dismissedNoticeStates.value = new Set()
   try {
     window.sessionStorage.removeItem(CONNECTION_NOTICE_DISMISS_KEY)
-  } catch {
-    // ignore
-  }
+  } catch {}
 })
 
 const connectionNoticeVisible = computed(
@@ -211,7 +200,6 @@ const connectionNoticeVisible = computed(
           <InkButton v-if="startupState === 'failed'" @click="reload">
             {{ t('common.retry') }}
           </InkButton>
-          <!-- Full navigation opens Settings' recovery bootstrap without the partial runtime. -->
           <a href="/settings">{{ t('common.settings') }}</a>
         </div>
       </main>
@@ -363,8 +351,6 @@ a {
   color: inherit;
 }
 
-/* Visually hidden but present for assistive tech. Use on h1 when the
-   InkHeader page-title already conveys the current page visually. */
 .sr-only {
   position: absolute;
   inline-size: 1px;
@@ -377,17 +363,12 @@ a {
   border: 0;
 }
 
-/* Global keyboard focus indicator. `:where()` keeps specificity at 0 so any
-   component-level `:focus-visible` style wins over this baseline. */
 :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex='-1'])):focus-visible {
   outline: 2px solid var(--sys-color-text-base);
   outline-offset: 2px;
   border-radius: 0;
 }
 
-/* Honour the user's reduced-motion preference: make every transition and
-   animation instantaneous. Component-level `transition: none` rules still win
-   where they exist. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -399,8 +380,6 @@ a {
   }
 }
 
-/* WCAG 2.5.5: on touch-first viewports, interactive elements should be at
-   least 44×44px. Desktop retains its denser 36px rhythm. */
 @media (max-width: 768px) {
   button,
   [role='button'],

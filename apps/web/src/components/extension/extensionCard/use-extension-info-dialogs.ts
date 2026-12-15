@@ -14,11 +14,6 @@ import {
 import type { JsonEditorValidation } from '@inkcre/ui-web'
 import type { ExtensionCardData, useExtensionPeerRuntime } from './use-extension-peer-runtime'
 
-/**
- * Documentation and shared-config dialogs for an extension card. The config
- * editor can pick a schema from any peer that published one; saving updates the
- * shared extension record.
- */
 export function useExtensionInfoDialogs(options: {
   data: ExtensionCardData
   runtime: ReturnType<typeof useExtensionPeerRuntime>
@@ -26,8 +21,6 @@ export function useExtensionInfoDialogs(options: {
 }) {
   const { t } = useI18n()
   const { data, runtime, onUpdated } = options
-
-  // --- Documentation ---
 
   const documentation = ref<ExtensionDocumentationLink[]>([])
   const docsOpen = ref(false)
@@ -89,8 +82,6 @@ export function useExtensionInfoDialogs(options: {
       if (request === documentationRequest) docsLoading.value = false
     }
   }
-
-  // --- Shared config ---
 
   const configOpen = ref(false)
   const configSaving = ref(false)

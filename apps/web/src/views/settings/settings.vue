@@ -127,7 +127,6 @@ const SettingsExportSchema = z.union([
   }),
 ])
 
-// Synchronize metaFormConfig with configStore.metaConfig
 watch(
   () => configStore.metaConfig,
   (newMetaConfig) => {
@@ -149,7 +148,6 @@ onMounted(async () => {
   }
 })
 
-// Current locale (computed for v-model)
 const currentLocale = computed({
   get: () => i18n.global.locale.value as string,
   set: (value: string) => {

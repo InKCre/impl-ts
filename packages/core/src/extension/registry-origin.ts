@@ -35,7 +35,6 @@ const DeploymentRegistryConfigSchema = z.object({
   value: z.object({ extension_registry_url: RegistryOriginSchema }),
 })
 
-/** Resolve one Registry operation from Peer owner, deployment, then product fallback. */
 export class ExtensionRegistryOriginResolver {
   constructor(
     private readonly peerOverride: () => string,
