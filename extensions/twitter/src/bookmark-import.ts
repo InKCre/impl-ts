@@ -1,8 +1,10 @@
+import { z } from 'zod'
 import { Block, Relation } from '@inkcre/core'
 import type { BookmarkExport } from './bookmark-export'
 import { ArchiveMediaResolver, ArchivePostResolver, ArchiveUserResolver } from './resolver'
 import {
   IdSchema,
+  parseStored,
   referenceSchema as schema,
   PostReferenceSchema,
   PostSchema,
@@ -10,8 +12,6 @@ import {
   type PostReference,
 } from './schema'
 
-// Keep an old root's identity on reimport, even when this distribution cannot render it.
-const legacyPost = 'extensions.twitter.tweet.v1'
 const resolvers = {
   posts: ArchivePostResolver.type,
   users: ArchiveUserResolver.type,
@@ -22,10 +22,11 @@ const kinds = [...importedKinds, 'users'] as const
 const batchSize = 100
 const pageSize = 200
 const storedPostSchema = PostSchema.loose()
+const nativeRecordSchema = z.object({ id: IdSchema }).loose()
 
 type Kind = keyof typeof resolvers
-type NativeRecord = Record<string, unknown> & { id: Id }
-type Root = { id: number; resolver: string; updated_at: string | null; record: NativeRecord }
+type NativeRecord = z.infer<typeof nativeRecordSchema>
+type Root = { id: number; updated_at: string | null; record: NativeRecord }
 type Reference = { kind: Kind; id: Id; content: PostReference }
 
 function byKind<T>(create: () => T) {
@@ -50,33 +51,15 @@ async function* pages<Row extends { id: number }>(
   }
 }
 
-function readJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
-
-function readRecord(content: string, legacy: boolean): NativeRecord | undefined {
-  const json = legacy ? content.replace(/("id"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"') : content
-  const value = readJson(json)
-  if (value && typeof value === 'object' && 'id' in value) {
-    const id = IdSchema.safeParse(value.id).data
-    if (id) return { ...value, id }
-  }
-}
-
 async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
-  const types = kind === 'posts' ? [resolvers.posts, legacyPost] : [resolvers[kind]]
   for (const group of batches(ids)) {
     const wanted = new Set(group)
-    const pattern = `[{,][[:space:]]*"id"[[:space:]]*:[[:space:]]*"?(${group.join('|')})"?[[:space:]]*[,}]`
+    const pattern = `[{,][[:space:]]*"id"[[:space:]]*:[[:space:]]*"(${group.join('|')})"[[:space:]]*[,}]`
     const query = (after: number) =>
       Block.dbApi
         .from()
-        .select('id,resolver,content,updated_at')
-        .in('resolver', types)
+        .select('id,content,updated_at')
+        .eq('resolver', resolvers[kind])
         .is('storage', null)
         .filter('content', 'match', pattern)
         .gt('id', after)
@@ -85,13 +68,9 @@ async function findRoots(kind: Kind, ids: Id[], roots: Map<Id, Root>) {
         .throwOnError()
     for await (const rows of pages(query)) {
       for (const row of rows) {
-        const legacy = row.resolver === legacyPost
-        const record = readRecord(row.content, legacy)
-        if (!record || !wanted.has(record.id)) continue
-        const previous = roots.get(record.id)
-        if (!previous || (!legacy && previous.resolver === legacyPost)) {
+        const record = parseStored(row.content, nativeRecordSchema)
+        if (record && wanted.has(record.id) && !roots.has(record.id))
           roots.set(record.id, { ...row, record })
-        }
       }
     }
   }
@@ -162,7 +141,7 @@ async function addReferences(posts: Map<Id, Reference[]>, roots: Record<Kind, Ma
     for await (const rows of pages(query)) {
       for (const row of rows) {
         if (row.from_ === null || row.to_ === null) continue
-        const ref = PostReferenceSchema.safeParse(readJson(row.content)).data
+        const ref = parseStored(row.content, PostReferenceSchema)
         if (ref) desired.delete(referenceKey(row.from_, row.to_, ref))
       }
     }
@@ -201,7 +180,7 @@ export async function importBookmarkBatch(
   for (const kind of importedKinds) {
     for (const [id, incoming] of records[kind]) {
       const root = roots[kind].get(id)
-      if (!root || root.resolver === legacyPost) continue
+      if (!root) continue
       const record = supplement(root.record, incoming)
       records[kind].set(id, record)
       if (record !== root.record) updates.push({ root, content: JSON.stringify(record) })
@@ -238,10 +217,10 @@ export async function importBookmarkBatch(
             content: JSON.stringify(record),
           }))
         )
-        .select('id,resolver,content,updated_at')
+        .select('id,content,updated_at')
         .throwOnError()
       for (const row of rows) {
-        const record = readRecord(row.content, false)
+        const record = parseStored(row.content, nativeRecordSchema)
         if (record) roots[kind].set(record.id, { ...row, record })
       }
       if (group.some(({ id }) => !roots[kind].has(id))) {

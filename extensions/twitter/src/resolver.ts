@@ -1,4 +1,3 @@
-import type { ZodType } from 'zod'
 import { markRaw } from 'vue'
 import {
   Block,
@@ -14,6 +13,7 @@ import {
 } from '@inkcre/core'
 import {
   MediaRecordSchema,
+  parseStored,
   PostRecordSchema,
   PostReferenceSchema,
   UserRecordSchema,
@@ -46,15 +46,6 @@ export type ArchivePostContentModel = {
 export type ArchiveMediaContentModel = {
   media: MediaRecord
   content: ImageSolvedContent | VideoSolvedContent | null
-}
-
-function related<T>(value: string | undefined, schema: ZodType<T>): T | null {
-  if (!value) return null
-  try {
-    return schema.parse(JSON.parse(value))
-  } catch {
-    return null
-  }
 }
 
 function postIndexText(post: Post): string {
@@ -91,7 +82,7 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
       refresh: options.refresh,
     })
     const references = relations.flatMap(({ content, to_ }) => {
-      const reference = related(content, PostReferenceSchema)
+      const reference = parseStored(content, PostReferenceSchema)
       return reference ? [{ blockId: to_, reference }] : []
     })
     const blocks = await Block.getMany(references.map((ref) => ref.blockId))
@@ -102,15 +93,15 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
       const block = byId.get(blockId)
       if (reference.type === 'author') {
         if (!('authorId' in post) || block?.resolver !== ArchiveUserResolver.type) continue
-        const record = related(block.content, UserRecordSchema)
+        const record = parseStored(block.content, UserRecordSchema)
         if (record?.id !== post.authorId) continue
         author ??= record
         resolved.push({ blockId, reference, record })
       } else {
         const record =
           reference.type === 'media'
-            ? related(block?.content, MediaRecordSchema)
-            : related(block?.content, PostRecordSchema)
+            ? parseStored(block?.content, MediaRecordSchema)
+            : parseStored(block?.content, PostRecordSchema)
         resolved.push({ blockId, reference, record })
       }
     }

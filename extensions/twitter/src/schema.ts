@@ -272,6 +272,15 @@ export const PostReferenceSchema = z.discriminatedUnion('type', [
 ])
 export type PostReference = z.infer<typeof PostReferenceSchema>
 
+export function parseStored<T>(value: string | undefined, schema: z.ZodType<T>): T | null {
+  if (!value) return null
+  try {
+    return schema.parse(JSON.parse(value))
+  } catch {
+    return null
+  }
+}
+
 export const PostRecordSchema = z.union([strictObject({ id: IdSchema }), PostSchema])
 export const UserRecordSchema = z.union([strictObject({ id: IdSchema }), UserSchema])
 export const MediaRecordSchema = z.union([strictObject({ id: IdSchema }), MediaSchema])
