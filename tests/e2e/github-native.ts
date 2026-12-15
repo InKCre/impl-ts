@@ -47,10 +47,15 @@ export function registerGitHubNativeTests(): void {
       },
     }
     const cors = { 'Access-Control-Allow-Origin': '*' }
+    const blockReads: string[] = []
     let leaseRenewals = 0
     let jobScans = 0
     page.on('request', (request) => {
       const url = new URL(request.url())
+      if (url.pathname.endsWith('/blocks') && request.method() === 'GET') {
+        const filter = url.searchParams.get('id')
+        if (filter) blockReads.push(filter)
+      }
       if (url.pathname.endsWith('/rpc/renew_peer_lease')) leaseRenewals++
       if (url.pathname.endsWith('/jobs') && url.searchParams.get('status') === 'eq.pending')
         jobScans++
@@ -242,12 +247,19 @@ export function registerGitHubNativeTests(): void {
         [repository, 'fixture-org/demo'],
         [list, 'Fixture Favorites'],
       ] as const) {
+        blockReads.length = 0
         await page.goto(`/info-base/list/blocks/${id}/content`)
         await expect(
           page
             .locator('.github-content:not(.github-content--compact)')
             .getByRole('heading', { name: title, exact: true })
         ).toBeVisible()
+        if (id === user) {
+          // Stars and lists share one lookup, even though both Lists and Owned use "owns".
+          expect(blockReads.filter((filter) => filter !== `eq.${user}`)).toEqual([
+            `in.(${repository},${list})`,
+          ])
+        }
       }
       const content = page.locator('.github-content:not(.github-content--compact)')
       await expect(
