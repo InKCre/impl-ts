@@ -237,15 +237,19 @@ export function registerGitHubNativeTests(): void {
       await page.goto(contentPath)
       const readerPopup = page.locator('.solved-content-popup')
       await expect(readerPopup.getByText(`inkcre/github · v${version}`)).toBeVisible()
+      const node = page.locator(`.vue-flow__node[data-id="${list}"]`)
+      await expect(node.locator('.web-reader-recovery')).toContainText(
+        `inkcre/github · v${version}`
+      )
+      await expect(node).not.toContainText('Preview unavailable')
       const source = registryOrigin ?? publishingRepository
       await expect(
         readerPopup.getByRole('link', { name: source.replace(/^https?:\/\//, '') })
       ).toHaveAttribute('href', source)
       await readerPopup.getByRole('button', { name: 'Install and enable', exact: true }).click()
       await expect(readerPopup.getByRole('heading', { name: 'Fixture Favorites' })).toBeVisible()
-      await expect(
-        page.locator(`.vue-flow__node[data-id="${list}"] .github-content--compact`)
-      ).toContainText('Fixture Favorites')
+      await expect(node.locator('.github-content--compact')).toContainText('Fixture Favorites')
+      await expect(node.locator('.web-reader-recovery')).toHaveCount(0)
 
       await expect(page).toHaveURL(new RegExp(`${contentPath}$`))
       const afterReaderInstall = await githubSelections()

@@ -61,6 +61,9 @@ const inspect = () => emit('inspect', props.data.block.id)
         :resolver="data.resolver"
         :solved-content="data.solvedContent"
       />
+      <span v-else-if="data.previewStatus === 'missing-reader'">{{
+        t('infoBase.graph.exploreBlock', { block: data.block.id })
+      }}</span>
       <span v-else class="block-node__preview-error">{{
         t('infoBase.graph.previewUnavailable')
       }}</span>
