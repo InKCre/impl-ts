@@ -362,3 +362,23 @@ void test('reported count differences from hidden items do not turn a fully trav
   assert.equal(result!.folders['900123']!.reported_count, 41)
   assert.equal(result!.folders['900123']!.rows, 2)
 })
+
+void test('two folders retain distinct pairs and unknown values cannot erase earlier membership data', () => {
+  const first = favoriteGraph(account, page([11], false))
+  const secondPage = page([11], false)
+  secondPage.folder.id = '900124'
+  const second = favoriteGraph(account, secondPage)
+  assert.equal(first.folder, 'folder:900123')
+  assert.equal(second.folder, 'folder:900124')
+  for (const data of [first, second]) {
+    assert.equal(data.records.get('video:11')?.kind, 'video')
+    assert.deepEqual([...data.memberships], [['video:11', page([11], false).items[0]!.membership]])
+  }
+  const duplicates = page([11, 11], false)
+  duplicates.items[1]!.membership.favored_at = undefined
+  const repeated = favoriteGraph(account, duplicates)
+  assert.deepEqual(
+    [...repeated.memberships],
+    [['video:11', { ...duplicates.items[0]!.membership, position_in_page: 1 }]]
+  )
+})

@@ -1747,7 +1747,7 @@ test('Recall delegates one read to its destination and discards stale path searc
     release = resolve
   })
   let fail = false
-  await page.route(`${coreUrl}lexical-retrieval`, async (route) => {
+  await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
     requests++
     await pending
     if (fail) await route.fulfill({ status: 503, json: { message: 'Unavailable' } })

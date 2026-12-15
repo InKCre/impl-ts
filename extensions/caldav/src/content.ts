@@ -103,6 +103,34 @@ function values(component: ICAL.Component, name: string): string[] {
   return component.getAllProperties(name).flatMap((property) => property.getValues().map(valueText))
 }
 
+const calendarFields = new Set(
+  `uid summary description location comment categories contact url resources
+  organizer attendee dtstart due dtend duration status completed priority
+  percent-complete rrule rdate exdate exrule recurrence-id`.split(/\s+/)
+)
+
+export function calendarLexicalText(text: string): string | null {
+  const calendar = new ICAL.Component(ICAL.parse(text))
+  if (calendar.name !== 'vcalendar') return null
+  const parts: string[] = []
+  for (const component of calendar.getAllSubcomponents()) {
+    if (!['vevent', 'vtodo', 'vjournal'].includes(component.name)) continue
+    for (const property of component.getAllProperties()) {
+      if (!calendarFields.has(property.name)) continue
+      for (const name of ['tzid', 'cn']) parts.push(valueText(property.getParameter(name)))
+      const values = property
+        .getValues()
+        .map((value) =>
+          value instanceof ICAL.Time || value instanceof ICAL.Period
+            ? value.toICALString()
+            : valueText(value)
+        )
+      parts.push(values.join(','))
+    }
+  }
+  return parts.filter(Boolean).join('\n') || null
+}
+
 function calendarItem(component: ICAL.Component): CalendarItem {
   return {
     kind: component.name as CalendarItem['kind'],

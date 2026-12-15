@@ -313,7 +313,7 @@ function closeSidePanel(): void {
           v-if="placeholder.state === 'error'"
           :text="t('infoBase.graph.retry')"
           theme="primary"
-          @click="loadScene"
+          @click="loadScene()"
         />
         <InkButton
           v-else
@@ -383,7 +383,7 @@ function closeSidePanel(): void {
     <BlockInspectorPopup
       v-if="currentRoute?.name === 'block'"
       :block="currentRoute.block"
-      @ruminated="loadScene"
+      @ruminated="loadScene()"
     />
     <RelationInspectorPopup
       v-else-if="currentRoute?.name === 'relation'"

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Block, Relation, Source } from '@inkcre/core'
+import { readRelated } from '../src/related.ts'
 import { BilibiliRepository } from '../src/repository.ts'
 import { favoriteGraph } from '../src/graph.ts'
 import { advanceProgress, startProgress } from '../src/progress.ts'
@@ -37,6 +38,12 @@ class Query {
   }
   in(key: string, values: unknown[]) {
     this.filters.push((row) => values.includes(row[key]))
+    return this
+  }
+  filter(key: string, operator: string, pattern: string) {
+    assert.equal(operator, 'match')
+    const regexp = new RegExp(pattern.replaceAll('[[:space:]]', '\\s'))
+    this.filters.push((row) => regexp.test(String(row[key])))
     return this
   }
   order() {
@@ -163,18 +170,30 @@ function attach(context: { after: (action: () => void) => void }, database: Data
     ;[Block.dbApi, Relation.dbApi, Source.dbApi] = originals as typeof originals
   })
 }
-function savedGraph(database: Database, value: Source) {
+function savedGraph(database: Database, value: Source, legacy = false) {
   const folder = database.rows.blocks.find((row) => row.resolver === resolverTypes.folder)!
   const video = database.rows.blocks.find(
     (row) => row.resolver === resolverTypes.video && JSON.parse(String(row.content)).aid === '11'
   )!
-  const memberLink = database.rows.relations.find(
-    (row) => row.from_ === folder.id && row.content === 'contains'
-  )!
-  const item = database.rows.relations.find(
-    (row) => row.from_ === memberLink.to_ && row.content === 'item'
-  )!
-  assert.equal(item.to_, video.id)
+  if (legacy) {
+    const memberLink = database.rows.relations.find(
+      (row) => row.from_ === folder.id && row.content === 'contains'
+    )!
+    const item = database.rows.relations.find(
+      (row) => row.from_ === memberLink.to_ && row.content === 'item'
+    )!
+    assert.equal(item.to_, video.id)
+  } else {
+    const favorites = database.rows.relations.filter(
+      (row) => row.from_ === folder.id && row.to_ === video.id
+    )
+    assert.equal(favorites.length, 1)
+    assert.deepEqual(JSON.parse(String(favorites[0]!.content)), {
+      schema: 'extensions.bilibili.favorite.v1',
+      ...page().items[0]!.membership,
+    })
+    assert.ok(!database.rows.blocks.some((row) => row.resolver === resolverTypes.membership))
+  }
   const anchor = database.rows.blocks.find((row) => row.id === value.block)!
   assert.equal(anchor.resolver, 'core.source.v1')
   assert.equal(JSON.parse(String(anchor.content)).id, value.id)
@@ -211,7 +230,8 @@ void test('ordinary pretty-printed JSON from another Peer is reused and repeat c
     { id: 3, from_: 14, to_: 12, content: 'item' },
     { id: 4, from_: 12, to_: 13, content: 'author' },
     { id: 5, from_: 15, to_: 10, content: 'collects' },
-    { id: 6, from_: 12, to_: 16, content: 'user:note' }
+    { id: 6, from_: 12, to_: 16, content: 'user:note' },
+    { id: 7, from_: 16, to_: 14, content: 'user:reference' }
   )
   const ids = database.rows.blocks.map((row) => row.id)
   const userEdge = structuredClone(database.rows.relations[5])
@@ -225,7 +245,13 @@ void test('ordinary pretty-printed JSON from another Peer is reused and repeat c
     database.rows.relations.find((row) => row.id === 6),
     userEdge
   )
-  assert.equal(database.rows.relations.length, 6)
+  assert.equal(database.rows.relations.length, 7)
+  assert.equal(database.rows.relations[6]!.to_, 14)
+  const legacy = JSON.parse(String(database.rows.blocks.find((row) => row.id === 14)!.content))
+  assert.equal(legacy.availability, 'unavailable')
+  assert.deepEqual((await readRelated(11, 'folder', 'videos', 0)).items[0]?.membership, legacy)
+  assert.deepEqual((await readRelated(12, 'video', 'folders', 0)).items[0]?.membership, legacy)
+  assert.equal((await readRelated(14, 'membership', 'item', 0)).items[0]?.blockId, 12)
   assert.equal(
     JSON.parse(String(database.rows.blocks.find((row) => row.id === 10)!.content)).avatar_url,
     'https://example.com/avatar.png'
@@ -239,7 +265,7 @@ void test('ordinary pretty-printed JSON from another Peer is reused and repeat c
     '2025-01-01T00:00:00.000Z'
   )
   assert.equal(value.block, 15)
-  savedGraph(database, value)
+  savedGraph(database, value, true)
 })
 
 void test('two folders share a video and keep separate membership links on replay', async (context) => {
@@ -255,14 +281,12 @@ void test('two folders share a video and keep separate membership links on repla
     database.rows.relations.filter((row) => row.content === content)
   assert.equal(links('owns').length, 2)
   assert.equal(links('author').length, 1)
-  assert.equal(links('contains').length, 2)
-  assert.equal(new Set(links('contains').map((row) => row.from_)).size, 2)
-  assert.equal(new Set(links('contains').map((row) => row.to_)).size, 2)
-  assert.deepEqual(
-    links('contains').map((row) => row.to_),
-    links('item').map((row) => row.from_)
+  const favorites = database.rows.relations.filter((row) =>
+    String(row.content).includes('extensions.bilibili.favorite.v1')
   )
-  assert.equal(new Set(links('item').map((row) => row.to_)).size, 1)
+  assert.equal(favorites.length, 2)
+  assert.equal(new Set(favorites.map((row) => row.from_)).size, 2)
+  assert.equal(new Set(favorites.map((row) => row.to_)).size, 1)
 })
 
 void test('replay finds the right membership beyond a short first page', async (context) => {
@@ -285,14 +309,19 @@ void test('replay finds the right membership beyond a short first page', async (
   )
   await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
   await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
-  assert.equal(database.rows.relations.filter((row) => row.content === 'contains').length, 2)
+  assert.equal(database.rows.relations.filter((row) => row.content === 'contains').length, 1)
   const currentVideo = database.rows.blocks.find(
     (row) => row.resolver === resolverTypes.video && JSON.parse(String(row.content)).aid === '11'
   )!
   const currentItem = database.rows.relations.find(
-    (row) => row.content === 'item' && row.to_ === currentVideo.id
+    (row) => row.from_ === 10 && row.to_ === currentVideo.id
   )!
-  assert.notEqual(currentItem.from_, 12)
+  assert.equal(JSON.parse(String(currentItem.content)).schema, 'extensions.bilibili.favorite.v1')
+  const list = await readRelated(10, 'folder', 'videos', 0)
+  assert.deepEqual(
+    list.items.map((item) => item.blockId),
+    [11, currentVideo.id]
+  )
   assert.equal(database.rows.relations.find((row) => row.id === 2)!.to_, 11)
 })
 
@@ -302,7 +331,9 @@ void test('partial graph failure leaves progress unchanged and the next executio
   const value = source()
   database.rows.sources.push(structuredClone(value) as unknown as Row)
   database.failBefore = (query) =>
-    query.table === 'relations' && query.action === 'insert' && query.values.content === 'contains'
+    query.table === 'relations' &&
+    query.action === 'insert' &&
+    String(query.values.content).includes('extensions.bilibili.favorite.v1')
   await assert.rejects(
     new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value)),
     /write failed/
@@ -310,19 +341,13 @@ void test('partial graph failure leaves progress unchanged and the next executio
   assert.deepEqual(value.state, { kept: true })
   assert.deepEqual(database.rows.sources[0]!.state, { kept: true })
   const originalVideo = database.rows.blocks.find((row) => row.resolver === resolverTypes.video)!.id
-  const incompleteMember = database.rows.blocks.find(
-    (row) => row.resolver === resolverTypes.membership
-  )!.id
-  assert.ok(
-    database.rows.relations.some((row) => row.from_ === incompleteMember && row.content === 'item')
-  )
+  assert.ok(!database.rows.blocks.some((row) => row.resolver === resolverTypes.membership))
   database.failBefore = null
   await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
   assert.equal(
     database.rows.blocks.find((row) => row.resolver === resolverTypes.video)!.id,
     originalVideo
   )
-  assert.ok(database.rows.blocks.some((row) => row.id === incompleteMember))
   assert.ok(Object.hasOwn(value.state, 'bilibili'))
   savedGraph(database, value)
 })
@@ -381,14 +406,18 @@ void test('failure of the final Source update reuses the already saved graph and
   savedGraph(database, value)
 })
 
-void test('normal paginated graph reads find existing objects beyond the service row cap', async (context) => {
+void test('native lookup filters by page identities and handles capped results', async (context) => {
   const database = new Database()
   attach(context, database)
   const value = source()
   database.rows.sources.push(structuredClone(value) as unknown as Row)
   for (let id = 1; id <= 1100; id++)
     database.rows.blocks.push(block(id, resolverTypes.user, { mid: String(1000000 + id) }))
-  database.rows.blocks.push(block(1101, resolverTypes.user, account))
+  database.pageLimit = 1
+  database.rows.blocks.push(
+    block(1101, resolverTypes.user, account),
+    block(1102, resolverTypes.video, { aid: '11', title: '既有视频' })
+  )
   await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
   const users = database.rows.blocks.filter(
     (row) =>
@@ -398,4 +427,175 @@ void test('normal paginated graph reads find existing objects beyond the service
     users.map((row) => row.id),
     [1101]
   )
+  assert.equal(database.rows.blocks.filter((row) => row.resolver === resolverTypes.video).length, 1)
+  assert.ok(
+    database.events.filter((event) => event.table === 'blocks' && event.action === 'read').length <
+      5
+  )
+})
+
+void test('a video shared across folders keeps one identity and updates only the matching favorite', async (context) => {
+  const database = new Database()
+  attach(context, database)
+  const value = source()
+  database.rows.sources.push(structuredClone(value) as unknown as Row)
+  const first = page()
+  first.items[0]!.video.title = '已知标题'
+  first.items[0]!.membership = {
+    availability: 'available',
+    observed_at: '2026-11-05T00:00:00Z',
+    favored_at: '2026-01-01T00:00:00Z',
+    page_number: 1,
+    position_in_page: 4,
+  }
+  const second = page()
+  second.folder.id = '900124'
+  const repository = new BilibiliRepository()
+  for (const current of [first, second]) {
+    await repository.reconcilePage(value, favoriteGraph(account, current), next(value))
+  }
+  const folders = database.rows.blocks.filter((row) => row.resolver === resolverTypes.folder)
+  const videos = database.rows.blocks.filter((row) => row.resolver === resolverTypes.video)
+  assert.equal(videos.length, 1)
+  const video = videos[0]!
+  assert.equal(JSON.parse(String(video.content)).title, '已知标题')
+  const direct = database.rows.relations.find(
+    (row) => row.from_ === folders[0]!.id && row.to_ === video.id
+  )!
+  const directId = direct.id
+  direct.content = JSON.stringify(JSON.parse(String(direct.content)), null, 2)
+  const other = { id: 100, from_: folders[0]!.id, to_: video.id, content: 'user:note' }
+  database.rows.relations.push(structuredClone(other))
+  const fresh = page()
+  Object.assign(fresh.items[0]!.membership, {
+    favored_at: undefined,
+    page_number: 3,
+    position_in_page: 0,
+  })
+  const before = database.rows.relations.length
+  for (let n = 0; n < 2; n++)
+    await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, fresh), next(value))
+  assert.equal(database.rows.relations.length, before)
+  assert.deepEqual(
+    database.rows.relations.find((row) => row.id === 100),
+    other
+  )
+  assert.equal(
+    database.events.filter((event) => event.table === 'relations' && event.action === 'update')
+      .length,
+    1
+  )
+  const updated = JSON.parse(
+    String(database.rows.relations.find((row) => row.id === directId)!.content)
+  )
+  assert.equal(updated.page_number, 3)
+  assert.equal(updated.favored_at, first.items[0]!.membership.favored_at)
+  assert.equal(updated.availability, 'unavailable')
+  database.events.length = 0
+  const reverse = await readRelated(video.id, 'video', 'folders', 0)
+  assert.deepEqual(
+    reverse.items.map((record) => record.membership?.page_number),
+    [3, undefined]
+  )
+  assert.deepEqual(reverse.items[1]?.membership, second.items[0]!.membership)
+  assert.deepEqual(
+    database.events.map((event) => event.table),
+    ['relations', 'blocks']
+  )
+  assert.ok(!database.rows.blocks.some((row) => row.resolver === resolverTypes.membership))
+})
+
+void test('a mixed list paginates by relation ID, keeping legacy references but showing a coexisting direct favorite once', async (context) => {
+  const database = new Database()
+  attach(context, database)
+  database.pageLimit = 7
+  const old = { availability: 'unknown', observed_at: '2026-01-01T00:00:00Z' }
+  database.rows.blocks.push(
+    block(1, resolverTypes.folder, { id: '900123' }),
+    block(2, resolverTypes.membership, old),
+    block(3, resolverTypes.membership, old)
+  )
+  database.rows.relations.push(
+    { id: 1, from_: 1, to_: 2, content: 'contains' },
+    { id: 2, from_: 2, to_: 100, content: 'item' },
+    { id: 3, from_: 1, to_: 3, content: 'contains' },
+    { id: 4, from_: 3, to_: 151, content: 'item' }
+  )
+  const favorite = { schema: 'extensions.bilibili.favorite.v1', ...page().items[0]!.membership }
+  for (let id = 100; id <= 151; id++) {
+    database.rows.blocks.push(block(id, resolverTypes.video, { aid: String(id) }))
+    if (id > 100)
+      database.rows.relations.push({
+        id,
+        from_: 1,
+        to_: id,
+        content: JSON.stringify(favorite, null, 2),
+      })
+  }
+  const first = await readRelated(1, 'folder', 'videos', 0)
+  assert.equal(first.nextOffset, 50)
+  const last = await readRelated(1, 'folder', 'videos', first.nextOffset!)
+  assert.equal(last.nextOffset, null)
+  const items = [...first.items, ...last.items]
+  assert.deepEqual(
+    items.map((entry) => entry.blockId),
+    Array.from({ length: 52 }, (_, i) => i + 100)
+  )
+  assert.deepEqual(items[0]?.membership, old)
+  assert.equal(items.at(-1)?.membership?.availability, 'unavailable')
+  assert.equal((await readRelated(3, 'membership', 'item', 0)).items[0]?.blockId, 151)
+  const reverse = await readRelated(151, 'video', 'folders', 0)
+  assert.equal(reverse.items.length, 1)
+  assert.equal(reverse.items[0]?.membership?.availability, 'unavailable')
+})
+
+void test('a shared legacy record cannot be overwritten with the facts of one folder', async (context) => {
+  const database = new Database()
+  attach(context, database)
+  const value = source()
+  database.rows.sources.push(structuredClone(value) as unknown as Row)
+  const legacy = block(4, resolverTypes.membership, {
+    availability: 'available',
+    observed_at: '2025-01-01T00:00:00Z',
+  })
+  database.rows.blocks.push(
+    block(1, resolverTypes.folder, { id: '900123' }),
+    block(2, resolverTypes.folder, { id: '900124' }),
+    block(3, resolverTypes.video, { aid: '11' }),
+    structuredClone(legacy)
+  )
+  database.rows.relations.push(
+    { id: 1, from_: 1, to_: 4, content: 'contains' },
+    { id: 2, from_: 2, to_: 4, content: 'contains' },
+    { id: 3, from_: 4, to_: 3, content: 'item' }
+  )
+  await assert.rejects(
+    new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value)),
+    /多个归属/
+  )
+  assert.deepEqual(
+    database.rows.blocks.find((row) => row.id === 4),
+    legacy
+  )
+  assert.deepEqual(value.state, { kept: true })
+  assert.ok(!database.rows.relations.some((row) => row.from_ === 1 && row.to_ === 3))
+})
+
+void test('after a lost favorite insert response a retry finds the same edge', async (context) => {
+  const database = new Database()
+  attach(context, database)
+  const value = source()
+  database.rows.sources.push(structuredClone(value) as unknown as Row)
+  database.failAfter = (query) =>
+    query.table === 'relations' &&
+    query.action === 'insert' &&
+    String(query.values.content).includes('extensions.bilibili.favorite.v1')
+  await assert.rejects(
+    new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value)),
+    /create outcome unknown/
+  )
+  assert.deepEqual(value.state, { kept: true })
+  database.failAfter = null
+  await new BilibiliRepository().reconcilePage(value, favoriteGraph(account, page()), next(value))
+  savedGraph(database, value)
 })

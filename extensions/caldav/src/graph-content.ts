@@ -2,7 +2,14 @@ import ICAL from 'ical.js'
 import { z } from 'zod'
 
 export const propertyPrefix = 'caldav:property:'
-export const graphContentSchema = z.object({ href: z.string(), remainder: z.string() })
+export const graphContentSchema = z
+  .object({
+    href: z.string(),
+    remainder: z.string(),
+    // Only the writing peer interprets the optional sync binding.
+    nextcloud: z.record(z.string(), z.unknown()).nullish(),
+  })
+  .strict()
 export const propertyLinkSchema = z
   .object({
     component: z.tuple([z.string(), z.string(), z.string()]).nullable(),

@@ -68,6 +68,7 @@ export const ContainsRelationSchema = z.strictObject({
   type: z.literal('contains'),
   uid_validity: z.number().int().positive(),
   uid: z.number().int().positive(),
+  flags: z.array(CanonicalMailFlagSchema).optional(),
 })
 export type ContainsRelation = z.infer<typeof ContainsRelationSchema>
 
@@ -96,7 +97,8 @@ export interface SolvedEmail {
     address: SolvedBlock<CanonicalEmailAddress>
   }>
   mailboxes: Array<{ relation: ContainsRelation; mailbox: SolvedBlock<CanonicalMailbox> }>
-  flags: Array<{ flag: SolvedBlock<CanonicalMailFlag> }>
+  // Legacy tags. A membership with an explicit flags array owns the current snapshot.
+  flags: Array<{ flag: SolvedBlock<CanonicalMailFlag>; mailboxId?: number }>
   parents: Array<SolvedBlock<CanonicalEmail>>
   references: Array<SolvedBlock<CanonicalEmail>>
   embedded: Array<{

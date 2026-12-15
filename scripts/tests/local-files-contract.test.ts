@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import '../../extensions/local-files/tests/resolver.test.ts'
 import { fileMetadata, peerFileLocation } from '../../extensions/local-files/src/schema.ts'
 
 void test('Peer file location preserves Unicode and reserved path characters', () => {

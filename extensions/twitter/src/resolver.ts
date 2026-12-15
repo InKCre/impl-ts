@@ -95,31 +95,45 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
       return reference ? [{ blockId: to_, reference }] : []
     })
     const blocks = await Block.getMany(references.map((ref) => ref.blockId))
-    const contents = new Map(blocks.map((block) => [block.id, block.content]))
-    let author: UserRecord | null | undefined
-    const resolved = references.map(({ blockId, reference }) => {
-      const raw = contents.get(blockId)
+    const byId = new Map(blocks.map((block) => [block.id, block]))
+    const resolved: ArchiveReference[] = []
+    let author: UserRecord | null = null
+    for (const { blockId, reference } of references) {
+      const block = byId.get(blockId)
       if (reference.type === 'author') {
-        const record = related(raw, UserRecordSchema)
-        if (author === undefined) author = record
-        return { blockId, reference, record }
+        if (!('authorId' in post) || block?.resolver !== ArchiveUserResolver.type) continue
+        const record = related(block.content, UserRecordSchema)
+        if (record?.id !== post.authorId) continue
+        author ??= record
+        resolved.push({ blockId, reference, record })
+      } else {
+        const record =
+          reference.type === 'media'
+            ? related(block?.content, MediaRecordSchema)
+            : related(block?.content, PostRecordSchema)
+        resolved.push({ blockId, reference, record })
       }
-      const record =
-        reference.type === 'media'
-          ? related(raw, MediaRecordSchema)
-          : related(raw, PostRecordSchema)
-      return { blockId, reference, record }
-    })
-    return { post, references: resolved, author: author ?? null }
+    }
+    return {
+      post,
+      references: resolved,
+      author: author ?? ('authorId' in post ? { id: post.authorId } : null),
+    }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
+    if (options.context === 'lexical') {
+      const post = PostRecordSchema.parse(JSON.parse(await this.getRawContent(options)))
+      const identity = [`https://x.com/i/status/${post.id}`, post.id]
+      if ('authorId' in post) identity.push(`author: ${post.authorId}`, postIndexText(post))
+      return identity.filter(Boolean).join('\n')
+    }
     const content = await this.getSolvedContent(options)
     if (!('authorId' in content.post)) return null
     const author =
       content.author && 'handle' in content.author
         ? `${content.author.name} @${content.author.handle}`
-        : ''
+        : `author: ${content.post.authorId}`
     return [author, postIndexText(content.post)].filter(Boolean).join('\n') || null
   }
 }

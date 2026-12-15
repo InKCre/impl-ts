@@ -1,6 +1,12 @@
 import { markRaw } from 'vue'
 import { Block, Resolver, Storage, WritableStorage, type ProjectionOptions } from '@inkcre/core'
-import { contentTitle, parseCollection, parseResource, type DAVContent } from './content'
+import {
+  calendarLexicalText,
+  contentTitle,
+  parseCollection,
+  parseResource,
+  type DAVContent,
+} from './content'
 import {
   composeGraph,
   graphContentSchema,
@@ -18,6 +24,14 @@ abstract class ResourceResolver extends Resolver<string, DAVContent> {
   static readonly solvedContentRenderer = markRaw(DAVContentView)
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
+    if (options.context === 'lexical' && this.kind === 'calendar') {
+      const raw = await this.getRawContent(options)
+      try {
+        return calendarLexicalText(graphContentSchema.parse(JSON.parse(raw)).remainder)
+      } catch {
+        return null
+      }
+    }
     const content = await this.getSolvedContent(options)
     return content.kind === 'invalid' ? null : content.text
   }

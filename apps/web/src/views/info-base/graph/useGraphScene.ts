@@ -7,6 +7,7 @@ import {
   GraphNavigationRetrievalManager,
   LexicalRetrievalManager,
   presentLexicalMatches,
+  type LexicalRetrievalResult,
   ResolverCache,
   type Block,
   type GraphDirection,
@@ -129,9 +130,14 @@ export function useGraphScene(layout: Layout) {
     return t('infoBase.graph.scene.default')
   })
 
+  let pendingRecall: LexicalRetrievalResult | undefined
   watch(extensionHostRestoreState, (state) => {
-    if (['restored', 'failed'].includes(state) && sceneAddress.value?.type === 'recall') {
-      void loadScene()
+    if (
+      pendingRecall &&
+      ['restored', 'failed'].includes(state) &&
+      sceneAddress.value?.type === 'recall'
+    ) {
+      void loadScene(pendingRecall)
     }
   })
 
@@ -277,16 +283,24 @@ export function useGraphScene(layout: Layout) {
   }
 
   async function readScene(
-    address: SceneQuery
-  ): Promise<GraphModel | 'not-found' | 'limit' | 'missing'> {
+    address: SceneQuery,
+    current: number,
+    restored?: LexicalRetrievalResult
+  ): Promise<GraphModel | null | 'not-found' | 'limit' | 'missing'> {
     if (address.type === 'path') {
       const result = await GraphNavigationRetrievalManager.findPath(address.from, address.to)
       if (result.status === 'found') return result.graph
       return result.status === 'not_found' ? 'not-found' : 'limit'
     }
     if (address.type === 'recall') {
-      const result = await LexicalRetrievalManager.retrieve({ query: address.query, limit: 20 })
-      const groups = await presentLexicalMatches(result.matches)
+      const result =
+        restored ??
+        (await LexicalRetrievalManager.retrieveCompactRecall({ query: address.query, limit: 20 }))
+      if (current !== epoch.value) return null
+      if ('matches' in result && ['idle', 'restoring'].includes(extensionHostRestoreState.value))
+        pendingRecall = result
+      const groups =
+        'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
       return { blocks: groups.map((group) => group.block), relations: [] }
     }
     const result = await neighborhood(address)
@@ -299,7 +313,8 @@ export function useGraphScene(layout: Layout) {
     status.value = reason
   }
 
-  async function loadScene(): Promise<void> {
+  async function loadScene(restored?: LexicalRetrievalResult): Promise<void> {
+    pendingRecall = undefined
     const current = ++epoch.value
     pendingPreviews.value = []
     skipLayout.value = false
@@ -317,8 +332,8 @@ export function useGraphScene(layout: Layout) {
         return
       }
 
-      const graph = await readScene(address)
-      if (current !== epoch.value) return
+      const graph = await readScene(address, current, restored)
+      if (current !== epoch.value || !graph) return
       if (typeof graph === 'string') return clearScene(graph)
       setGraph(graph)
       status.value = graph.blocks.length ? 'ready' : 'empty'

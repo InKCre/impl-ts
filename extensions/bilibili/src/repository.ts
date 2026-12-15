@@ -1,6 +1,7 @@
 import { Block, Relation, Source } from '@inkcre/core'
-import { resolverTypes } from './schema.ts'
+import { resolverTypes, type Membership } from './schema.ts'
 import { nativeKey, type favoriteGraph } from './graph.ts'
+import { favoriteSchema, favorites, links, rows, type Favorite } from './queries.ts'
 import type { Progress } from './progress.ts'
 
 type StoredBlock = Pick<Block, 'id' | 'content' | 'resolver' | 'storage'>
@@ -16,46 +17,32 @@ function objectContent(content: string): Record<string, unknown> | null {
   }
 }
 
-async function* pages<Row>(
-  read: (from: number, to: number) => PromiseLike<{ data: Row[]; count: number | null }>
-) {
-  const size = 1000
-  let offset = 0
-  while (true) {
-    const { data, count } = await read(offset, offset + size - 1)
-    if (!data.length) return
-    yield data
-    offset += data.length
-    if (count === null ? data.length < size : offset >= count) return
-  }
-}
+type PageGraph = ReturnType<typeof favoriteGraph>
 
 export class BilibiliRepository {
-  private loaded = false
   private readonly records = new Map<string, StoredBlock>()
-  private readonly blocks = new Map<number, StoredBlock>()
-  private readonly memberships = new Map<number, Map<number, StoredBlock>>()
 
-  private async load() {
-    if (this.loaded) return
-    const query = (from: number, to: number) =>
+  private async load(records: PageGraph['records']) {
+    const needed = [...records].filter(([key]) => !this.records.has(key))
+    if (!needed.length) return
+    const ids = needed.map(([key]) => key.split(':')[1])
+    const pattern = `"(mid|id|aid)"[[:space:]]*:[[:space:]]*"(${ids.join('|')})"`
+    const existing = await rows((start, end) =>
       Block.dbApi
         .from()
         .select('*', { count: 'exact' })
-        .in('resolver', Object.values(resolverTypes))
+        .in('resolver', [...new Set(needed.map(([, value]) => resolverTypes[value.kind]))])
         .is('storage', null)
+        .filter('content', 'match', pattern)
         .order('id', { ascending: true })
-        .range(from, to)
+        .range(start, end)
         .throwOnError()
-    for await (const rows of pages(query)) {
-      for (const row of rows) {
-        this.blocks.set(row.id, row)
-        const content = objectContent(row.content)
-        const key = content && nativeKey(row.resolver, content)
-        if (key && !this.records.has(key)) this.records.set(key, row)
-      }
+    )
+    for (const row of existing) {
+      const content = objectContent(row.content)
+      const key = content && nativeKey(row.resolver, content)
+      if (key && !this.records.has(key)) this.records.set(key, row)
     }
-    this.loaded = true
   }
 
   private async saveContent(
@@ -64,8 +51,9 @@ export class BilibiliRepository {
     patch: Record<string, unknown>
   ) {
     const original = previous ? objectContent(previous.content) : null
-    const content = JSON.stringify({ ...original, ...patch })
-    if (previous && JSON.stringify(original) === content) return previous
+    const value = { ...original, ...patch }
+    if (previous && JSON.stringify(original) === JSON.stringify(value)) return previous
+    const content = JSON.stringify(value)
     const query = previous
       ? Block.dbApi.update({ content }).eq('id', previous.id)
       : Block.dbApi.insert({ resolver, storage: null, content })
@@ -73,44 +61,31 @@ export class BilibiliRepository {
     return result.data
   }
 
-  private async folderMemberships(folder: number): Promise<Map<number, StoredBlock>> {
-    const cached = this.memberships.get(folder)
-    if (cached) return cached
-    const found = new Map<number, StoredBlock>()
-    const query = (from: number, to: number) =>
-      Relation.dbApi
-        .from()
-        .select('*', { count: 'exact' })
-        .eq('from_', folder)
-        .eq('content', 'contains')
-        .order('id', { ascending: true })
-        .range(from, to)
-        .throwOnError()
-    for await (const rows of pages(query)) {
-      const ids = rows.flatMap((row) => (row.to_ === null ? [] : [row.to_]))
-      for (let index = 0; index < ids.length; index += 200) {
-        const group = ids.slice(index, index + 200)
-        const items = await Relation.dbApi
-          .from()
-          .select()
-          .in('from_', group)
-          .eq('content', 'item')
-          .throwOnError()
-        for (const memberId of group) {
-          const membership = this.blocks.get(memberId)
-          const [item, duplicate] = items.data.filter((row) => row.from_ === memberId)
-          if (membership?.resolver !== resolverTypes.membership || duplicate || item?.to_ == null)
-            continue
-          const video = this.blocks.get(item.to_)
-          const content = video && objectContent(video.content)
-          const key = video && content && nativeKey(video.resolver, content)
-          if (!video || !key || this.records.get(key)?.id !== video.id) continue
-          if (!found.has(video.id)) found.set(video.id, membership)
-        }
-      }
+  private async saveFavorite(
+    folder: number,
+    video: number,
+    patch: Membership,
+    existing: Favorite[]
+  ) {
+    const matches = existing.filter((entry) => entry.folder === folder && entry.video === video)
+    const previous = matches[0]
+    if (matches.length > 1 || (previous && 'legacy' in previous && previous.ambiguous))
+      throw new Error('收藏条目存在多个归属或重复记录，未覆盖该条目。')
+    if (previous && 'legacy' in previous) {
+      await this.saveContent(previous.legacy, resolverTypes.membership, patch)
+      return
     }
-    this.memberships.set(folder, found)
-    return found
+    const content = JSON.stringify({ schema: favoriteSchema, ...previous?.membership, ...patch })
+    if (!previous) {
+      await Relation.dbApi.insert({ from_: folder, to_: video, content }).throwOnError()
+    } else if (previous.relation.content !== content) {
+      await Relation.dbApi
+        .update({ content })
+        .eq('id', previous.relation.id)
+        .select('id')
+        .single()
+        .throwOnError()
+    }
   }
 
   private async link(from: number, to: number, content: string) {
@@ -122,26 +97,38 @@ export class BilibiliRepository {
       .eq('content', content)
       .limit(1)
       .throwOnError()
-    if (existing.data.length) return
+    if (existing.data?.length) return
     await Relation.dbApi.insert({ from_: from, to_: to, content }).throwOnError()
   }
 
   private async anchor(source: Source): Promise<StoredBlock> {
-    const query = Block.dbApi.from().select()
-    const matches = (row: StoredBlock) =>
-      row.resolver === 'core.source.v1' && objectContent(row.content)?.id === source.id
     let anchor: StoredBlock | undefined
-    if (source.block === null) {
-      const result = await query
-        .eq('resolver', 'core.source.v1')
-        .order('id', { ascending: true })
+    if (source.block !== null) {
+      const result = await Block.dbApi
+        .from()
+        .select()
+        .eq('id', source.block)
+        .single()
         .throwOnError()
-      anchor = result.data.find(matches)
-    } else {
-      const result = await query.eq('id', source.block).single().throwOnError()
       anchor = result.data
-      if (!matches(anchor)) throw new Error('采集源的来源锚点不匹配，已停止写入。')
+    } else {
+      const anchors = await rows((start, end) =>
+        Block.dbApi
+          .from()
+          .select('*', { count: 'exact' })
+          .eq('resolver', 'core.source.v1')
+          .filter('content', 'match', `"id"[[:space:]]*:[[:space:]]*${source.id}[[:space:]]*[,}]`)
+          .order('id', { ascending: true })
+          .range(start, end)
+          .throwOnError()
+      )
+      anchor = anchors.find((row) => objectContent(row.content)?.id === source.id)
     }
+    if (
+      anchor &&
+      (anchor.resolver !== 'core.source.v1' || objectContent(anchor.content)?.id !== source.id)
+    )
+      throw new Error('采集源的来源锚点不匹配，已停止写入。')
     return this.saveContent(anchor, 'core.source.v1', {
       id: source.id,
       type: source.type,
@@ -149,41 +136,37 @@ export class BilibiliRepository {
     })
   }
 
-  async reconcilePage(
-    source: Source,
-    graph: ReturnType<typeof favoriteGraph>,
-    progress: Progress
-  ): Promise<void> {
+  async reconcilePage(source: Source, graph: PageGraph, progress: Progress): Promise<void> {
     if (graph.owner !== `user:${progress.scope.account_mid}`)
       throw new Error('本页缺少已确认的 B 站账号。')
-    await this.load()
+    await this.load(graph.records)
     for (const [key, { kind, record }] of graph.records) {
-      const saved = await this.saveContent(this.records.get(key), resolverTypes[kind], record)
-      this.records.set(key, saved)
-      this.blocks.set(saved.id, saved)
+      this.records.set(
+        key,
+        await this.saveContent(this.records.get(key), resolverTypes[kind], record)
+      )
     }
-
     const id = (key: string) => {
       const block = this.records.get(key)
       if (!block) throw new Error('B 站资料关联端点缺失。')
       return block.id
     }
     const folder = id(graph.folder)
-    for (const [key, content] of graph.memberships) {
-      const video = id(key)
-      const memberships = await this.folderMemberships(folder)
-      const membership = await this.saveContent(
-        memberships.get(video),
-        resolverTypes.membership,
-        content
-      )
-      await this.link(membership.id, video, 'item')
-      await this.link(folder, membership.id, 'contains')
-      memberships.set(video, membership)
-      this.blocks.set(membership.id, membership)
+    const videos = [...graph.memberships.keys()].map(id)
+    const existing: Favorite[] = []
+    const edges = await links(videos, 'favorites', true)
+    for (let i = 0; i < edges.length; i += 100) {
+      const batch = await favorites(edges.slice(i, i + 100), {
+        incoming: true,
+        partial: edges.length > 100,
+        folder,
+      })
+      existing.push(...batch)
     }
     const root = id(graph.owner)
     await this.link(root, folder, 'owns')
+    for (const [key, membership] of graph.memberships)
+      await this.saveFavorite(folder, id(key), membership, existing)
     for (const { video, user } of graph.authors) await this.link(id(video), id(user), 'author')
     const anchor = await this.anchor(source)
     await this.link(anchor.id, root, 'collects')

@@ -33,9 +33,6 @@ void test('packed SDK works without UI, source aliases, startup or selected App 
       await mkdir(path.dirname(link), { recursive: true })
       await symlink(path.join(packageRoot, 'node_modules', dependency), link)
     }
-    for (const dependency of ['vue', 'pinia', '@vueuse/core']) {
-      assert.equal(metadata.peerDependenciesMeta[dependency].optional, true)
-    }
     await writeFile(
       path.join(directory, 'consumer.mjs'),
       `

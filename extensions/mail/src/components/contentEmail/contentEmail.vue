@@ -65,6 +65,21 @@ const conversations = computed(() => {
   ]
 })
 
+const mailboxes = computed(() =>
+  email.value.mailboxes.map(({ mailbox, relation }) => ({
+    id: mailbox.block.id,
+    name: mailbox.solvedContent.name,
+    flags:
+      relation.flags ??
+      email.value.flags
+        .filter((item) => item.mailboxId === mailbox.block.id)
+        .map((item) => item.flag.solvedContent),
+  }))
+)
+const unscopedFlags = computed(() =>
+  email.value.flags.filter((item) => !mailboxes.value.some((box) => box.id === item.mailboxId))
+)
+
 const bodies = computed(() => readingBodies(email.value.bodies))
 
 async function materialize(block: number): Promise<void> {
@@ -104,18 +119,27 @@ function navigate(block: number): void {
             <dt>{{ role.replace(/_/g, ' ') }}</dt>
             <dd>{{ formatAddresses(values) }}</dd>
           </template>
-          <template v-if="email.mailboxes.length"
-            ><dt>Mailboxes</dt>
+          <template v-if="mailboxes.length">
+            <dt>Mailboxes</dt>
             <dd>
-              {{ email.mailboxes.map((item) => item.mailbox.solvedContent.name).join(', ') }}
-            </dd></template
-          >
-          <template v-if="email.flags.length"
-            ><dt>Flags</dt>
-            <dd>
-              {{ email.flags.map((item) => item.flag.solvedContent.name).join(', ') }}
-            </dd></template
-          >
+              <div v-for="box in mailboxes" :key="box.id">
+                {{ box.name
+                }}<template v-if="box.flags.length">
+                  ·
+                  <span
+                    v-for="(flag, index) in box.flags"
+                    :key="flag.name"
+                    :title="flag.description ?? undefined"
+                    >{{ index ? ', ' : '' }}{{ flag.name }}</span
+                  >
+                </template>
+              </div>
+            </dd>
+          </template>
+          <template v-if="unscopedFlags.length">
+            <dt>Legacy flags</dt>
+            <dd>{{ unscopedFlags.map((item) => item.flag.solvedContent.name).join(', ') }}</dd>
+          </template>
         </dl>
       </details>
     </header>
