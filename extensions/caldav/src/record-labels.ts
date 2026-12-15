@@ -21,7 +21,8 @@ export function useDAVLabels() {
     },
     displayDate(value: CalendarDate) {
       const zone = value.zone === 'floating' ? tr('No time zone', '未指定时区') : value.zone
-      return [value.value, zone].filter(Boolean).join(' · ')
+      const date = value.value.replace(/( \d{2}:\d{2}):00$/, '$1')
+      return [date, zone].filter(Boolean).join(' · ')
     },
     kind(content: DAVContent) {
       if (content.kind === 'contact') return tr('Contact', '联系人')

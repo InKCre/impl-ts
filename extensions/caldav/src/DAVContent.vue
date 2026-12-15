@@ -46,11 +46,13 @@ function label(name: string) {
           <h2>{{ item.title || tr('Untitled', '未命名') }}</h2>
           <p class="dav-meta">
             <span>{{ item.kind === 'vtodo' ? tr('Task', '任务') : tr('Event', '日程') }}</span>
-            <span v-if="item.status">{{ status(item.status) }}</span>
+            <span v-if="item.status" class="dav-status">{{ status(item.status) }}</span>
+            <span v-if="item.progress">{{ tr('Progress', '进度') }} {{ item.progress }}%</span>
             <span v-if="item.recurrenceId">{{ tr('Recurrence exception', '重复例外') }}</span>
             <span v-else-if="item.recurrence.length">{{ tr('Recurring series', '重复系列') }}</span>
           </p>
         </header>
+        <p v-if="item.description" class="description">{{ item.description }}</p>
         <dl>
           <div v-if="item.start">
             <dt>
@@ -91,15 +93,13 @@ function label(name: string) {
             <dd>{{ item.location }}</dd>
           </div>
           <div v-if="item.priority && item.priority !== '0'">
-            <dt>{{ tr('Priority · 1 highest, 9 lowest', '优先级 · 1 最高，9 最低') }}</dt>
-            <dd>{{ item.priority }}</dd>
-          </div>
-          <div v-if="item.progress">
-            <dt>{{ tr('Progress', '完成进度') }}</dt>
-            <dd>{{ item.progress }}%</dd>
+            <dt>{{ tr('Priority', '优先级') }}</dt>
+            <dd>
+              {{ item.priority }}
+              <small class="muted">{{ tr('(1 highest, 9 lowest)', '（1 最高，9 最低）') }}</small>
+            </dd>
           </div>
         </dl>
-        <p v-if="item.description" class="description">{{ item.description }}</p>
         <a v-if="item.url" :href="item.url" target="_blank" rel="noopener noreferrer">{{
           item.url
         }}</a>
@@ -247,7 +247,8 @@ function label(name: string) {
   display: grid;
   gap: var(--sys-space-md);
   min-width: 0;
-  max-width: 48rem;
+  width: min(100%, 48rem);
+  margin-inline: auto;
   color: var(--sys-color-text-base);
   overflow-wrap: anywhere;
   container-type: inline-size;
@@ -294,6 +295,17 @@ dt,
 .dav-link-value {
   color: var(--sys-color-text-subtle);
   font-size: var(--sys-font-body-sm-font-size, 0.875rem);
+}
+
+.dav-status {
+  color: var(--sys-color-text-base);
+  font-weight: 600;
+}
+
+.calendar-item > dl:not(:empty) {
+  border-inline-start: 2px solid var(--sys-color-border-strong);
+  padding-inline-start: var(--sys-space-md);
+  font-variant-numeric: tabular-nums;
 }
 
 .dav-notice {

@@ -258,7 +258,10 @@ export function registerGitHubNativeTests(): void {
       expect(afterReaderInstall.others).toEqual(beforeReaderInstall.others)
 
       await page.goto('/extensions')
-      const card = page.getByRole('article', { name: 'GitHub', exact: true })
+      const card = page.getByRole('article', {
+        name: registryOrigin ? 'GitHub' : 'inkcre/github',
+        exact: true,
+      })
       const row = card.locator('.extension-card__peer-row').filter({ hasText: 'This browser' })
       await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
       if (!registryOrigin) holdRemoteEntry()
@@ -336,9 +339,9 @@ export function registerGitHubNativeTests(): void {
       }
       const content = page.locator('.github-content:not(.github-content--compact)')
       await expect(
-        content.getByRole('button', { name: 'fixture-org/demo', exact: true })
+        content.getByRole('button', { name: /^fixture-org\/demo(?:\s|$)/ })
       ).toBeVisible()
-      await content.getByRole('button', { name: 'fixture-org/demo', exact: true }).click()
+      await content.getByRole('button', { name: /^fixture-org\/demo(?:\s|$)/ }).click()
       await expect(page).toHaveURL(new RegExp(`/blocks/${repository}/content`))
       await expect(content).toContainText('Private')
       await expect(content).toContainText('Archived')
@@ -347,14 +350,14 @@ export function registerGitHubNativeTests(): void {
       await expect(content).toContainText('<script>unsafe()</script> Stored repository description')
       expect(await page.locator('.github-content script').count()).toBe(0)
       await page.goto(`/info-base/list/blocks/${organization}/content`)
-      await expect(content).toContainText('Organization')
-      await expect(content.getByRole('link', { name: 'GitHub profile', exact: true })).toHaveCount(
-        0
-      )
+      await expect(content).toContainText('GitHub organization')
+      await expect(
+        content.getByRole('link', { name: 'View GitHub profile', exact: true })
+      ).toHaveCount(0)
       await expect(content.locator('img')).toHaveCount(0)
       await page.goto(`/info-base/list/blocks/${list}/content`)
       await expect(
-        content.getByRole('button', { name: 'fixture-org/demo', exact: true })
+        content.getByRole('button', { name: /^fixture-org\/demo(?:\s|$)/ })
       ).toBeVisible()
       const focalBefore = await (
         await fetch(`${postgrestUrl}blocks?select=updated_at&id=eq.${list}`, { headers })
@@ -370,9 +373,9 @@ export function registerGitHubNativeTests(): void {
         ).json()
       ).toEqual(focalBefore)
       await page.getByRole('button', { name: 'Refresh', exact: true }).click()
-      await expect(
-        content.getByRole('button', { name: 'fixture-org/demo', exact: true })
-      ).toHaveCount(0)
+      await expect(content.getByRole('button', { name: /^fixture-org\/demo(?:\s|$)/ })).toHaveCount(
+        0
+      )
       await expect(content).toContainText('None collected')
       const updated = await fetch(`${postgrestUrl}blocks?id=eq.${list}`, {
         method: 'PATCH',
