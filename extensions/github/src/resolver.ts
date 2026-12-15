@@ -39,13 +39,15 @@ interface Relationship {
   incoming?: boolean
   type: RelatedRecord['type']
 }
+// Keep PostgREST ID filters small even for accounts with thousands of stars.
+const RELATED_BATCH_SIZE = 200
+
 async function relatedGroups(
   resolver: Resolver,
   relationships: Relationship[]
 ): Promise<RelatedGroup[]> {
   const relations = await resolver.getRelations({ refresh: true })
-  const groups: RelatedGroup[] = []
-  for (const relationship of relationships) {
+  const groups = relationships.map((relationship) => {
     const matches = relations.filter((relation) => {
       const focal = relationship.incoming ? relation.to_ : relation.from_
       return focal === resolver.block.id && relation.content === relationship.role
@@ -53,16 +55,26 @@ async function relatedGroups(
     const refs = new Set(
       matches.map((relation) => (relationship.incoming ? relation.from_ : relation.to_))
     )
-    const blocks = await Promise.all([...refs].map((ref) => Block.find(ref)))
-    const group: RelatedGroup = { title: relationship.title, blocks: [] }
+    return { ...relationship, refs: [...refs] }
+  })
+
+  const ids = [...new Set(groups.flatMap((group) => group.refs))]
+  const records = new Map<number, RelatedRecord>()
+  for (let i = 0; i < ids.length; i += RELATED_BATCH_SIZE) {
+    const blocks = await Block.getMany(ids.slice(i, i + RELATED_BATCH_SIZE))
     for (const block of blocks) {
-      if (!block) continue
       const record = relatedRecord(block)
-      if (record?.type === relationship.type) group.blocks.push({ ...record, blockId: block.id })
+      if (record) records.set(block.id, record)
     }
-    groups.push(group)
   }
-  return groups
+
+  return groups.map(({ title, type, refs }) => ({
+    title,
+    blocks: refs.flatMap((blockId) => {
+      const record = records.get(blockId)
+      return record?.type === type ? [{ ...record, blockId }] : []
+    }),
+  }))
 }
 
 export class AccountResolver extends Resolver<string, SolvedGitHub<Account>> {
