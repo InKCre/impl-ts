@@ -72,6 +72,9 @@
     @include apply-font(body-sm, $mono: true);
     color: sys-var(color, text, subtle);
   }
+  &__recovery {
+    padding: 0 sys-var(space, md) sys-var(space, sm);
+  }
   &__preview-error {
     @include apply-font(body-sm);
     color: sys-var(color, text, subtle);

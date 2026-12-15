@@ -24,8 +24,9 @@ export function registerGitHubNativeTests(): void {
       .setAudience('inkcre-api')
       .sign(new TextEncoder().encode(jwtSecret))
     const headers = { Authorization: `Bearer ${authorization}`, 'Content-Type': 'application/json' }
-    const registry = registryOrigin ?? 'https://registry.inkcre.dev'
-    const assetBase = `${registry}/extensions/inkcre/github/${version}/module-federation/`
+    const publishingRepository = 'https://github.com/InKCre/impl-ts'
+    const assetOrigin = registryOrigin ?? 'https://web-reader-assets.inkcre.test'
+    const assetBase = `${assetOrigin}/extensions/inkcre/github/${version}/module-federation/`
     const releasePath = `/v2/extensions/inkcre/github/distributions/module_federation/releases/${version}`
     const registryResponses = new Set<string>()
     if (registryOrigin) {
@@ -33,18 +34,6 @@ export function registerGitHubNativeTests(): void {
         const url = new URL(response.url())
         if (url.origin === registryOrigin && response.ok()) registryResponses.add(url.pathname)
       })
-    }
-    const release = {
-      name: 'inkcre/github',
-      nickname: 'GitHub',
-      version,
-      distribution: 'module_federation',
-      state: 'published',
-      python: null,
-      module_federation: {
-        ...producer.inkcre.module_federation,
-        manifest_url: `${assetBase}mf-manifest.json`,
-      },
     }
     const cors = { 'Access-Control-Allow-Origin': '*' }
     const blockReads: string[] = []
@@ -71,22 +60,42 @@ export function registerGitHubNativeTests(): void {
         releaseRemoteEntry = resolve
       })
     }
+    let defaultRegistryCalls = 0
+    await page.route('https://registry.inkcre.dev/**', async (route) => {
+      defaultRegistryCalls++
+      await route.abort()
+    })
     await page.route('https://api.github.com/**', async (route) => {
+      const { pathname } = new URL(route.request().url())
+      const officialReleases = '/repos/InKCre/impl-ts/releases'
+      const tag = `inkcre-ext/inkcre/github/module_federation/v${version}`
+      if (!registryOrigin) {
+        const body = JSON.stringify({
+          schema_version: 1,
+          source_path: 'extensions/github',
+          ...producer.inkcre.module_federation,
+          manifest_url: `${assetBase}mf-manifest.json`,
+        })
+        const release = { tag_name: tag, draft: false, body: `<!-- inkcre-release\n${body}\n-->` }
+        if (pathname === officialReleases) {
+          await route.fulfill({
+            headers: cors,
+            json: [
+              { ...release, tag_name: 'inkcre-ext/inkcre/github/module_federation/v999.0.0-rc.1' },
+              release,
+            ],
+          })
+          return
+        }
+        if (pathname === `${officialReleases}/tags/${encodeURIComponent(tag)}`) {
+          await route.fulfill({ headers: cors, json: release })
+          return
+        }
+      }
       githubApiCalls++
       await route.abort()
     })
     if (!registryOrigin) {
-      await page.route(
-        '**/v2/extensions/inkcre/github/distributions/module_federation**',
-        async (route) => {
-          await route.fulfill({
-            headers: cors,
-            json: route.request().url().includes('/releases/')
-              ? release
-              : { name: release.name, nickname: release.nickname, releases: [release] },
-          })
-        }
-      )
       await page.route(`${assetBase}**`, async (route) => {
         const relative = new URL(route.request().url()).pathname.split('/module-federation/')[1]
         if (remoteEntryGate && relative === 'remoteEntry.js') {
@@ -210,15 +219,47 @@ export function registerGitHubNativeTests(): void {
       await relate(user, list, 'owns')
       await relate(organization, repository, 'owns')
       const membership = await relate(list, repository, 'contains')
-      await page.goto(
-        `/extensions?install=inkcre%2Fgithub&distribution=module_federation&version=${version}`
-      )
-      await expect(page.getByRole('heading', { name: 'GitHub', exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Install', exact: true }).click()
-      await expect(page).toHaveURL(/\/extensions$/)
+      async function githubSelections() {
+        const response = await fetch(
+          `${postgrestUrl}extensions?name=eq.inkcre%2Fgithub&select=installations`,
+          {
+            headers,
+          }
+        )
+        expect(response.ok).toBe(true)
+        const [row] = await response.json()
+        const { [peerId]: current, ...others } = row?.installations ?? {}
+        return { current, others }
+      }
+
+      const beforeReaderInstall = await githubSelections()
+      const contentPath = `/info-base/graph/blocks/${list}/content`
+      await page.goto(contentPath)
+      const readerPopup = page.locator('.solved-content-popup')
+      await expect(readerPopup.getByText(`inkcre/github · v${version}`)).toBeVisible()
+      const source = registryOrigin ?? publishingRepository
+      await expect(
+        readerPopup.getByRole('link', { name: source.replace(/^https?:\/\//, '') })
+      ).toHaveAttribute('href', source)
+      await readerPopup.getByRole('button', { name: 'Install and enable', exact: true }).click()
+      await expect(readerPopup.getByRole('heading', { name: 'Fixture Favorites' })).toBeVisible()
+      await expect(
+        page.locator(`.vue-flow__node[data-id="${list}"] .github-content--compact`)
+      ).toContainText('Fixture Favorites')
+
+      await expect(page).toHaveURL(new RegExp(`${contentPath}$`))
+      const afterReaderInstall = await githubSelections()
+      expect(afterReaderInstall.current).toMatchObject({
+        distribution: 'module_federation',
+        version,
+        enabled: true,
+        source_repository: registryOrigin ? null : publishingRepository,
+      })
+      expect(afterReaderInstall.others).toEqual(beforeReaderInstall.others)
+
+      await page.goto('/extensions')
       const card = page.getByRole('article', { name: 'GitHub', exact: true })
       const row = card.locator('.extension-card__peer-row').filter({ hasText: 'This browser' })
-      await row.getByRole('button', { name: 'Enable', exact: true }).click()
       await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
       if (!registryOrigin) holdRemoteEntry()
       await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
@@ -403,14 +444,9 @@ export function registerGitHubNativeTests(): void {
       await expect(row.getByText('Not running', { exact: true })).toBeVisible()
       await page.goto(`/info-base/list/blocks/${repository}/content`)
       await expect(
-        page.getByText('The extensions.github.repository.v1 resolver is unavailable.', {
-          exact: false,
-        })
+        readerPopup.getByRole('heading', { name: 'The Web reader is installed' })
       ).toBeVisible()
-      await page.goto('/extensions')
-      await row.getByRole('button', { name: 'Enable', exact: true }).click()
-      await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
-      await page.goto(`/info-base/list/blocks/${repository}/content`)
+      await readerPopup.getByRole('button', { name: 'Enable reader', exact: true }).click()
       await expect(
         content.getByRole('heading', { name: 'fixture-org/demo', exact: true })
       ).toBeVisible()
@@ -511,6 +547,7 @@ export function registerGitHubNativeTests(): void {
         )
       }
       expect(githubApiCalls).toBe(0)
+      expect(defaultRegistryCalls).toBe(0)
     } finally {
       sibling.resolve()
       releaseRemoteEntry?.()

@@ -43,6 +43,9 @@ await Promise.all(
     'extensions/local-files/dist/web/remoteEntry.js',
     'extensions/mail/dist/web/remoteEntry.js',
     'extensions/memos/dist/web/remoteEntry.js',
+    'extensions/learn-english/dist/web/remoteEntry.js',
+    'extensions/rss/dist/web/remoteEntry.js',
+    'extensions/telegram/dist/web/remoteEntry.js',
     'extensions/twitter/dist/web/remoteEntry.js',
   ].map((path) => requireFile(`${repoRoot}/${path}`))
 )

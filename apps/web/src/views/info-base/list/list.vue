@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef, watch, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import {
@@ -7,6 +7,7 @@ import {
   InkDropdown,
   InkForm,
   InkInput,
+  InkLoading,
   InkPlaceholder,
   InkSkeleton,
 } from '@inkcre/ui-web'
@@ -15,7 +16,8 @@ import {
   getInfoBaseRouter,
   SemanticRetrievalManager,
   ResolverCache,
-  type Resolver,
+  Resolver,
+  UnknownResolverError,
   type SemanticRetrievalResult,
   LexicalRetrievalManager,
   presentRecallGroups,
@@ -25,11 +27,12 @@ import {
 } from '@inkcre/core'
 
 import router from '@/router'
-import { extensionHostRestoreState } from '@/core'
+import { extensionHostConnectionReady, extensionHostRestoreState } from '@/core'
 import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/BlockInspectorPopup.vue'
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
+import WebReaderRecovery from '@/components/info-base/WebReaderRecovery.vue'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
 import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 
@@ -46,13 +49,19 @@ const modeOptions = computed(() =>
   }))
 )
 type SemanticMatch = SemanticRetrievalResult['matches'][number]
-const semanticMatches = shallowRef<
-  {
-    match: SemanticMatch
-    resolver?: Resolver
-    solvedContent?: unknown
-  }[]
->([])
+type SemanticBlockMatch = Extract<SemanticMatch, { type: 'block' }>
+interface SemanticPreview {
+  match: SemanticMatch
+  previewStatus?: 'loading' | 'missing-reader' | 'error'
+  resolver?: Resolver
+  solvedContent?: unknown
+}
+const semanticMatches = shallowRef<SemanticPreview[]>([])
+const restoring = computed(
+  () =>
+    extensionHostConnectionReady.value &&
+    ['idle', 'restoring'].includes(extensionHostRestoreState.value)
+)
 const status = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
 const matches = shallowRef<RecallGroup<LexicalRecallMatch>[]>([])
 const error = shallowRef<Error | null>(null)
@@ -66,6 +75,45 @@ const routeQuery = computed(() => {
   return typeof value === 'string' ? value.trim() : ''
 })
 const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
+
+async function loadSemanticPreview(
+  match: SemanticBlockMatch,
+  index: number,
+  current: number
+): Promise<void> {
+  function update(preview: Omit<SemanticPreview, 'match'>): void {
+    if (current !== generation) return
+    semanticMatches.value = semanticMatches.value.map((item, position) =>
+      position === index ? { match, ...preview } : item
+    )
+  }
+
+  try {
+    const resolver = await ResolverCache.getResolver(match.entity)
+    const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
+    update({ resolver, solvedContent })
+  } catch (cause) {
+    const missingReader =
+      cause instanceof UnknownResolverError && cause.resolverId === match.entity.resolver
+    if (!missingReader) console.warn('Semantic result preview unavailable', cause)
+    update({ previewStatus: missingReader ? 'missing-reader' : 'error' })
+  }
+}
+
+watchEffect(() => {
+  semanticMatches.value.forEach((item, index) => {
+    if (
+      item.match.type !== 'block' ||
+      item.previewStatus !== 'missing-reader' ||
+      !Resolver.findClass(item.match.entity.resolver)
+    )
+      return
+    semanticMatches.value = semanticMatches.value.map((entry, position) =>
+      position === index ? { match: item.match, previewStatus: 'loading' } : entry
+    )
+    void loadSemanticPreview(item.match, index, generation)
+  })
+})
 
 async function retrieve(query: string, restored?: CompactLexicalRecallResult): Promise<void> {
   pendingRecall = undefined
@@ -82,22 +130,15 @@ async function retrieve(query: string, restored?: CompactLexicalRecallResult): P
     if (routeMode.value === 'semantic') {
       const result = await SemanticRetrievalManager.retrieve({ query })
       if (current !== generation) return
-      semanticMatches.value = result.matches.map((match) => ({ match }))
+      semanticMatches.value = result.matches.map((match) => ({
+        match,
+        previewStatus: match.type === 'block' ? 'loading' : undefined,
+      }))
       status.value = 'success'
       await Promise.all(
-        result.matches.map(async (match, index) => {
-          if (match.type !== 'block') return
-          try {
-            const resolver = await ResolverCache.getResolver(match.entity)
-            const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
-            if (current !== generation) return
-            semanticMatches.value = semanticMatches.value.map((item, position) =>
-              position === index ? { match, resolver, solvedContent } : item
-            )
-          } catch (cause) {
-            console.warn('Semantic result preview unavailable', cause)
-          }
-        })
+        result.matches.map((match, index) =>
+          match.type === 'block' ? loadSemanticPreview(match, index, current) : undefined
+        )
       )
       return
     }
@@ -131,8 +172,7 @@ onBeforeUnmount(() => {
 
 watch(extensionHostRestoreState, (state) => {
   if (!['restored', 'failed'].includes(state) || !routeQuery.value) return
-  if (routeMode.value === 'semantic' || pendingRecall)
-    void retrieve(routeQuery.value, pendingRecall)
+  if (pendingRecall) void retrieve(routeQuery.value, pendingRecall)
 })
 
 function search(): void {
@@ -279,11 +319,28 @@ function refresh(): void {
                 item.match.entity.to_
               }}
             </span>
-            <span v-else>{{ t('infoBase.list.noPreview') }}</span>
+            <InkLoading
+              v-else-if="
+                item.previewStatus === 'loading' ||
+                (item.previewStatus === 'missing-reader' && restoring)
+              "
+              :label="t('common.loading')"
+            />
+            <span v-else-if="item.previewStatus === 'error'">{{
+              t('infoBase.list.noPreview')
+            }}</span>
             <span class="info-base-list-view__evidence"
               >{{ t('infoBase.list.score') }} · {{ formatRank(item.match.score) }}</span
             >
           </button>
+          <div
+            v-if="
+              item.match.type === 'block' && item.previewStatus === 'missing-reader' && !restoring
+            "
+            class="info-base-list-view__reader-recovery"
+          >
+            <WebReaderRecovery :resolver="item.match.entity.resolver" compact />
+          </div>
         </li>
       </ol>
     </section>

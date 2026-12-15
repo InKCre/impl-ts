@@ -1,40 +1,19 @@
 <script setup lang="ts">
 import type { SolvedContentRendererProps } from '@inkcre/core'
-
+import AttachmentPreview from '@inkcre/ext-dev-utils/AttachmentPreview'
 import type { MailMimePartResolver } from '../../resolver'
 import type { SolvedMimePart } from '../../schema'
+import { useMailLabels } from '../labels'
 
 defineProps<SolvedContentRendererProps<SolvedMimePart, MailMimePartResolver>>()
+const tr = useMailLabels()
 </script>
 
 <template>
-  <div class="mime-part-preview">
-    <strong>{{
-      solvedContent.root.filename || solvedContent.root.description || solvedContent.root.media_type
-    }}</strong>
-    <span>{{ solvedContent.root.media_type }}</span>
-  </div>
+  <AttachmentPreview
+    :name="
+      solvedContent.root.filename || solvedContent.root.description || tr('Attachment', '附件')
+    "
+    :media-type="solvedContent.root.media_type"
+  />
 </template>
-
-<style scoped lang="scss">
-.mime-part-preview {
-  display: grid;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  gap: sys-var(space, xs);
-  max-width: 320px;
-
-  strong {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    @include apply-font(label-lg);
-  }
-
-  span {
-    @include apply-font(label-md);
-    color: var(--sys-color-text-subtle);
-  }
-}
-</style>
