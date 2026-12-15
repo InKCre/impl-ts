@@ -1,5 +1,20 @@
 # @inkcre/ext-github
 
+## 0.1.11
+
+### Patch Changes
+
+- c5252b0: GitHub 账号和列表可同时读取最多三批关联条目，保持展示顺序，减少收藏较多时的等待。
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.1.10
+
+### Patch Changes
+
+- 24b223e: GitHub 账号、列表和仓库页按批次读取关联内容，避免打开大量星标时耗尽数据库连接池。
+
 ## 0.1.9
 
 ### Patch Changes

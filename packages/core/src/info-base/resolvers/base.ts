@@ -1,4 +1,4 @@
-import { ref, type Component, type Ref } from 'vue'
+import { ref, shallowReactive, toRaw, type Component, type Ref } from 'vue'
 import type { Block } from '../block'
 import type { Relation } from '../relation'
 import type { LexicalRecallMatch, LexicalRetrievalMatch } from '../../lexical-retrieval/main'
@@ -43,7 +43,7 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
 
   static previewRenderer: Component
 
-  private static resolverClasses: Map<string, ResolverClass> = new Map()
+  private static readonly resolverClasses = shallowReactive(new Map<string, ResolverClass>())
   static register(type: string, resolverClass: ResolverClass): void {
     if (resolverClass.type !== type) {
       throw new TypeError(
@@ -69,8 +69,14 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     return true
   }
 
+  /** Track just this ID when a view is waiting for a resolver to be registered. */
+  static findClass(type: string): ResolverClass | undefined {
+    return this.resolverClasses.get(type)
+  }
+
   static getClass(type: string): ResolverClass {
-    const resolverClass = this.resolverClasses.get(type)
+    // A strict lookup snapshots the class. Existing renderers must not rebind on unregister.
+    const resolverClass = toRaw(this.resolverClasses).get(type)
     if (!resolverClass) throw new UnknownResolverError(type)
     return resolverClass
   }

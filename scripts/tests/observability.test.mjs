@@ -19,6 +19,16 @@ const record = {
   attributes: { 'inkcre.job.id': 8 },
 }
 const selector = { schema: 'inkcre.observability.backend.v1', value: { backend: 'loki' } }
+const readyStatus = {
+  backend: 'loki',
+  configured: true,
+  recording: true,
+  queryable: true,
+  scope: 'selected_backend',
+  history: 'Previous backend data remains there.',
+  dropped: null,
+  error: null,
+}
 const peer = {
   id: '00000000-0000-4000-8000-000000000001',
   capabilities: [
@@ -111,17 +121,7 @@ void test('selected external backend delegates query and writes using Peer autho
         assert.deepEqual(body.records, [record])
         return Response.json({ accepted: 1, dropped: 0 })
       }
-      if (body.action === 'status')
-        return Response.json({
-          backend: 'loki',
-          configured: true,
-          recording: true,
-          queryable: true,
-          scope: 'selected_backend',
-          history: 'Previous backend data remains there.',
-          dropped: null,
-          error: null,
-        })
+      if (body.action === 'status') return Response.json(readyStatus)
       return Response.json({ ...range, records: [record], truncated: false, backend: 'loki' })
     },
   })
@@ -263,6 +263,146 @@ void test('a not-ready Peer is skipped before dispatch and writes carry atomic b
   assert.equal(stored, true)
 })
 
+void test('batch ingestion honors both Peer request limits and keeps every record', async () => {
+  for (const [count, body] of [
+    [128, record.body],
+    [32, '界'.repeat(8192)],
+  ]) {
+    const ingested = []
+    let statuses = 0
+    let requests = 0
+    const client = new ObservabilityClient({
+      baseUrl: 'https://db.example',
+      tokenProvider: async () => 'token',
+      fetch: async (input, init) => {
+        const url = new URL(input)
+        if (url.pathname === '/configs') return Response.json(selector)
+        if (url.pathname === '/peers') return Response.json([peer])
+        const request = JSON.parse(init.body)
+        if (request.action === 'status') {
+          statuses++
+          return Response.json(readyStatus)
+        }
+        assert.equal(request.action, 'ingest')
+        assert.equal(request.expected_backend, 'loki')
+        assert.ok(request.records.length <= 100)
+        assert.ok(Buffer.byteLength(init.body) <= 256 * 1024)
+        ingested.push(...request.records)
+        requests++
+        return Response.json({ accepted: request.records.length, dropped: 0 })
+      },
+    })
+    const records = Array.from({ length: count }, (_, id) => ({ ...record, id: String(id), body }))
+    await client.emitBatch(() => records)
+    assert.equal(statuses, 1)
+    assert.ok(requests > 1)
+    assert.deepEqual(ingested, records)
+  }
+})
+
+void test(
+  'application observations share in-flight discovery, preserve failure records and flush to the captured connection',
+  { timeout: 5000 },
+  async () => {
+    const { configStore, flushTelemetry, rawPostgrestFetch } =
+      await import('../../packages/core/dist/index.js')
+    const originalFetch = globalThis.fetch
+    const priorMeta = { ...configStore.metaConfig }
+    const statusStarted = Promise.withResolvers()
+    const allowStatus = Promise.withResolvers()
+    const calls = []
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input)
+      if (url.pathname === '/configs') return Response.json(selector)
+      if (url.pathname === '/jobs')
+        return url.searchParams.has('fail')
+          ? new Response(null, { status: 403 })
+          : Response.json([])
+      if (url.pathname === '/peers') {
+        calls.push({ hostname: url.hostname, action: 'discover' })
+        return Response.json([
+          {
+            ...peer,
+            capabilities: [
+              {
+                ...peer.capabilities[0],
+                inbound: {
+                  ...peer.capabilities[0].inbound,
+                  parameters: { method: 'POST', url: `${url.origin}/observability` },
+                },
+              },
+            ],
+          },
+        ])
+      }
+      assert.equal(url.pathname, '/observability')
+      assert.match(new Headers(init.headers).get('Authorization'), /^Bearer \S+$/)
+      assert.equal(init.redirect, 'error')
+      const body = JSON.parse(init.body)
+      calls.push({ hostname: url.hostname, ...body })
+      if (body.action === 'status') {
+        if (url.hostname === 'old.example') {
+          statusStarted.resolve()
+          await allowStatus.promise
+        }
+        return Response.json(readyStatus)
+      }
+      assert.equal(body.expected_backend, 'loki')
+      return Response.json({ accepted: body.records.length, dropped: 0 })
+    }
+    const runJobRead = (path, baseUrl) =>
+      rawPostgrestFetch(path, { baseUrl, tokenProvider: async () => 'business-token' })
+    const oldPeer = '00000000-0000-4000-8000-000000000010'
+    const newPeer = '00000000-0000-4000-8000-000000000020'
+    try {
+      Object.assign(configStore.metaConfig, {
+        INKCRE_PGREST_URL: 'https://old.example',
+        INKCRE_JWT_SECRET: 'old-test-observation-secret',
+        INKCRE_PEER_ID: oldPeer,
+      })
+      const operations = await Promise.allSettled(
+        Array.from({ length: 12 }, (_, index) =>
+          runJobRead(index === 0 ? 'jobs?fail' : 'jobs', 'https://old.example')
+        )
+      )
+      assert.equal(operations.filter(({ status }) => status === 'rejected').length, 1)
+      await statusStarted.promise
+      Object.assign(configStore.metaConfig, {
+        INKCRE_PGREST_URL: 'https://new.example',
+        INKCRE_JWT_SECRET: 'new-test-observation-secret',
+        INKCRE_PEER_ID: newPeer,
+      })
+      await runJobRead('jobs', 'https://new.example')
+      const flushed = flushTelemetry()
+      allowStatus.resolve()
+      await flushed
+
+      for (const [hostname, peerId, count, failures] of [
+        ['old.example', oldPeer, 12, 1],
+        ['new.example', newPeer, 1, 0],
+      ]) {
+        const connectionCalls = calls.filter((call) => call.hostname === hostname)
+        assert.deepEqual(
+          connectionCalls.map(({ action }) => action),
+          ['discover', 'status', 'ingest']
+        )
+        const { records } = connectionCalls[2]
+        assert.equal(records.length, count)
+        assert.equal(new Set(records.map(({ id }) => id)).size, count)
+        assert.ok(records.every(({ attributes }) => attributes['inkcre.peer.id'] === peerId))
+        const errors = records.filter(({ attributes }) => attributes.outcome === 'error')
+        assert.equal(errors.length, failures)
+        assert.ok(errors.every(({ severity_number }) => severity_number === 17))
+      }
+    } finally {
+      allowStatus.resolve()
+      await flushTelemetry()
+      Object.assign(configStore.metaConfig, priorMeta)
+      globalThis.fetch = originalFetch
+    }
+  }
+)
+
 void test('Job lifecycle and terminal severities are recorded without optional OTEL or raw content', async () => {
   const { JobManager, configStore, flushTelemetry } =
     await import('../../packages/core/dist/index.js')
@@ -290,7 +430,8 @@ void test('Job lifecycle and terminal severities are recorded without optional O
       return Response.json(null)
     }
     if (url.pathname === '/logs') {
-      records.push(JSON.parse(init.body))
+      const rows = JSON.parse(init.body)
+      records.push(...[rows].flat())
       return new Response(null, { status: 201 })
     }
     if (url.pathname === '/jobs') {

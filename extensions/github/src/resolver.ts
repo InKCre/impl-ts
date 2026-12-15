@@ -39,13 +39,16 @@ interface Relationship {
   incoming?: boolean
   type: RelatedRecord['type']
 }
+// Keep PostgREST ID filters small even for accounts with thousands of stars.
+const RELATED_BATCH_SIZE = 200
+const RELATED_BATCH_CONCURRENCY = 3
+
 async function relatedGroups(
   resolver: Resolver,
   relationships: Relationship[]
 ): Promise<RelatedGroup[]> {
   const relations = await resolver.getRelations({ refresh: true })
-  const groups: RelatedGroup[] = []
-  for (const relationship of relationships) {
+  const groups = relationships.map((relationship) => {
     const matches = relations.filter((relation) => {
       const focal = relationship.incoming ? relation.to_ : relation.from_
       return focal === resolver.block.id && relation.content === relationship.role
@@ -53,16 +56,35 @@ async function relatedGroups(
     const refs = new Set(
       matches.map((relation) => (relationship.incoming ? relation.from_ : relation.to_))
     )
-    const blocks = await Promise.all([...refs].map((ref) => Block.find(ref)))
-    const group: RelatedGroup = { title: relationship.title, blocks: [] }
-    for (const block of blocks) {
-      if (!block) continue
-      const record = relatedRecord(block)
-      if (record?.type === relationship.type) group.blocks.push({ ...record, blockId: block.id })
+    return { ...relationship, refs: [...refs] }
+  })
+
+  const ids = [...new Set(groups.flatMap((group) => group.refs))]
+  const records = new Map<number, RelatedRecord>()
+  let offset = 0
+  while (offset < ids.length) {
+    const batches: Promise<Block[]>[] = []
+    for (let batch = 0; batch < RELATED_BATCH_CONCURRENCY && offset < ids.length; batch++) {
+      batches.push(Block.getMany(ids.slice(offset, offset + RELATED_BATCH_SIZE)))
+      offset += RELATED_BATCH_SIZE
     }
-    groups.push(group)
+    // Finish the in-flight reads and report the first failure in batch order.
+    for (const result of await Promise.allSettled(batches)) {
+      if (result.status === 'rejected') throw result.reason
+      for (const block of result.value) {
+        const record = relatedRecord(block)
+        if (record) records.set(block.id, record)
+      }
+    }
   }
-  return groups
+
+  return groups.map(({ title, type, refs }) => ({
+    title,
+    blocks: refs.flatMap((blockId) => {
+      const record = records.get(blockId)
+      return record?.type === type ? [{ ...record, blockId }] : []
+    }),
+  }))
 }
 
 export class AccountResolver extends Resolver<string, SolvedGitHub<Account>> {

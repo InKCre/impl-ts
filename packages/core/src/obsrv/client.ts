@@ -34,6 +34,12 @@ const EndpointSchema = z.object({
   }),
 })
 const HISTORY = 'Only the selected backend is queried. Data from previous backends remains there.'
+// Limits from the Peer v1 observability ingest route.
+const MAX_INGEST_RECORDS = 100
+const MAX_INGEST_BYTES = 256 * 1024
+const ingestResultSchema = z.object({ accepted: z.number().int(), dropped: z.number().int() })
+const encoder = new TextEncoder()
+type Endpoint = z.infer<typeof EndpointSchema>
 
 export class ObservabilityClient {
   private readonly connection: DatabaseConnection
@@ -77,7 +83,7 @@ export class ObservabilityClient {
   }
 
   private async externalProvider(action: 'status' | 'query' | 'ingest' = 'status'): Promise<{
-    endpoint: z.infer<typeof EndpointSchema>
+    endpoint: Endpoint
     status: ObservabilityStatus
   }> {
     const result = await this.peers
@@ -89,9 +95,7 @@ export class ObservabilityClient {
     if (result.error)
       throw new ObservabilityUnavailableError('Observability Peer discovery failed.')
     const deadline = Date.now() + 10_000
-    let diagnostic:
-      | { endpoint: z.infer<typeof EndpointSchema>; status: ObservabilityStatus }
-      | undefined
+    let diagnostic: { endpoint: Endpoint; status: ObservabilityStatus } | undefined
     for (const peer of result.data) {
       if (Date.now() >= deadline) break
       const capabilities = PeerCapabilitySnapshotSchema.safeParse(peer.capabilities)
@@ -102,7 +106,7 @@ export class ObservabilityClient {
       if (!parsed.success) continue
       const candidate = await this.dispatch(
         parsed.data,
-        { action: 'status' },
+        JSON.stringify({ action: 'status' }),
         Math.min(3000, deadline - Date.now())
       ).catch(() => null)
       const status = ObservabilityStatusSchema.safeParse(candidate)
@@ -119,18 +123,14 @@ export class ObservabilityClient {
     )
   }
 
-  private async dispatch(
-    endpoint: z.infer<typeof EndpointSchema>,
-    body: unknown,
-    timeoutMs = 30_000
-  ): Promise<unknown> {
+  private async dispatch(endpoint: Endpoint, body: string, timeoutMs = 30_000): Promise<unknown> {
     const response = await (this.connection.fetch ?? globalThis.fetch)(endpoint.url, {
       method: endpoint.method,
       headers: {
         Authorization: `Bearer ${await this.connection.tokenProvider()}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify(body),
+      body,
       redirect: 'error',
       signal: AbortSignal.timeout(Math.max(1, timeoutMs)),
     })
@@ -164,7 +164,10 @@ export class ObservabilityClient {
     if (backend === 'loki') {
       const { endpoint } = await this.externalProvider('query')
       const page = ObservationPageSchema.parse(
-        await this.dispatch(endpoint, { action: 'query', expected_backend: backend, query })
+        await this.dispatch(
+          endpoint,
+          JSON.stringify({ action: 'query', expected_backend: backend, query })
+        )
       )
       if (page.backend !== backend)
         throw new ObservabilityUnavailableError('Observability backend changed during this query.')
@@ -223,37 +226,60 @@ export class ObservabilityClient {
 
   async emit(record: ObservationRecord): Promise<void> {
     const input = InputSchema.parse(record)
-    const backend = await this.backend()
-    if (backend === 'loki') {
-      const { endpoint } = await this.externalProvider('ingest')
-      const result = z.object({ accepted: z.number().int(), dropped: z.number().int() }).parse(
-        await this.dispatch(endpoint, {
-          action: 'ingest',
-          expected_backend: backend,
-          records: [input],
-        })
-      )
-      if (result.accepted !== 1 || result.dropped !== 0)
-        throw new ObservabilityUnavailableError(
-          'The selected backend did not accept this observation.'
-        )
+    await this.writeBatch(() => [input])
+  }
+
+  /** Collect completed operations once this batch's destination is ready. */
+  async emitBatch(collect: () => ObservationRecord[]): Promise<void> {
+    await this.writeBatch(() => collect().map((record) => InputSchema.parse(record)))
+  }
+
+  private async writeBatch(collect: () => ObservationRecord[]): Promise<void> {
+    const provider =
+      (await this.backend()) === 'loki' ? await this.externalProvider('ingest') : null
+    const records = collect()
+    if (!records.length) return
+    if (provider) await this.writeLoki(provider.endpoint, records)
+    else await this.writeDatabase(records)
+  }
+
+  private async writeLoki(endpoint: Endpoint, records: ObservationRecord[]): Promise<void> {
+    const body = JSON.stringify({ action: 'ingest', expected_backend: 'loki', records })
+    if (records.length > MAX_INGEST_RECORDS || encoder.encode(body).length > MAX_INGEST_BYTES) {
+      if (records.length === 1)
+        throw new ObservabilityUnavailableError('Observation exceeds the Peer ingest size limit.')
+      const middle = Math.ceil(records.length / 2)
+      try {
+        await this.writeLoki(endpoint, records.slice(0, middle))
+      } finally {
+        await this.writeLoki(endpoint, records.slice(middle))
+      }
       return
     }
+    const result = ingestResultSchema.parse(await this.dispatch(endpoint, body))
+    if (result.accepted !== records.length || result.dropped !== 0)
+      throw new ObservabilityUnavailableError(
+        'The selected backend did not accept all observations in this request.'
+      )
+  }
+
+  private async writeDatabase(records: ObservationRecord[]): Promise<void> {
+    const rows = records.map((input) => ({
+      timestamp: input.timestamp,
+      severity_number: input.severity_number,
+      severity_text: input.severity_text,
+      body: input.body,
+      trace_id: input.trace_id,
+      span_id: input.span_id,
+      attributes: {
+        ...input.attributes,
+        'inkcre.record.id': input.id,
+        'inkcre.record.kind': input.kind,
+        'inkcre.event.name': input.event_name,
+      },
+    }))
     const result = await this.logs
-      .insert({
-        timestamp: input.timestamp,
-        severity_number: input.severity_number,
-        severity_text: input.severity_text,
-        body: input.body,
-        trace_id: input.trace_id,
-        span_id: input.span_id,
-        attributes: {
-          ...input.attributes,
-          'inkcre.record.id': input.id,
-          'inkcre.record.kind': input.kind,
-          'inkcre.event.name': input.event_name,
-        },
-      })
+      .insert(rows.length === 1 ? rows[0] : rows)
       .abortSignal(AbortSignal.timeout(10_000))
     if (result.error)
       throw new ObservabilityUnavailableError(

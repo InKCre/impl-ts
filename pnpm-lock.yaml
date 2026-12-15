@@ -7,8 +7,8 @@ settings:
 catalogs:
   default:
     '@inkcre/extension-runtime-web':
-      specifier: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz
-      version: 0.5.0
+      specifier: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz
+      version: 0.5.1
     '@vue/tsconfig':
       specifier: 0.9.1
       version: 0.9.1
@@ -117,7 +117,7 @@ importers:
         version: link:../../packages/core
       '@inkcre/extension-runtime-web':
         specifier: 'catalog:'
-        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.21.6)
+        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.21.6)
       '@inkcre/ui-web':
         specifier: https://github.com/InKCre/ui/releases/download/%40inkcre%2Fui-web%402.7.0/inkcre-ui-web-2.7.0.tgz
         version: https://github.com/InKCre/ui/releases/download/%40inkcre%2Fui-web%402.7.0/inkcre-ui-web-2.7.0.tgz(unocss@66.7.5(vite@7.3.6(@types/node@22.17.2)(jiti@2.7.0)(lightningcss@1.33.0)(sass-embedded@1.90.0)(sass@1.101.6)(yaml@2.9.0)))(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
@@ -318,7 +318,7 @@ importers:
         version: link:../../packages/core
       '@inkcre/extension-runtime-web':
         specifier: 'catalog:'
-        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
+        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
       '@vueuse/core':
         specifier: ^14.0.0
         version: 14.4.0(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
@@ -481,7 +481,7 @@ importers:
         version: link:../../packages/core
       '@inkcre/extension-runtime-web':
         specifier: 'catalog:'
-        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
+        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
       '@vueuse/core':
         specifier: ^14.0.0
         version: 14.3.0(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
@@ -521,7 +521,7 @@ importers:
         version: link:../../packages/core
       '@inkcre/extension-runtime-web':
         specifier: 'catalog:'
-        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
+        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
       '@vueuse/core':
         specifier: ^14.0.0
         version: 14.3.0(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
@@ -643,7 +643,7 @@ importers:
         version: link:../core
       '@inkcre/extension-runtime-web':
         specifier: 'catalog:'
-        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
+        version: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)
       '@inkcre/ui-web':
         specifier: https://github.com/InKCre/ui/releases/download/%40inkcre%2Fui-web%402.5.0/inkcre-ui-web-2.5.0.tgz
         version: https://github.com/InKCre/ui/releases/download/%40inkcre%2Fui-web%402.5.0/inkcre-ui-web-2.5.0.tgz(patch_hash=2b0f967ae08c3559202523c4ccb3ed4769ff9d8863a52c600259231171d56051)(unocss@66.7.5(vite@7.3.6(@types/node@22.17.2)(jiti@2.7.0)(lightningcss@1.33.0)(sass-embedded@1.90.0)(sass@1.101.6)(yaml@2.9.0)))(vue@3.5.44(typescript-native-bridge@6.0.3-bridge.19.tsgo.7.0.2))
@@ -1497,9 +1497,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@inkcre/extension-runtime-web@https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz':
-    resolution: {integrity: sha512-pj9PPOdp0p/RfHFPwBdTBvLcRXkqD5JFiSYbx2Cxx7vdQdgQKAwEpZtGWHvLbpT4CpEmTwCdYTj+nFsaegbiuw==, tarball: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz}
-    version: 0.5.0
+  '@inkcre/extension-runtime-web@https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz':
+    resolution: {integrity: sha512-Ex+U2ooed7lnG+U6jJqPpy7jb3qfVEkPkuaUlcHQhIh3lwPujThpMIU9iPny3GL2WTgr/6K2g5RXBKqoKYHk3Q==, tarball: https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz}
+    version: 0.5.1
     peerDependencies:
       '@inkcre/core': '>=0.4.2 <0.5.0'
       '@module-federation/runtime': '>=0.21.4 <0.23.0'
@@ -6716,14 +6716,14 @@ snapshots:
   '@img/sharp-win32-x64@0.35.2':
     optional: true
 
-  '@inkcre/extension-runtime-web@https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.21.6)':
+  '@inkcre/extension-runtime-web@https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.21.6)':
     dependencies:
       '@inkcre/core': link:packages/core
       '@module-federation/runtime': 0.21.6
       semver: 7.8.5
       zod: 4.6.6
 
-  '@inkcre/extension-runtime-web@https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.0/inkcre-extension-runtime-web-0.5.0.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)':
+  '@inkcre/extension-runtime-web@https://github.com/InKCre/ext-reg/releases/download/runtime-web-v0.5.1/inkcre-extension-runtime-web-0.5.1.tgz(@inkcre/core@packages+core)(@module-federation/runtime@0.22.1)':
     dependencies:
       '@inkcre/core': link:packages/core
       '@module-federation/runtime': 0.22.1
