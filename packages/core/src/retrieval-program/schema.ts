@@ -69,7 +69,7 @@ export const RetrievalStepSchema = z.discriminatedUnion('op', [
     limit: z.number().int().min(1).max(50).optional(),
     filters: z
       .strictObject({
-        resolver: z.strictObject({ eq: z.string() }).optional(),
+        resolver: z.strictObject({ eq: NonblankStringSchema }).optional(),
         storage: z.strictObject({ eq: StorageSchema }).optional(),
       })
       .optional(),

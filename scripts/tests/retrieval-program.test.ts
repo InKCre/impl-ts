@@ -138,7 +138,6 @@ void test('IDs are canonical, step identifiers are nonblank, and storage matches
     { ...seed, entities: [] },
     { ...seed, id: ' \t' },
     { ...propagate, from: '\u0085' },
-    { ...filter, resolver: '  ' },
     { ...filter, storage: 0 },
     { ...filter, storage: 2147483648 },
     { ...feature, filters: { storage: { eq: -2147483649 } } },
@@ -198,6 +197,11 @@ void test('HTTP diagnostics follow operation-specific fields and omit absent val
   const failedFeature = { ...featureStep, status: 'failed', count: 0, errors }
   const failed = { ...response, status: 'failed', items: [], steps: [failedFeature] }
   assert.deepEqual(RetrievalProgramResultSchema.parse(failed), failed)
+  const fallback = {
+    ...response,
+    steps: [featureStep, { ...graph, decision: 'rules_fallback' }],
+  }
+  assert.deepEqual(RetrievalProgramResultSchema.parse(fallback), fallback)
   const mixed = {
     ...response,
     deterministic: false,
@@ -219,4 +223,39 @@ void test('HTTP diagnostics follow operation-specific fields and omit absent val
   ]) {
     assert.equal(RetrievalProgramResultSchema.safeParse(badResponse).success, false)
   }
+})
+
+void test('propagation preserves a zero-contribution reason for a positive result', () => {
+  const response = {
+    status: 'found',
+    deterministic: true,
+    steps: [
+      { id: 's', op: 'seed', status: 'found', count: 1 },
+      {
+        id: 'p',
+        op: 'propagate',
+        status: 'found',
+        count: 1,
+        decision: 'rules',
+        deterministic: true,
+        model_calls: 0,
+      },
+    ],
+    items: [
+      {
+        entity: 'block:3',
+        score: Number.MIN_VALUE,
+        reasons: [
+          {
+            kind: 'propagation',
+            seed: 'block:1',
+            blocks: ['block:1', 'block:2', 'block:3'],
+            relations: ['relation:1', 'relation:3'],
+            contribution: 0,
+          },
+        ],
+      },
+    ],
+  }
+  assert.deepEqual(RetrievalProgramResultSchema.parse(response), response)
 })
