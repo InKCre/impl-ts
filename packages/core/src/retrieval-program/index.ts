@@ -33,10 +33,10 @@ export class RetrievalProgramManager {
     program: RetrievalProgram,
     routeToPeer: PeerRef | null = null
   ): Promise<RetrievalProgramResult> {
-    const normalized = RetrievalProgramSchema.parse(program)
+    const validatedProgram = RetrievalProgramSchema.parse(program)
     const delegated = await PeerManager.delegate(
       RETRIEVAL_PROGRAM_CAPABILITY,
-      { body: { program: normalized } },
+      { body: { program: validatedProgram } },
       routeToPeer
     ).catch((error: unknown) => {
       if (
