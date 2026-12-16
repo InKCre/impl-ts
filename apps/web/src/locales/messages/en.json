@@ -51,11 +51,13 @@
     "chooseDestination": "Choose the destination Block.",
     "limitReached": "Search reached its limit.",
     "reasons": {
+      "seed": "Seed · rank {rank}",
       "lexical": "Keyword match",
       "lexicalEvidence": "{kind} in {entity}",
       "lexicalExcerpt": "{match} · {excerpt}",
       "semantic": "Semantic match",
-      "propagation": "From {seed} via {relations}"
+      "propagation": "From {seed} via {relations}",
+      "structure": "From {from} via {relation}"
     }
   },
   "sidePanel": {

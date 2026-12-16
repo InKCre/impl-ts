@@ -33,7 +33,9 @@ export async function retrieveRecall(query: string, hybrid = true): Promise<Reca
 function hasCompleteResults(result: RetrievalProgramResult): boolean {
   return (
     result.status !== 'failed' &&
-    !result.steps.some((step) => step.status === 'failed' || Boolean(step.errors?.length))
+    !result.steps.some(
+      (step) => step.status === 'failed' || (step.op === 'feature' && Boolean(step.errors?.length))
+    )
   )
 }
 

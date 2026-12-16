@@ -1795,6 +1795,13 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
         excerpt: 'matching excerpt',
         evidence: { kind: 'text_substring', entity: 'block:23' },
       },
+      ...Array.from({ length: 6 }, (_, index) => ({
+        kind: 'feature',
+        feature: 'lexical',
+        rank: 1,
+        excerpt: `matching excerpt ${index + 2}`,
+        evidence: { kind: 'text_substring', entity: `block:${index + 24}` },
+      })),
     ],
   }
   const endpointStatuses = new Map([
@@ -1825,7 +1832,15 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
     )
 
     const feature = { id: 'features', op: 'feature', status: 'found', count: 1 }
-    const related = { id: 'related', op: 'propagate', status: 'found', count: 1, decision: 'rules' }
+    const related = {
+      id: 'related',
+      op: 'propagate',
+      status: 'found',
+      count: 1,
+      decision: 'rules',
+      deterministic: true,
+      model_calls: 0,
+    }
     const fuse = { id: 'combined', op: 'fuse', status: 'found', count: 2 }
     const propagated = {
       entity: 'block:22',
@@ -1862,8 +1877,14 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
   })
 
   await page.goto('/?q=matching')
-  await expect(page.getByText('Matched the body in block:23 · matching excerpt')).toBeVisible()
-  await expect(page.getByText('Semantic match', { exact: true })).toBeVisible()
+  await expect(page.locator('.recall-reasons').first().locator('> span')).toHaveText([
+    'Matched the body in block:23 · matching excerpt',
+    ...Array.from(
+      { length: 6 },
+      (_, index) => `Matched the body in block:${index + 24} · matching excerpt ${index + 2}`
+    ),
+    'Semantic match',
+  ])
   await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
 
   const input = page.getByRole('searchbox', { name: 'Search the info base' })

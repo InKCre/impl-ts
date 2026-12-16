@@ -51,11 +51,13 @@
     "chooseDestination": "请选择目标 Block。",
     "limitReached": "搜索已达到上限。",
     "reasons": {
+      "seed": "种子 · 第 {rank} 位",
       "lexical": "词法命中",
       "lexicalEvidence": "{entity} · {kind}",
       "lexicalExcerpt": "{match} · {excerpt}",
       "semantic": "语义命中",
-      "propagation": "从 {seed} 经 {relations} 找到"
+      "propagation": "从 {seed} 经 {relations} 找到",
+      "structure": "从 {from} 经 {relation} 找到"
     }
   },
   "sidePanel": {

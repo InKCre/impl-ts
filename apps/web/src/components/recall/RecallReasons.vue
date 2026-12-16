@@ -7,10 +7,11 @@ import type { RecallLabels } from './retrieve-recall'
 const props = defineProps<{ reasons: RetrievalReason[]; labels: RecallLabels }>()
 const { t } = useI18n()
 
-const lines = computed(() => {
-  const text = props.reasons.flatMap((reason) => {
+const lines = computed(() =>
+  props.reasons.map((reason) => {
+    if (reason.kind === 'seed') return t('recall.reasons.seed', { rank: reason.rank })
     if (reason.kind === 'feature') {
-      if (reason.feature === 'semantic') return [t('recall.reasons.semantic')]
+      if (reason.feature === 'semantic') return t('recall.reasons.semantic')
       let match = t('recall.reasons.lexical')
       if (reason.evidence) {
         const { kind, entity } = reason.evidence
@@ -20,31 +21,29 @@ const lines = computed(() => {
           entity: props.labels.get(entity) ?? entity,
         })
       }
-      return [
-        reason.excerpt
-          ? t('recall.reasons.lexicalExcerpt', { match, excerpt: reason.excerpt })
-          : match,
-      ]
+      return reason.excerpt
+        ? t('recall.reasons.lexicalExcerpt', { match, excerpt: reason.excerpt })
+        : match
     }
     if (reason.kind === 'propagation') {
-      return [
-        t('recall.reasons.propagation', {
-          seed: props.labels.get(reason.seed) ?? reason.seed,
-          relations: reason.relations
-            .map((relation) => props.labels.get(relation) ?? relation)
-            .join(' → '),
-        }),
-      ]
+      return t('recall.reasons.propagation', {
+        seed: props.labels.get(reason.seed) ?? reason.seed,
+        relations: reason.relations
+          .map((relation) => props.labels.get(relation) ?? relation)
+          .join(' → '),
+      })
     }
-    return []
+    return t('recall.reasons.structure', {
+      from: props.labels.get(reason.from) ?? reason.from,
+      relation: props.labels.get(reason.relation) ?? reason.relation,
+    })
   })
-  return [...new Set(text)]
-})
+)
 </script>
 
 <template>
   <span v-if="lines.length" class="recall-reasons">
-    <span v-for="line in lines" :key="line">{{ line }}</span>
+    <span v-for="(line, index) in lines" :key="index">{{ line }}</span>
   </span>
 </template>
 
