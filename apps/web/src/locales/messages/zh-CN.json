@@ -52,7 +52,8 @@
     "limitReached": "搜索已达到上限。",
     "reasons": {
       "lexical": "词法命中",
-      "lexicalExcerpt": "词法命中 · {excerpt}",
+      "lexicalEvidence": "{entity} · {kind}",
+      "lexicalExcerpt": "{match} · {excerpt}",
       "semantic": "语义命中",
       "propagation": "从 {seed} 经 {relations} 找到"
     }

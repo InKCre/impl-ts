@@ -1787,15 +1787,34 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
     entity: 'block:21',
     label: 'Matching note',
     score: 1 / 61,
-    reasons: [{ kind: 'feature', feature: 'lexical', rank: 1, excerpt: 'matching excerpt' }],
+    reasons: [
+      {
+        kind: 'feature',
+        feature: 'lexical',
+        rank: 1,
+        excerpt: 'matching excerpt',
+        evidence: { kind: 'text_substring', entity: 'block:23' },
+      },
+    ],
   }
+  const endpointStatuses = new Map([
+    ['old endpoint 404', 404],
+    ['old endpoint 405', 405],
+    ['old endpoint 501', 501],
+    ['unavailable endpoint', 503],
+  ])
   await page.route(endpoint, async (route) => {
     const { program } = route.request().postDataJSON()
     const [{ query, features }] = program.steps
     expect(route.request().method()).toBe('POST')
 
-    if (query === 'old endpoint') {
-      await route.fulfill({ status: 404, body: 'Not Found' })
+    const endpointStatus = endpointStatuses.get(String(query))
+    if (endpointStatus) {
+      await route.fulfill(
+        endpointStatus === 404
+          ? { status: endpointStatus, body: 'Not Found' }
+          : { status: endpointStatus, json: { message: 'Unavailable' } }
+      )
       return
     }
 
@@ -1843,19 +1862,26 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
   })
 
   await page.goto('/?q=matching')
-  await expect(page.getByText('Keyword match · matching excerpt')).toBeVisible()
+  await expect(page.getByText('Matched the body in block:23 · matching excerpt')).toBeVisible()
   await expect(page.getByText('Semantic match', { exact: true })).toBeVisible()
   await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
 
   const input = page.getByRole('searchbox', { name: 'Search the info base' })
   await input.fill('semantic unavailable')
   await input.press('Enter')
-  await expect(page.getByText('Keyword match · matching excerpt')).toBeVisible()
+  await expect(page.getByText('Matched the body in block:23 · matching excerpt')).toBeVisible()
   await expect(page.getByText('Related note', { exact: true })).toHaveCount(0)
 
-  await input.fill('old endpoint')
+  for (const status of [404, 405, 501]) {
+    const query = `old endpoint ${status}`
+    await input.fill(query)
+    await input.press('Enter')
+    await expect(page.getByText(`Nothing matches “${query}”.`)).toBeVisible()
+  }
+
+  await input.fill('unavailable endpoint')
   await input.press('Enter')
-  await expect(page.getByText('Nothing matches “old endpoint”.')).toBeVisible()
+  await expect(page.getByText('The search could not be completed.', { exact: true })).toBeVisible()
 })
 
 test('semantic search opens existing content and preserves its mode', async ({ page }) => {

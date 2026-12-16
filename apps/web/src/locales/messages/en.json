@@ -52,7 +52,8 @@
     "limitReached": "Search reached its limit.",
     "reasons": {
       "lexical": "Keyword match",
-      "lexicalExcerpt": "Keyword match · {excerpt}",
+      "lexicalEvidence": "{kind} in {entity}",
+      "lexicalExcerpt": "{match} · {excerpt}",
       "semantic": "Semantic match",
       "propagation": "From {seed} via {relations}"
     }

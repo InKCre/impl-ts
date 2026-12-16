@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import type { RetrievalReason } from '@inkcre/core'
+import { LexicalEvidenceSchema, type RetrievalReason } from '@inkcre/core'
 import type { RecallLabels } from './retrieve-recall'
 
 const props = defineProps<{ reasons: RetrievalReason[]; labels: RecallLabels }>()
@@ -11,10 +11,19 @@ const lines = computed(() => {
   const text = props.reasons.flatMap((reason) => {
     if (reason.kind === 'feature') {
       if (reason.feature === 'semantic') return [t('recall.reasons.semantic')]
+      let match = t('recall.reasons.lexical')
+      if (reason.evidence) {
+        const { kind, entity } = reason.evidence
+        const knownKind = LexicalEvidenceSchema.safeParse(kind)
+        match = t('recall.reasons.lexicalEvidence', {
+          kind: knownKind.success ? t(`infoBase.list.evidence.${knownKind.data}`) : kind || match,
+          entity: props.labels.get(entity) ?? entity,
+        })
+      }
       return [
         reason.excerpt
-          ? t('recall.reasons.lexicalExcerpt', { excerpt: reason.excerpt })
-          : t('recall.reasons.lexical'),
+          ? t('recall.reasons.lexicalExcerpt', { match, excerpt: reason.excerpt })
+          : match,
       ]
     }
     if (reason.kind === 'propagation') {

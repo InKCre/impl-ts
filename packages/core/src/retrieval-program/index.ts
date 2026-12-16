@@ -19,7 +19,7 @@ export const RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v1'
 
 export class RetrievalProgramDelegationError extends Error {}
 
-const UNAVAILABLE_STATUSES = [404, 405, 501, 503]
+const UNAVAILABLE_STATUSES = [404, 405, 501]
 
 function unavailable(status: number): CapabilityDelegationUnavailable {
   return new CapabilityDelegationUnavailable(

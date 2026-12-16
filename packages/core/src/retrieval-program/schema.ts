@@ -25,6 +25,7 @@ export const RetrievalStepSchema = z.discriminatedUnion('op', [
   z.object({
     id: StepIdSchema,
     op: z.literal('seed'),
+    // 缺失或不可读的实体由执行 Peer 跳过，客户端保留原始顺序。
     entities: z.array(RetrievalEntitySchema),
   }),
   z.object({
@@ -65,14 +66,19 @@ export const RetrievalStepSchema = z.discriminatedUnion('op', [
     op: z.literal('expand'),
     ...GraphInputShape,
   }),
-  z.object({
-    id: StepIdSchema,
-    op: z.literal('fuse'),
-    inputs: z.array(StepIdSchema).min(1),
-    k: z.number().nonnegative().optional(),
-    weights: z.array(z.number()).optional(),
-    limit: GraphLimitSchema.optional(),
-  }),
+  z
+    .object({
+      id: StepIdSchema,
+      op: z.literal('fuse'),
+      inputs: z.array(StepIdSchema).min(1),
+      k: z.number().nonnegative().optional(),
+      weights: z.array(z.number().nonnegative()).optional(),
+      limit: GraphLimitSchema.optional(),
+    })
+    .refine(({ inputs, weights }) => weights === undefined || weights.length === inputs.length, {
+      message: 'Expected one weight per input',
+      path: ['weights'],
+    }),
   z.object({
     id: StepIdSchema,
     op: z.literal('filter'),
@@ -145,7 +151,7 @@ export const RetrievalReasonSchema = z.discriminatedUnion('kind', [
     score: z.number().optional(),
     profile: ProfileSchema.optional(),
     excerpt: z.string().optional(),
-    evidence: z.string().optional(),
+    evidence: z.object({ kind: z.string(), entity: RetrievalEntitySchema }).optional(),
   }),
   z.object({
     kind: z.literal('propagation'),
