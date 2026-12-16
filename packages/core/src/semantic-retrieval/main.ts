@@ -48,6 +48,7 @@ export type SemanticRetrievalResult = z.output<typeof SemanticRetrievalResultSch
 
 export class SemanticRetrievalDelegationError extends Error {}
 
+/** 独立语义特征检索。查询比较预先计算的向量，不沿图传导。 */
 export class SemanticRetrievalManager {
   static async retrieve(
     request: SemanticRetrievalRequest,

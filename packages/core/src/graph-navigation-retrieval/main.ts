@@ -64,6 +64,7 @@ const FRONTIER_QUERY_SIZE = 200
 
 type PathStep = { block: BlockRef; relation: RelationRef } | null
 
+/** 结构型图检索提供邻域和路径。传导由检索程序的 propagate 步骤执行。 */
 export class GraphNavigationRetrievalManager {
   static getRandomBlock(): Promise<Block | null> {
     return Block.getRandom()
