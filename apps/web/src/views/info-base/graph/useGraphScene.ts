@@ -6,17 +6,18 @@ import {
   UnknownResolverError,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
-  LexicalRetrievalManager,
   presentLexicalMatches,
   type LexicalRetrievalResult,
   ResolverCache,
-  type Block,
+  Block,
   type GraphDirection,
   type GraphModel,
   type Relation,
+  type RetrievalItem,
 } from '@inkcre/core'
 
 import { extensionHostRestoreState, getExtensionHost } from '@/core'
+import { recallEntityId, recallLabels, retrieveRecall } from '@/components/recall/retrieve-recall'
 import { blockNode, relationEdge, type BlockNode, type RelationEdge } from './graph-model'
 import { layoutNewNodes, type LayoutAlgorithm } from './graph-layouts'
 
@@ -180,19 +181,24 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     }))
   }
 
-  function setGraph(graph: GraphModel): void {
+  function setGraph(graph: GraphModel, items: RetrievalItem[]): void {
+    const labels = recallLabels(items)
+    const itemsByEntity = new Map(items.map((item) => [item.entity, item]))
     const incident = new Map<number, Relation[]>()
     for (const relation of graph.relations) {
       incident.set(relation.from_, [...(incident.get(relation.from_) ?? []), relation])
       incident.set(relation.to_, [...(incident.get(relation.to_) ?? []), relation])
     }
-    nodes.value = graph.blocks.map((block) =>
-      blockNode(block, {
+    nodes.value = graph.blocks.map((block) => {
+      const node = blockNode(block, {
         focal: block.id === focalBlock.value,
         muted: false,
         position: positionCache.get(String(block.id)),
       })
-    )
+      const item = itemsByEntity.get(`block:${block.id}`)
+      if (item) node.data.recall = { reasons: item.reasons, labels }
+      return node
+    })
     edges.value = graph.relations.map((relation) =>
       relationEdge(relation, {
         focal: relation.id === focalRelation.value,
@@ -309,6 +315,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
 
       let graph: GraphModel | null = null
       let nextStatus: SceneStatus = 'empty'
+      let recallItems: RetrievalItem[] = []
       if (address.type === 'block') {
         const result = await GraphNavigationRetrievalManager.getBlockNeighborhood(address.block, {
           direction: 'both',
@@ -327,24 +334,36 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         if (result.status === 'found') graph = result.graph
         else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
       } else {
-        const result =
-          restored ??
-          (await LexicalRetrievalManager.retrieveCompactRecall({ query: address.query, limit: 20 }))
+        const result = restored ?? (await retrieveRecall(address.query))
         if (current !== generation) return
-        if (
-          'matches' in result &&
-          ['idle', 'restoring'].includes(extensionHostRestoreState.value)
-        ) {
-          pendingRecall = result
+        if ('items' in result) {
+          recallItems = result.items
+          const ids = result.items.flatMap(({ entity }) => {
+            const id = recallEntityId(entity)
+            return entity.startsWith('block:') && id !== null ? [id] : []
+          })
+          const blocks = new Map((await Block.getMany(ids)).map((block) => [block.id, block]))
+          graph = { blocks: ids.flatMap((id) => blocks.get(id) ?? []), relations: [] }
+          if (!graph.blocks.length && result.status === 'limit_reached') {
+            graph = null
+            nextStatus = 'limit'
+          }
+        } else {
+          if (
+            'matches' in result &&
+            ['idle', 'restoring'].includes(extensionHostRestoreState.value)
+          ) {
+            pendingRecall = result
+          }
+          const groups =
+            'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
+          graph = { blocks: groups.map((group) => group.block), relations: [] }
         }
-        const groups =
-          'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
-        graph = { blocks: groups.map((group) => group.block), relations: [] }
       }
       if (current !== generation) return
       transitioning.value = false
       if (graph) {
-        setGraph(graph)
+        setGraph(graph, recallItems)
         status.value = graph.blocks.length > 0 ? 'ready' : 'empty'
       } else {
         status.value = nextStatus

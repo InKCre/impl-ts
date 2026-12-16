@@ -48,7 +48,14 @@
     "findPath": "查找路径",
     "pathPlaceholder": "查找路径端点",
     "placeholder": "输入记得的线索",
-    "chooseDestination": "请选择目标 Block。"
+    "chooseDestination": "请选择目标 Block。",
+    "limitReached": "搜索已达到上限。",
+    "reasons": {
+      "lexical": "词法命中",
+      "lexicalExcerpt": "词法命中 · {excerpt}",
+      "semantic": "语义命中",
+      "propagation": "从 {seed} 经 {relations} 找到"
+    }
   },
   "sidePanel": {
     "home": "首页",
@@ -378,6 +385,7 @@
       "unavailable": "当前没有可用来搜索的设备。查询已保留；等设备就绪后重试。",
       "mode": "检索方式",
       "modes": {
+        "hybrid": "综合",
         "lexical": "关键词",
         "semantic": "语义"
       },

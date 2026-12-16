@@ -1757,6 +1757,107 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
+test('Recall shows direct and propagated reasons and degrades to lexical search', async ({
+  page,
+}) => {
+  const endpoint = `${coreUrl}retrieval/programs`
+  await page.route('**/peers?**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const peers = await response.json()
+    const peer = peers.find(
+      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
+    )
+    if (peer) {
+      peer.capabilities = [
+        ...peer.capabilities.filter(({ id }: { id: string }) => id !== 'core.retrieval_program.v1'),
+        {
+          id: 'core.retrieval_program.v1',
+          inbound: {
+            protocol: 'core.peer.protocol.http.v1',
+            parameters: { method: 'POST', url: endpoint },
+          },
+        },
+      ]
+    }
+    await route.fulfill({ response, json: peers })
+  })
+
+  const direct = {
+    entity: 'block:21',
+    label: 'Matching note',
+    score: 1 / 61,
+    reasons: [{ kind: 'feature', feature: 'lexical', rank: 1, excerpt: 'matching excerpt' }],
+  }
+  await page.route(endpoint, async (route) => {
+    const { program } = route.request().postDataJSON()
+    const [{ query, features }] = program.steps
+    expect(route.request().method()).toBe('POST')
+
+    if (query === 'old endpoint') {
+      await route.fulfill({ status: 404, body: 'Not Found' })
+      return
+    }
+
+    const lexicalOnly = features.length === 1
+    expect(features).toEqual(lexicalOnly ? ['lexical'] : ['lexical', 'semantic'])
+    expect(program.steps.map(({ op }: { op: string }) => op)).toEqual(
+      lexicalOnly ? ['feature'] : ['feature', 'propagate', 'fuse']
+    )
+
+    const feature = { id: 'features', op: 'feature', status: 'found', count: 1 }
+    const related = { id: 'related', op: 'propagate', status: 'found', count: 1, decision: 'rules' }
+    const fuse = { id: 'combined', op: 'fuse', status: 'found', count: 2 }
+    const propagated = {
+      entity: 'block:22',
+      label: 'Related note',
+      score: 1 / 61,
+      reasons: [
+        {
+          kind: 'propagation',
+          seed: 'block:21',
+          blocks: ['block:21', 'block:22'],
+          relations: ['relation:9'],
+          contribution: 0.5,
+        },
+      ],
+    }
+    const semantic = { kind: 'feature', feature: 'semantic', rank: 1 }
+    const degraded = query === 'semantic unavailable'
+    const featureStatus = degraded
+      ? { ...feature, errors: [{ feature: 'semantic', code: 'unavailable', message: 'No model' }] }
+      : feature
+    await route.fulfill({
+      json: {
+        status: 'found',
+        deterministic: true,
+        items: lexicalOnly
+          ? [direct]
+          : [
+              { ...direct, reasons: degraded ? direct.reasons : [...direct.reasons, semantic] },
+              propagated,
+            ],
+        steps: lexicalOnly ? [feature] : [featureStatus, related, fuse],
+      },
+    })
+  })
+
+  await page.goto('/?q=matching')
+  await expect(page.getByText('Keyword match · matching excerpt')).toBeVisible()
+  await expect(page.getByText('Semantic match', { exact: true })).toBeVisible()
+  await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
+
+  const input = page.getByRole('searchbox', { name: 'Search the info base' })
+  await input.fill('semantic unavailable')
+  await input.press('Enter')
+  await expect(page.getByText('Keyword match · matching excerpt')).toBeVisible()
+  await expect(page.getByText('Related note', { exact: true })).toHaveCount(0)
+
+  await input.fill('old endpoint')
+  await input.press('Enter')
+  await expect(page.getByText('Nothing matches “old endpoint”.')).toBeVisible()
+})
+
 test('semantic search opens existing content and preserves its mode', async ({ page }) => {
   const headers = {
     Authorization: `Bearer ${await token()}`,
