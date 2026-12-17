@@ -3,7 +3,12 @@ import { readFile } from 'node:fs/promises'
 import { appTargets, localTargets } from './dev-origin.mjs'
 import { repoRoot, readJson, exists } from './contract-files.mjs'
 
-import { diagnoseDatabaseProvider, resolveDatabaseProviderConfig } from './database-provider.mjs'
+import {
+  describeDatabaseProvider,
+  diagnoseDatabaseProvider,
+  resolveDatabaseProviderSelection,
+} from './database-provider.mjs'
+import { checkDatabaseTools, svcInstallHelp } from './dev-prerequisites.mjs'
 
 const jsonOutput = process.argv.includes('--json')
 const configArgument = process.argv.indexOf('--config')
@@ -69,39 +74,39 @@ record(
 const svcVersion = output('svc')
 if (svcVersion) {
   try {
-    const status = JSON.parse(output('svc', ['status', '--json'], 10000))
-    record('svc-runtime', status.healthy ? 'ok' : 'error', svcVersion)
+    const status = JSON.parse(output('svc', ['dev', 'list', '--repo', repoRoot, '--json'], 10000))
+    record('svc-runtime', status.status === 'ok' ? 'ok' : 'error', svcVersion)
   } catch {
-    record('svc-runtime', 'error', `${svcVersion}; status failed`)
+    record(
+      'svc-runtime',
+      'error',
+      `${svcVersion}; run svc dev list --json to check the schema and local overrides`
+    )
   }
 } else {
-  record(
-    'svc-runtime',
-    'warning',
-    'not on PATH; install SVC following docs/40-deployment/development-runtime.md'
-  )
+  record('svc-runtime', 'warning', svcInstallHelp)
 }
 
+let selection
 try {
-  const provider = resolveDatabaseProviderConfig()
-  const diagnostic = diagnoseDatabaseProvider(provider)
-  const endpoint =
-    provider.kind === 'ssh'
-      ? ` via ${provider.target}`
-      : provider.kind === 'external'
-        ? ` ${diagnostic.owner_repository}/${diagnostic.runtime_instance} on ${diagnostic.daemon_id}`
-        : ''
+  selection = resolveDatabaseProviderSelection({ forSvc: true })
+  checkDatabaseTools(selection.provider)
+  const diagnostic = diagnoseDatabaseProvider(selection.provider)
+  const owner = diagnostic.owner_repository
+    ? `; owner ${diagnostic.owner_repository}/${diagnostic.runtime_instance}`
+    : ''
   record(
     'database-provider',
     'ok',
-    `${provider.kind}${endpoint}; engine ${diagnostic.engine}; compose ${diagnostic.compose}`
+    `${describeDatabaseProvider(selection)}${owner}; engine ${diagnostic.engine}; compose ${diagnostic.compose}`
   )
 } catch (error) {
-  record(
-    'database-provider',
-    'error',
-    `${error instanceof Error ? error.message : String(error)}; inspect svc.local.json and the selected runtime owner`
-  )
+  const provider = selection ? `${describeDatabaseProvider(selection)}; ` : ''
+  // Subprocess failures may contain command lines, remote output, or connection URLs.
+  const detail = error.cmd
+    ? 'check that the selected Docker/SSH endpoint is available'
+    : error.message
+  record('database-provider', 'error', `${provider}${detail}`)
 }
 
 const coreRelease = await readJson('contracts/core-release.json')

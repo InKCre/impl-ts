@@ -187,8 +187,10 @@ async function externalRuntimeState(instance, provider) {
   }
 }
 
-export async function runtimeState(instance, { create = false, coreCandidate } = {}) {
-  const configuredProvider = resolveDatabaseProviderConfig()
+export async function runtimeState(
+  instance,
+  { create = false, coreCandidate, configuredProvider = resolveDatabaseProviderConfig() } = {}
+) {
   if (configuredProvider.kind === 'external') {
     return externalRuntimeState(instance, configuredProvider)
   }
@@ -478,8 +480,7 @@ export async function waitForRuntime(state, timeout = 120_000) {
   throw new Error(`database runtime ${state.identity} did not become ready`)
 }
 
-export function readiness(instance) {
-  const provider = resolveDatabaseProviderConfig()
+export function readiness(instance, provider = resolveDatabaseProviderConfig()) {
   if (provider.kind === 'external') {
     const directory = dirname(provider.descriptor)
     const result = JSON.parse(readFileSync(`${directory}/readiness.json`, 'utf8'))

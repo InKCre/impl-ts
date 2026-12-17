@@ -101,11 +101,18 @@ void test('Vite and the checker resolve the same external UI files in developmen
 void test('Web development ensures the database before the host', async (context) => {
   const bin = await mkdtemp(join(tmpdir(), 'inkcre-dev-'))
   context.after(() => rm(bin, { recursive: true, force: true }))
-  await writeFile(join(bin, 'svc'), '#!/bin/sh\necho "$3" >> "$CALLS"\n', {
+  await writeFile(
+    join(bin, 'svc'),
+    '#!/bin/sh\nif [ "$1" = dev ]; then echo "$3" >> "$CALLS"; fi\n',
+    {
+      mode: 0o755,
+    }
+  )
+  await writeFile(join(bin, 'docker'), '#!/bin/sh\nexit 0\n', {
     mode: 0o755,
   })
   const run = spawnSync(process.execPath, [join(repoRoot, 'scripts/dev.mjs'), 'web'], {
-    env: { PATH: bin, CALLS: join(bin, 'calls') },
+    env: { PATH: bin, CALLS: join(bin, 'calls'), INKCRE_DATABASE_PROVIDER: 'local' },
     encoding: 'utf8',
   })
   assert.equal(run.status, 0, run.stderr)

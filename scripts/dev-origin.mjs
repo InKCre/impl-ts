@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { repoRoot, readJson } from './contract-files.mjs'
 
 export const appTargets = ['web', 'web-ui', 'webext']
-export const localTargets = (await readJson('svc.json')).dev?.targets ?? {}
+const svcConfig = await readJson('svc.json')
+export const svcSchema = svcConfig.schema_version
+export const localTargets = svcConfig.dev?.resources ?? {}
 export const isDevInstance = (id) => typeof id === 'string' && /^[a-f0-9]{16}$/.test(id)
 
 export function devRoute(target, instance) {

@@ -8,7 +8,7 @@ import {
   exists,
 } from './contract-files.mjs'
 import { isDeepStrictEqual } from 'node:util'
-import { appTargets, devRoute, localTargets } from './dev-origin.mjs'
+import { appTargets, devRoute, localTargets, svcSchema } from './dev-origin.mjs'
 import { inspectBrowserRuntimeSource } from './browser-runtime-contract.mjs'
 
 const errors = []
@@ -116,31 +116,39 @@ for (const legacyExport of ['httpAdapter', 'envAdapter', 'createEnvAdapter']) {
   }
 }
 
-function checkTarget(name, probe, command) {
+if (svcSchema !== 5) errors.push('svc.json must declare schema 5 development resources')
+
+function checkTarget(name, probeArgs, commandArgs, completion) {
   const target = localTargets[name]
   if (target?.scope !== 'worktree') errors.push(`SVC target "${name}" must be worktree-scoped`)
-  if (
-    target?.probe?.kind !== 'exec' ||
-    !isDeepStrictEqual(target.probe.argv, ['node', ...probe, '${dev.instance}'])
-  )
+  const probe = target?.observations?.ready?.probe
+  if (probe?.kind !== 'exec' || !isDeepStrictEqual(probe.argv, ['node', ...probeArgs])) {
     errors.push(`SVC target "${name}" must use its worktree identity probe`)
-  if (!isDeepStrictEqual(target?.provision?.argv, ['node', ...command]))
-    errors.push(`SVC target "${name}" must provision through ${command[0]}`)
+  }
+  const ensure = target?.actions?.ensure
+  if (!isDeepStrictEqual(ensure?.argv, ['node', ...commandArgs])) {
+    errors.push(`SVC target "${name}" must provision through ${commandArgs[0]}`)
+  }
+  if (ensure?.completion !== completion || !ensure?.conditions?.includes('ready')) {
+    errors.push(`SVC target "${name}" must prove its own readiness`)
+  }
 }
 
 checkTarget(
   'database',
-  ['scripts/probe-database.mjs'],
-  ['scripts/database-runtime.mjs', 'ensure', '${dev.instance}']
+  ['scripts/probe-database.mjs', '${dev.instance}', '--svc'],
+  ['scripts/database-runtime.mjs', 'ensure', '${dev.instance}'],
+  'exit'
 )
-if (
-  !isDeepStrictEqual(localTargets.database?.provision?.env, { INKCRE_DATABASE_PROVIDER: 'local' })
-)
-  errors.push('SVC database target must commit only the portable local provider default')
 
 const routes = new Set()
 for (const name of appTargets) {
-  checkTarget(name, ['scripts/probe-dev.mjs', name], ['scripts/dev.mjs', name])
+  checkTarget(
+    name,
+    ['scripts/probe-dev.mjs', name, '${dev.instance}'],
+    ['scripts/dev.mjs', name],
+    'ready'
+  )
   try {
     const route = devRoute(name, '0000000000000000')
     if (routes.has(route)) errors.push(`Duplicate SVC route for ${name}`)
@@ -195,6 +203,20 @@ for (const required of [
 if (remoteCompose.includes('eval ') || !remoteCompose.includes('"$docker_bin" compose')) {
   errors.push('remote Compose runner must preserve argv without eval or shell command construction')
 }
+const committedDatabaseEnvironment = localTargets.database?.actions?.ensure?.env
+if (
+  committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_TARGET ||
+  committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_DOCKER_BIN ||
+  committedDatabaseEnvironment?.INKCRE_DATABASE_RUNTIME_DESCRIPTOR
+) {
+  errors.push('committed SVC config must not contain machine-specific database provider values')
+}
+
+const devScript = await readFile(`${repoRoot}/scripts/dev.mjs`, 'utf8')
+if (!devScript.includes("'database'")) {
+  errors.push('pnpm dev must ensure the worktree-scoped database capability')
+}
+
 for (const path of [
   'apps/web/vite.config.ts',
   'scripts/ui-vite.ts',
