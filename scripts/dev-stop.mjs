@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { svcInstallHelp } from './dev-prerequisites.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const portlessBin = `${repoRoot}/node_modules/.bin/portless`
@@ -18,8 +19,10 @@ let instance
 try {
   const identity = JSON.parse(output('svc', ['dev', 'identity', '--repo', repoRoot, '--json']))
   instance = identity.workspace.instance
-} catch {
-  console.error('[dev:stop] SVC 14.0.0 must be available on PATH.')
+} catch (error) {
+  console.error(
+    `[dev:stop] ${error.code === 'ENOENT' ? svcInstallHelp : 'Could not read SVC worktree identity; run pnpm doctor.'}`
+  )
   process.exit(1)
 }
 
