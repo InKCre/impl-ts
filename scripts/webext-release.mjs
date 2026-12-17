@@ -159,6 +159,8 @@ export async function main(command) {
   const { version } = await readJson(`${app}/package.json`)
   const tag = `webext-v${version}`
   if (command === 'plan') {
+    assert.match(version, /^\d+\.\d+\.\d+$/)
+    await appendFile(process.env.GITHUB_OUTPUT, `version=${version}\n`)
     await currentMain()
     const release = await findRelease(tag)
     const publish = (await versionPrepared(version)) && (!release || release.draft)

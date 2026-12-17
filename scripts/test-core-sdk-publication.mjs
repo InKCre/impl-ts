@@ -29,6 +29,8 @@ void test('draft recovery uploads missing saved assets without replacing an exis
   const originalDirectory = process.cwd()
   const originalPath = process.env.PATH
   const originalSource = process.env.SOURCE_REVISION
+  const originalRef = process.env.GITHUB_REF
+  const originalController = process.env.CONTROLLER_REVISION
   const originalSummary = process.env.GITHUB_STEP_SUMMARY
   const originalFetch = globalThis.fetch
   const source = 'c'.repeat(40)
@@ -77,10 +79,15 @@ process.stdout.write(JSON.stringify(response));
     process.chdir(root)
     process.env.PATH = `${root}:${originalPath}`
     process.env.SOURCE_REVISION = source
+    process.env.GITHUB_REF = 'refs/heads/main'
+    process.env.CONTROLLER_REVISION = 'b'.repeat(40)
+    let currentMain = 'b'.repeat(40)
     delete process.env.GITHUB_STEP_SUMMARY
     globalThis.fetch = async (url) => {
       if (url.endsWith('/archive')) return new Response(bytes)
       if (url.endsWith('/receipt')) return new Response(JSON.stringify(receipt))
+      if (url.endsWith('/git/ref/heads/main'))
+        return Response.json({ object: { type: 'commit', sha: currentMain } })
       if (url.includes('/git/ref/'))
         return Response.json({ object: { type: 'commit', sha: source } })
       const exists = async (file) =>
@@ -113,6 +120,10 @@ process.stdout.write(JSON.stringify(response));
         },
       ])
     }
+    currentMain = 'd'.repeat(40)
+    await assert.rejects(main('publish'), /controller is no longer current main/)
+    await assert.rejects(readFile('calls.jsonl'), { code: 'ENOENT' })
+    currentMain = process.env.CONTROLLER_REVISION
     await main('publish')
     const calls = (await readFile('calls.jsonl', 'utf8')).trim().split('\n').map(JSON.parse)
     assert.equal(calls.length, 2)
@@ -141,6 +152,10 @@ process.stdout.write(JSON.stringify(response));
     process.env.PATH = originalPath
     if (originalSource === undefined) delete process.env.SOURCE_REVISION
     else process.env.SOURCE_REVISION = originalSource
+    if (originalRef === undefined) delete process.env.GITHUB_REF
+    else process.env.GITHUB_REF = originalRef
+    if (originalController === undefined) delete process.env.CONTROLLER_REVISION
+    else process.env.CONTROLLER_REVISION = originalController
     if (originalSummary === undefined) delete process.env.GITHUB_STEP_SUMMARY
     else process.env.GITHUB_STEP_SUMMARY = originalSummary
     globalThis.fetch = originalFetch

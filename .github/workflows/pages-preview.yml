@@ -3,7 +3,7 @@ name: Pages preview
 on:
   workflow_run:
     workflows:
-      - Web Pages preview build
+      - App checks
     types:
       - completed
 
@@ -25,63 +25,49 @@ jobs:
       head_sha: ${{ steps.identity.outputs.head_sha }}
       pull_number: ${{ steps.identity.outputs.pull_number }}
     steps:
+      - name: Checkout the trusted preview selector
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/select-pages-preview.mjs
+          sparse-checkout-cone-mode: false
+
       - name: Resolve exact internal pull request
         id: identity
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           script: |
-            const runId = context.payload.workflow_run.id
-            const { data: run } = await github.rest.actions.getWorkflowRun({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              run_id: runId,
-            })
-            if (run.name !== 'Web Pages preview build' || run.path !== '.github/workflows/pages-preview-build.yml') {
-              core.setFailed('Preview must be orchestrated by the trusted Web Pages preview build workflow.')
-              return
-            }
-            if (run.conclusion !== 'success' || run.event !== 'pull_request') {
-              core.setFailed('Preview delivery requires a successful pull-request check run.')
-              return
-            }
-            if (run.head_repository?.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
-              core.setFailed('Fork pull requests are not eligible for preview credentials.')
-              return
-            }
-
-            const pulls = await github.rest.repos.listPullRequestsAssociatedWithCommit({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              commit_sha: run.head_sha,
-            })
-            const pull = pulls.data.find((candidate) =>
-              candidate.state === 'open' &&
-              candidate.base.ref === 'main' &&
-              candidate.base.repo.full_name === `${context.repo.owner}/${context.repo.repo}` &&
-              run.pull_requests.some((item) => item.number === candidate.number) &&
-              candidate.head.sha === run.head_sha &&
-              candidate.head.repo?.full_name === `${context.repo.owner}/${context.repo.repo}`
-            )
+            const { checkedPreviewPull } = await import(`${process.env.GITHUB_WORKSPACE}/scripts/select-pages-preview.mjs`)
+            const pull = await checkedPreviewPull(github, context.repo, context.payload.workflow_run.id)
             if (!pull) {
               core.notice('No current internal pull request selects this preview build.')
               return
             }
 
             core.setOutput('branch', `preview/client-web/pr-${pull.number}`)
-            core.setOutput('head_sha', run.head_sha)
+            core.setOutput('head_sha', pull.head.sha)
             core.setOutput('pull_number', String(pull.number))
+
+  build:
+    needs: identity
+    if: needs.identity.outputs.pull_number != ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pages-preview-build.yml
+    with:
+      head_sha: ${{ needs.identity.outputs.head_sha }}
+      pull_number: ${{ needs.identity.outputs.pull_number }}
 
   deploy:
     name: Deploy pull-request preview
-    needs: identity
-    if: needs.identity.outputs.pull_number != ''
+    needs: [identity, build]
     concurrency:
       group: pages-preview-client-web-${{ needs.identity.outputs.pull_number }}
       queue: max
     permissions:
       contents: read
       deployments: write
-      actions: read
       pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -104,11 +90,9 @@ jobs:
       - name: Prepare isolated delivery tool directory
         run: mkdir --parents "$RUNNER_TEMP/pages-preview-tool"
 
-      - name: Download the triggering run exact-head artifact
+      - name: Download this run's exact-head preview
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id }}
           name: pages-preview-${{ needs.identity.outputs.head_sha }}
           path: ${{ runner.temp }}/pages-preview-artifact
 
