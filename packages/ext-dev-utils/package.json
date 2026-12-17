@@ -7,6 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./bootstrap": "./src/bootstrap.ts",
+    "./resolvers": "./src/resolvers.ts",
+    "./python-setup": "./src/python-setup.ts",
     "./Layout": "./src/components/Layout.vue"
   },
   "scripts": {
@@ -14,6 +16,7 @@
   },
   "dependencies": {
     "@inkcre/core": "workspace:*",
+    "@inkcre/extension-runtime-web": "catalog:",
     "@inkcre/ui-web": "2.5.0"
   },
   "devDependencies": {

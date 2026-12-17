@@ -10,15 +10,25 @@ import {
   type BrowserProviderBinding,
   type BrowserTabRef,
 } from '@inkcre/core'
+import { reply } from '../collection/messages'
 import { connections } from '../collection/store'
-import { siteMatchPattern } from '../collection/permissions'
+import { hasSitePermission, syncSiteScript } from '../collection/permissions'
 
 const STORAGE_KEY = 'inkcre-browser-automation-v1'
 const StateSchema = z.object({
   instance: z.uuid().default(() => crypto.randomUUID()),
   grants: z.array(z.object({ origin: z.url(), provider: z.uuid() })).default([]),
 })
-type State = z.infer<typeof StateSchema>
+export type AutomationState = z.infer<typeof StateSchema>
+const commandSchema = z.union([
+  z.object({ type: z.literal('browser-automation-state') }),
+  z.object({
+    type: z.enum(['browser-automation-grant', 'browser-automation-revoke']),
+    origin: z.string(),
+    provider: z.uuid(),
+  }),
+])
+export type AutomationCommand = z.infer<typeof commandSchema>
 type Port = Browser.runtime.Port
 type Session = {
   id: string
@@ -37,7 +47,7 @@ const occupiedTabs = new Set<number>()
 const ports = new Map<Port, string>()
 const tabReferences = new Map<string, { tab: BrowserTabRef; port: Port; client: string }>()
 
-export async function automationState(): Promise<State> {
+export async function automationState(): Promise<AutomationState> {
   const stored = await browser.storage.local.get(STORAGE_KEY)
   const state = StateSchema.parse(stored[STORAGE_KEY] ?? {})
   if (!stored[STORAGE_KEY]) await browser.storage.local.set({ [STORAGE_KEY]: state })
@@ -56,8 +66,7 @@ export async function grantAutomation(origin: string, provider: string): Promise
   const exactOrigin = originOf(origin)
   if (!(await connections()).some((target) => target.peerId === provider))
     throw new Error('请先为此浏览器配置所选信息库连接。')
-  if (!(await browser.permissions.contains({ origins: [siteMatchPattern(exactOrigin)] })))
-    throw new Error('请先授权此 Web 站点。')
+  if (!(await hasSitePermission(exactOrigin))) throw new Error('请先授权此 Web 站点。')
   const state = await automationState()
   state.grants = [
     ...state.grants.filter((grant) => grant.origin !== exactOrigin || grant.provider !== provider),
@@ -89,30 +98,10 @@ export async function revokeAutomation(origin: string, provider: string): Promis
   await syncAutomationScripts()
 }
 
-export async function syncAutomationScripts(): Promise<void> {
-  const registered = (await browser.scripting.getRegisteredContentScripts())
-    .filter((script) => script.id.startsWith('inkcre-browser-'))
-    .map((script) => script.id)
-  if (registered.length) await browser.scripting.unregisterContentScripts({ ids: registered })
-  if (!import.meta.env.CHROME) return
-  const state = await automationState()
-  const matches: string[] = []
-  for (const grant of state.grants) {
-    const pattern = siteMatchPattern(grant.origin)
-    if (!matches.includes(pattern) && (await browser.permissions.contains({ origins: [pattern] })))
-      matches.push(pattern)
-  }
-  if (!matches.length) return
-  await browser.scripting.registerContentScripts([
-    {
-      id: 'inkcre-browser-bridge-v1',
-      matches,
-      js: ['content-scripts/browser-bridge.js'],
-      runAt: 'document_start',
-      allFrames: false,
-      persistAcrossSessions: true,
-    },
-  ])
+export function syncAutomationScripts() {
+  return syncSiteScript('browser-bridge', async () =>
+    (await automationState()).grants.map((grant) => grant.origin)
+  )
 }
 
 function post(port: Port, value: unknown): void {
@@ -152,7 +141,7 @@ async function providers(origin: string): Promise<BrowserProviderBinding[]> {
   const state = await automationState()
   const targets = await connections()
   const allowed = state.grants.filter((grant) => grant.origin === origin)
-  if (!(await browser.permissions.contains({ origins: [siteMatchPattern(origin)] }))) return []
+  if (!(await hasSitePermission(origin))) return []
   return targets
     .filter((target) => allowed.some((grant) => grant.provider === target.peerId))
     .map((target) => ({
@@ -345,6 +334,15 @@ async function handle(port: Port, origin: string, request: BrowserBridgeRequest)
   }
 }
 
+async function execute(raw: unknown) {
+  const message = commandSchema.parse(raw)
+  if (message.type === 'browser-automation-grant')
+    await grantAutomation(message.origin, message.provider)
+  if (message.type === 'browser-automation-revoke')
+    await revokeAutomation(message.origin, message.provider)
+  return automationState()
+}
+
 export function initializeBrowserAutomation(): void {
   void syncAutomationScripts().catch((error) =>
     console.error('Browser bridge initialization failed:', error)
@@ -354,22 +352,7 @@ export function initializeBrowserAutomation(): void {
     if (!String(raw.type).startsWith('browser-automation-')) return
     if (sender.id !== browser.runtime.id || !sender.url?.startsWith(browser.runtime.getURL('/')))
       return Promise.resolve({ ok: false, error: '仅扩展设置页面可修改浏览器授权。' })
-    const message = raw as { type: string; origin?: string; provider?: string }
-    const execute = async () => {
-      if (message.type === 'browser-automation-grant')
-        await grantAutomation(z.string().parse(message.origin), z.uuid().parse(message.provider))
-      else if (message.type === 'browser-automation-revoke')
-        await revokeAutomation(z.string().parse(message.origin), z.uuid().parse(message.provider))
-      else if (message.type !== 'browser-automation-state') throw new Error('未知浏览器设置操作。')
-      return automationState()
-    }
-    return execute().then(
-      (value) => ({ ok: true, value }),
-      (error: unknown) => ({
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    )
+    return reply(execute(raw))
   })
   browser.runtime.onConnect.addListener((port) => {
     const sender = port.sender

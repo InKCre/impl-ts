@@ -92,8 +92,8 @@ void test('short pages follow has_more, unavailable placeholders preserve unknow
   assert.equal(value.items[1]!.membership.availability, 'unavailable')
   assert.equal(value.items[1]!.membership.page_number, 2)
   assert.equal(value.items[1]!.membership.position_in_page, 1)
-  const record = favoriteGraph(account, value).records.find((entry) => entry.key === 'video:12')!
-  assert.equal(Object.hasOwn(record.content, 'title'), false)
+  const record = favoriteGraph(account, value).records.get('video:12')!
+  assert.equal(Object.hasOwn(record.record, 'title'), false)
   assert.throws(() => page([], true), /分页为空/)
   assert.throws(
     () => parseFavoritePage({ code: -101, message: '账号未登录' }, account.mid, '900123', 1),
@@ -105,39 +105,27 @@ void test('short pages follow has_more, unavailable placeholders preserve unknow
   )
 })
 
-void test('each folder describes the same video on its own relation', () => {
-  const sharedUploader = favoriteGraph(account, page([11, 12], false))
-  assert.equal(sharedUploader.records.length, 5)
-  assert.equal(
-    new Set(sharedUploader.records.map((entry) => entry.key)).size,
-    sharedUploader.records.length
+void test('a page merges known fields per video and retains each uploader only once', () => {
+  const graph = favoriteGraph(account, page([11, 12], false))
+  assert.equal(graph.records.size, 5)
+  assert.equal(graph.memberships.size, 2)
+  assert.equal(graph.owner, 'user:1001')
+  assert.equal(graph.folder, 'folder:900123')
+  assert.deepEqual(graph.authors, [
+    { video: 'video:11', user: 'user:2002' },
+    { video: 'video:12', user: 'user:2002' },
+  ])
+  const repeated = favoriteGraph(
+    account,
+    page([11, 11], false, 1, {
+      medias: [media(11), media(11, { title: '已失效视频', attr: 1 })],
+    })
   )
-  const first = favoriteGraph(account, page([11], false))
-  const secondPage = { ...page([11], false), folder: { ...page([11], false).folder, id: '900124' } }
-  const second = favoriteGraph(account, secondPage)
-  assert.equal(
-    first.records.find((entry) => entry.resolver.endsWith('.video.v1'))!.key,
-    second.records.find((entry) => entry.resolver.endsWith('.video.v1'))!.key
-  )
-  assert.deepEqual(first.relations[1], {
-    from_key: 'folder:900123',
-    to_key: 'video:11',
-    content: page([11], false).items[0]!.membership,
-  })
-  assert.deepEqual(second.relations[1], { ...first.relations[1], from_key: 'folder:900124' })
-  assert.equal(
-    first.records.some((entry) => entry.resolver.endsWith('.membership.v1')),
-    false
-  )
-  assert.equal(first.relations.length, 3)
-  const duplicates = page([11, 11], false)
-  duplicates.items[1]!.membership.favored_at = undefined
-  const repeated = favoriteGraph(account, duplicates)
-  assert.equal(repeated.relations.length, 3)
-  assert.deepEqual(repeated.relations[1]!.content, {
-    ...duplicates.items[0]!.membership,
-    position_in_page: 1,
-  })
+  assert.equal(repeated.authors.length, 1)
+  assert.equal(repeated.memberships.get('video:11')?.availability, 'unavailable')
+  const video = repeated.records.get('video:11')
+  assert.ok(video?.kind === 'video')
+  assert.equal(video.record.title, '视频 11')
 })
 
 void test('optional malformed uploader and time do not discard an identified video', () => {
@@ -373,4 +361,24 @@ void test('reported count differences from hidden items do not turn a fully trav
   assert.equal(result!.last_run.status, 'complete')
   assert.equal(result!.folders['900123']!.reported_count, 41)
   assert.equal(result!.folders['900123']!.rows, 2)
+})
+
+void test('two folders retain distinct pairs and unknown values cannot erase earlier membership data', () => {
+  const first = favoriteGraph(account, page([11], false))
+  const secondPage = page([11], false)
+  secondPage.folder.id = '900124'
+  const second = favoriteGraph(account, secondPage)
+  assert.equal(first.folder, 'folder:900123')
+  assert.equal(second.folder, 'folder:900124')
+  for (const data of [first, second]) {
+    assert.equal(data.records.get('video:11')?.kind, 'video')
+    assert.deepEqual([...data.memberships], [['video:11', page([11], false).items[0]!.membership]])
+  }
+  const duplicates = page([11, 11], false)
+  duplicates.items[1]!.membership.favored_at = undefined
+  const repeated = favoriteGraph(account, duplicates)
+  assert.deepEqual(
+    [...repeated.memberships],
+    [['video:11', { ...duplicates.items[0]!.membership, position_in_page: 1 }]]
+  )
 })

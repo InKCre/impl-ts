@@ -2,10 +2,9 @@ import { Block, Relation, Resolver, Storage } from '@inkcre/core'
 import {
   ArchiveMediaResolver,
   ArchivePostResolver,
-  TweetResolver,
   type ArchivePostContentModel,
 } from '../../../extensions/twitter/src/resolver'
-import type { Media, Post, Tweet, User } from '../../../extensions/twitter/src/schema'
+import type { Media, Post, User } from '../../../extensions/twitter/src/schema'
 
 const author: User = {
   id: '123456789',
@@ -105,7 +104,6 @@ export const specimens = [
     post: { ...basePost, id: '1848392839000000008' },
     media: [{ ...image(1), url: new URL('/missing-media.jpg', location.origin).href }],
   },
-  { id: 108, name: '旧格式推文', post: null, media: [] },
   { id: 109, name: '身份占位', post: null, media: [] },
   {
     id: 110,
@@ -155,12 +153,6 @@ export const specimens = [
 
 export const models = new Map<number, ArchivePostContentModel>()
 export const blocks = new Map<number, Block>()
-const legacy: Tweet = {
-  id: 12345,
-  user_id: '123456789',
-  text: '旧格式保存的正文仍然完整可读。\n\n' + '保持自然的段落与阅读节奏。'.repeat(30),
-  attachments: [new URL('/media.png?legacy', location.origin).href],
-}
 for (const item of specimens) {
   const references: ArchivePostContentModel['references'] = item.media.map((record, index) => {
     const blockId = item.id * 10 + index
@@ -206,8 +198,8 @@ for (const item of specimens) {
     Block.parse({
       id: item.id,
       storage: null,
-      resolver: item.id === 108 ? TweetResolver.type : ArchivePostResolver.type,
-      content: JSON.stringify(item.id === 108 ? legacy : model.post),
+      resolver: ArchivePostResolver.type,
+      content: JSON.stringify(model.post),
     })
   )
 }
@@ -245,13 +237,7 @@ class SpecimenPostResolver extends ArchivePostResolver {
     return models.get(this.block.id)!
   }
 }
-class SpecimenLegacyResolver extends TweetResolver {
-  protected async _getSolvedContent(): Promise<Tweet> {
-    return legacy
-  }
-}
 Resolver.register(ArchivePostResolver.type, SpecimenPostResolver)
-Resolver.register(TweetResolver.type, SpecimenLegacyResolver)
 Resolver.register(ArchiveMediaResolver.type, ArchiveMediaResolver)
 Block.find = async (id) => blocks.get(id) ?? null
 Block.getMany = async (ids) => [...ids].map((id) => blocks.get(id)).filter((block) => !!block)
@@ -308,8 +294,4 @@ export function resolverFor(id: number): Resolver {
   return new (Resolver.getClass(block.resolver))(block)
 }
 export const solvedFor = (id: number) =>
-  id === 108
-    ? legacy
-    : [112, 113].includes(id)
-      ? JSON.parse(blocks.get(id)!.content)
-      : models.get(id)!
+  [112, 113].includes(id) ? JSON.parse(blocks.get(id)!.content) : models.get(id)!

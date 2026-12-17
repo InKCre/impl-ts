@@ -1,43 +1,34 @@
+import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { repoRoot } from './contract-files.mjs'
+import { appTargets, devRoute } from './dev-origin.mjs'
 
 import { describeDatabaseProvider, resolveDatabaseProviderSelection } from './database-provider.mjs'
 import { checkDatabaseTools, requireTool } from './dev-prerequisites.mjs'
-import { resolveUiSourceFromEnvironment } from './ui-source.mjs'
+import { uiSourceForVite, uiSourceFromArgs } from './ui-source.ts'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const target = process.argv[2]
-const supportedTargets = new Set(['web', 'web-ui', 'webext'])
-
-if (!supportedTargets.has(target)) {
-  console.error(`Usage: node scripts/dev.mjs <${[...supportedTargets].join('|')}>`)
+if (!appTargets.includes(target)) {
+  console.error(`Usage: node scripts/dev.mjs <${appTargets.join('|')}>`)
   process.exit(2)
 }
 
-function run(command, args, options = {}) {
-  const child = spawn(command, args, {
-    cwd: options.cwd ?? repoRoot,
-    env: options.env ?? process.env,
-    stdio: 'inherit',
-  })
-
-  for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.once(signal, () => child.kill(signal))
-  }
-
-  child.once('error', (error) => {
+async function run(command, args, options = {}) {
+  const child = spawn(command, args, { cwd: repoRoot, stdio: 'inherit', ...options })
+  const interrupt = () => child.kill('SIGINT')
+  const terminate = () => child.kill('SIGTERM')
+  process.once('SIGINT', interrupt)
+  process.once('SIGTERM', terminate)
+  try {
+    const [code] = await once(child, 'close')
+    return code ?? 1
+  } catch (error) {
     console.error(`[dev] Failed to start ${command}: ${error.message}`)
-  })
-
-  return new Promise((resolve) => {
-    child.once('close', (code, signal) => {
-      if (signal) {
-        resolve(1)
-        return
-      }
-      resolve(code ?? 1)
-    })
-  })
+    return 1
+  } finally {
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', terminate)
+  }
 }
 
 async function runDeclaredTarget() {
@@ -49,19 +40,17 @@ async function runDeclaredTarget() {
     return 1
   }
 
-  const isWebTarget = target === 'web' || target === 'web-ui'
+  const isWebTarget = target !== 'webext'
   if (target === 'web-ui') {
     try {
-      await resolveUiSourceFromEnvironment()
+      uiSourceForVite('serve')
     } catch (error) {
       console.error(`[ui-source] ${error.message}`)
       return 2
     }
   }
 
-  const routePrefix =
-    target === 'web-ui' ? 'client-web-ui' : target === 'web' ? 'client-web' : 'webext'
-  const name = `${routePrefix}-${instance}`
+  const name = devRoute(target, instance)
   const cwd = `${repoRoot}/${isWebTarget ? 'apps/web' : 'apps/webext'}`
   const command = isWebTarget ? ['pnpm', 'exec', 'vite'] : ['node', '../../scripts/dev-wxt.mjs']
 
@@ -84,7 +73,19 @@ async function main() {
     const { launchWebWithCoreSource } = await import('./dev-from-core.mjs')
     return launchWebWithCoreSource(commandArgs.slice(1))
   }
-  if (commandArgs.length > 0) {
+  const withRemotes = commandArgs.includes('--with-remotes')
+  if (target === 'web-ui') {
+    try {
+      const ui = uiSourceFromArgs(commandArgs.filter((arg) => arg !== '--with-remotes'))
+      process.env.INKCRE_UI_SOURCE_ROOT = ui.root
+      console.warn(
+        `[ui-source] NON-RELEASE source overlay: @inkcre/ui-web@${ui.version} from ${ui.root}`
+      )
+    } catch (error) {
+      console.error(`[ui-source] ${error.message}`)
+      return 2
+    }
+  } else if (commandArgs.length > 0) {
     const usage = 'Usage: pnpm dev [--core-source <impl-py worktree> [--headless]]'
     if (target === 'web' && commandArgs.length === 1 && commandArgs[0] === '--help') {
       console.log(usage)
@@ -105,8 +106,9 @@ async function main() {
     return databaseExit
   }
   const status = await run('svc', ['dev', 'ensure', target, '--repo', repoRoot, '--json'])
-  if (status === 0) console.log('[dev] Inspect with pnpm dev:status; stop with pnpm dev:stop.')
-  return status
+  if (status !== 0) return status
+  console.log('[dev] Inspect with pnpm dev:status; stop with pnpm dev:stop.')
+  return withRemotes ? run('pnpm', ['-r', '--filter', './extensions/*', 'dev']) : 0
 }
 
 try {

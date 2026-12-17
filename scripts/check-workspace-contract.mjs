@@ -1,29 +1,14 @@
-import { access, readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { fileURLToPath } from 'node:url'
-
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
-const jsonOutput = process.argv.includes('--json')
+import { reportContract, repoRoot, readJson, exists, hasCoreEntry } from './contract-files.mjs'
 
 const workspaces = [
-  {
-    path: 'extensions/bilibili',
-    name: '@inkcre/ext-bilibili',
+  ...['bilibili', 'local-files', 'caldav', 'github', 'mail', 'twitter', 'memos'].map((id) => ({
+    path: 'extensions/' + id,
+    name: '@inkcre/ext-' + id,
     requiredScripts: ['build', 'dev', 'type-check'],
     builder: 'vite',
-  },
-  {
-    path: 'extensions/local-files',
-    name: '@inkcre/ext-local-files',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/caldav',
-    name: '@inkcre/ext-caldav',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
+  })),
   {
     path: 'packages/core',
     name: '@inkcre/core',
@@ -49,30 +34,6 @@ const workspaces = [
     requiredScripts: ['build', 'build:firefox', 'dev', 'type-check'],
     builder: 'wxt',
   },
-  {
-    path: 'extensions/github',
-    name: '@inkcre/ext-github',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/mail',
-    name: '@inkcre/ext-mail',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/twitter',
-    name: '@inkcre/ext-twitter',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
-  {
-    path: 'extensions/memos',
-    name: '@inkcre/ext-memos',
-    requiredScripts: ['build', 'dev', 'type-check'],
-    builder: 'vite',
-  },
 ]
 
 const bannedDirectTooling = [
@@ -89,38 +50,21 @@ const errors = []
 const members = []
 
 const workspaceRoots = ['packages', 'apps', 'extensions']
-const workspaceCandidates = (
-  await Promise.all(
-    workspaceRoots.map(async (root) => {
-      const entries = await readdir(`${repoRoot}/${root}`, { withFileTypes: true })
-      return entries.filter((entry) => entry.isDirectory()).map((entry) => `${root}/${entry.name}`)
-    })
-  )
-).flat()
-const discoveredWorkspaces = (
-  await Promise.all(
-    workspaceCandidates.map(async (path) => {
-      try {
-        await access(`${repoRoot}/${path}/package.json`)
-        return path
-      } catch {
-        return null
-      }
-    })
-  )
-)
-  .filter((path) => path !== null)
-  .sort()
+const discoveredWorkspaces = []
+for (const root of workspaceRoots) {
+  for (const entry of await readdir(`${repoRoot}/${root}`, { withFileTypes: true })) {
+    const path = `${root}/${entry.name}`
+    if (entry.isDirectory() && (await exists(`${path}/package.json`)))
+      discoveredWorkspaces.push(path)
+  }
+}
+discoveredWorkspaces.sort()
 const declaredWorkspaces = workspaces.map((workspace) => workspace.path).sort()
 
 if (JSON.stringify(discoveredWorkspaces) !== JSON.stringify(declaredWorkspaces)) {
   errors.push(
     `workspace validator inventory does not match discovered packages: declared=${declaredWorkspaces.join(',')} discovered=${discoveredWorkspaces.join(',')}`
   )
-}
-
-async function readJson(relativePath) {
-  return JSON.parse(await readFile(`${repoRoot}/${relativePath}`, 'utf8'))
 }
 
 const rootPackage = await readJson('package.json')
@@ -222,14 +166,10 @@ for (const workspace of workspaces) {
     errors.push(`${workspace.name} must use the workspace @vue/tsconfig catalog`)
   }
 
-  if (
-    packageJson.scripts?.['type-check']?.includes('vue-tsc') &&
-    packageJson.devDependencies?.['vue-tsc'] !== 'catalog:'
-  ) {
-    errors.push(`${workspace.name} must use the workspace vue-tsc catalog`)
-  }
-
   if (packageJson.scripts?.['type-check']?.includes('vue-tsc')) {
+    if (packageJson.devDependencies?.['vue-tsc'] !== 'catalog:') {
+      errors.push(`${workspace.name} must use the workspace vue-tsc catalog`)
+    }
     const vueRequire = createRequire(workspaceRequire.resolve('vue-tsc/package.json'))
     if (vueRequire.resolve('typescript/package.json') !== compilerPath) {
       errors.push(`${workspace.name} vue-tsc resolves a different TypeScript compiler`)
@@ -237,7 +177,7 @@ for (const workspace of workspaces) {
   }
 
   const builderScript = workspace.builderScript ?? 'build'
-  if (workspace.builder && !packageJson.scripts[builderScript].includes(workspace.builder)) {
+  if (workspace.builder && !packageJson.scripts?.[builderScript]?.includes(workspace.builder)) {
     errors.push(`${workspace.name} ${builderScript} script must use ${workspace.builder}`)
   }
 
@@ -249,7 +189,8 @@ for (const workspace of workspaces) {
 }
 
 const workspaceYaml = await readFile(`${repoRoot}/pnpm-workspace.yaml`, 'utf8')
-for (const pattern of ['packages/*', 'apps/*', 'extensions/*']) {
+for (const root of workspaceRoots) {
+  const pattern = root + '/*'
   if (!workspaceYaml.includes(`- ${pattern}`)) {
     errors.push(`pnpm-workspace.yaml is missing member pattern "${pattern}"`)
   }
@@ -273,39 +214,21 @@ const dtsRequire = createRequire(tsdownRequire.resolve('rolldown-plugin-dts/pack
 if (dtsRequire.resolve('typescript/package.json') !== compilerPath) {
   errors.push('Core declaration generation resolves a different TypeScript compiler')
 }
-const expectedCoreEntry = './dist/index.js'
-const expectedCoreTypes = './dist/index.d.ts'
-if (
-  corePackage.main !== expectedCoreEntry ||
-  corePackage.module !== expectedCoreEntry ||
-  corePackage.types !== expectedCoreTypes ||
-  corePackage.exports?.['.']?.import !== expectedCoreEntry ||
-  corePackage.exports?.['.']?.types !== expectedCoreTypes ||
-  corePackage.exports?.['.']?.require
-) {
+if (!hasCoreEntry(corePackage)) {
   errors.push('@inkcre/core must expose one ESM dist entry and its generated declarations')
 }
 
-const result = {
-  ok: errors.length === 0,
-  compiler: { name: compiler.name, version: compiler.version },
-  members,
+reportContract(
   errors,
-}
-
-if (jsonOutput) {
-  console.log(JSON.stringify(result, null, 2))
-} else if (result.ok) {
-  console.log(`[OK] shared compiler: ${compiler.name}@${compiler.version}`)
-  console.log(`[OK] workspace contract covers ${members.length} members`)
-  for (const member of members) {
-    const build = typeof member.build === 'string' ? member.build : member.build.exemption
-    console.log(`[OK] ${member.name}: ${build}`)
+  [
+    `shared compiler: ${compiler.name}@${compiler.version}`,
+    `workspace contract covers ${members.length} members`,
+    ...members.map(
+      ({ name, build }) => `${name}: ${typeof build === 'string' ? build : build.exemption}`
+    ),
+  ],
+  {
+    compiler: { name: compiler.name, version: compiler.version },
+    members,
   }
-} else {
-  for (const error of errors) {
-    console.error(`[ERROR] ${error}`)
-  }
-}
-
-process.exitCode = result.ok ? 0 : 1
+)

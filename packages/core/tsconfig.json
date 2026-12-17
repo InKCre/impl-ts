@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
     "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "bundler",

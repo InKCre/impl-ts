@@ -10,7 +10,7 @@ import {
   type LexicalRetrievalMatch,
 } from '@inkcre/core'
 
-import router from '@/router'
+import router, { infoRouteName } from '@/router'
 import { closeRecallSearch, openRecallSearch, recallSearchOpen } from './recall-search'
 
 const route = useRoute()
@@ -27,8 +27,6 @@ const selected = ref<BlockRef[]>([])
 const delegationUnavailable = ref(false)
 let generation = 0
 
-const isGraphActive = computed(() => String(route.name ?? '').startsWith('InfoBaseGraph'))
-
 function onShortcut(event: KeyboardEvent): void {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
@@ -44,7 +42,7 @@ async function search(): Promise<void> {
   if (!value || status.value === 'loading') return
   if (mode.value === 'recall') {
     await router.push({
-      name: isGraphActive.value ? 'InfoBaseGraphOverview' : 'InfoBaseListOverview',
+      name: infoRouteName(route.meta.info?.view ?? 'list', 'overview'),
       query: { q: value },
     })
     closeRecallSearch()

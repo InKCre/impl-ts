@@ -1,8 +1,6 @@
-import { bootstrapExtension } from '@inkcre/ext-dev-utils'
+import { previewExtension } from '@inkcre/ext-dev-utils'
 import '@inkcre/ui-web/styles'
-import App from './DevApp.vue'
-import extensionModule from './index.ts'
+import extension, { registerBilibili } from './index'
+import Preview from './BilibiliSetup.vue'
 
-void bootstrapExtension({ rootComponent: App, extensionModule }).catch(() =>
-  console.error('无法启动 B 站插件开发页面。')
-)
+previewExtension('B 站收藏夹', { ...extension, initialize: registerBilibili }, Preview)

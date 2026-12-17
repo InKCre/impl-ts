@@ -5,8 +5,8 @@ import { BlockRefZ, type BlockRef } from './block'
 import { makeNumberProp, makeObjectProp } from '../utils/vue-props'
 
 export type RelationRef = number
-export const makeRelationProp = (v?: any) => makeObjectProp<Relation>(v)
-export const makeRelationRefProp = (v?: any) => makeNumberProp<RelationRef>(v)
+export const makeRelationProp = (value?: Relation) => makeObjectProp(value)
+export const makeRelationRefProp = (value?: RelationRef) => makeNumberProp(value)
 export const RelationRefZ = z.number()
 
 export class Relation extends Z.class({
@@ -55,12 +55,12 @@ export class Relation extends Z.class({
       .in(options.endpoint, blockIds)
       .order('id', { ascending: false })
       .limit(options.limit)
-    const contents = [...new Set(options.contents ?? [])]
+    const contents = [...new Set(options.contents)]
     if (contents.length > 0) query = query.in('content', contents)
     if (options.cursor !== undefined) query = query.lt('id', options.cursor)
     const result = await query
     if (result.error) throw result.error
-    return (result.data ?? []).map((item) => Relation.parse(item))
+    return result.data.map((item) => Relation.parse(item))
   }
 
   /**

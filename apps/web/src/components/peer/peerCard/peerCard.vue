@@ -1,61 +1,46 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { InkButton, InkDialog, InkInput, type JsonEditorValidation } from '@inkcre/ui-web'
+import { InkButton, InkDialog, InkInput } from '@inkcre/ui-web'
 import { toast } from '@/components/toast/toast'
-import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
+import ConfigDialog from '@/components/schemaConfigEditor/configDialog.vue'
 import {
   configStore,
   ExtensionParticipationModel,
   Peer,
   PeerConfigSchema,
   PeerManager,
+  type PeerReadinessObservation,
 } from '@inkcre/core'
-import { peerCardEmits, peerCardProps } from './peerCard'
 import { currentWebPeer } from '@/core'
 
-const props = defineProps(peerCardProps)
-const emit = defineEmits(peerCardEmits)
+const props = defineProps<{
+  peer: Peer
+  current: boolean
+  readiness?: PeerReadinessObservation
+  status: 'online' | 'offline' | 'unknown'
+}>()
+const emit = defineEmits<{ updated: [] }>()
 const { t } = useI18n()
 
-const configPopupOpen = ref(false)
-const configModel = ref('{}')
-const configValidation = ref<JsonEditorValidation>()
-const savingConfig = ref(false)
-const configError = ref('')
+const configDialog = useTemplateRef('configDialog')
 const deleteOpen = ref(false)
 const deleting = ref(false)
 const deleteError = ref('')
 const capabilitiesOpen = ref(false)
 const showRawCapabilities = ref(false)
 
-const diagnostics = computed(() =>
-  props.readiness && props.readiness.status !== 'unavailable' ? props.readiness.diagnostics : null
-)
-
 const hasIssues = computed(() => {
-  if (!diagnostics.value) return false
-  const db = diagnostics.value.database
-  return Object.values(db).some(
-    (c: any) => c && typeof c === 'object' && (c.status === 'error' || c.problems?.length)
+  const readiness = props.readiness
+  if (!readiness || readiness.status === 'unavailable') return false
+  return Object.values(readiness.diagnostics.database).some(
+    (c) => typeof c === 'object' && (c.status === 'error' || c.problems?.length)
   )
 })
 
 function openDelete() {
   deleteError.value = ''
   deleteOpen.value = true
-}
-
-const canSaveConfig = computed(
-  () =>
-    configValidation.value?.status === 'valid' && configValidation.value.text === configModel.value
-)
-
-function openConfig() {
-  configModel.value = JSON.stringify(props.peer.config, null, 2)
-  configValidation.value = undefined
-  configError.value = ''
-  configPopupOpen.value = true
 }
 
 const saveError = ref('')
@@ -74,22 +59,12 @@ const savePeer = async () => {
   }
 }
 
-const onConfirmConfig = async () => {
-  if (savingConfig.value || !canSaveConfig.value) return
-  savingConfig.value = true
-  configError.value = ''
-  try {
-    const updated = Peer.parse({ ...props.peer, config: JSON.parse(configModel.value) })
-    await updated.saveConfig()
-    props.peer.config = updated.config
-    if (props.current) configStore.peerConfig = PeerConfigSchema.parse(updated.config)
-    emit('updated')
-    configPopupOpen.value = false
-  } catch (error) {
-    configError.value = error instanceof Error ? error.message : t('common.saveFailed')
-  } finally {
-    savingConfig.value = false
-  }
+async function saveConfig(config: Record<string, unknown>) {
+  const updated = Peer.parse({ ...props.peer, config })
+  await updated.saveConfig()
+  props.peer.config = updated.config
+  if (props.current) configStore.peerConfig = PeerConfigSchema.parse(updated.config)
+  emit('updated')
 }
 
 const onConfirmDelete = async () => {
@@ -119,19 +94,16 @@ const onConfirmDelete = async () => {
   }
 }
 
-const statusConfig = computed(() => {
-  const config = {
-    online: { text: t('peer.statusOnline'), class: 'peer-card__status--online' },
-    offline: { text: t('peer.statusOffline'), class: 'peer-card__status--offline' },
-    unknown: { text: t('peer.statusUnknown'), class: 'peer-card__status--unknown' },
-  }
-  return config[props.status]
-})
+const statusKeys = {
+  online: 'peer.statusOnline',
+  offline: 'peer.statusOffline',
+  unknown: 'peer.statusUnknown',
+} as const
 
 const formatCapability = (cap: unknown): string => {
   if (typeof cap === 'string') return cap
   if (cap && typeof cap === 'object' && 'id' in cap) {
-    return String((cap as { id: unknown }).id)
+    return String(cap.id)
   }
   return JSON.stringify(cap)
 }
@@ -144,8 +116,8 @@ const formatCapability = (cap: unknown): string => {
         <h3 class="entity-card__title peer-card__title">
           <InkInput v-model="peer.name" type="inline" @confirm="savePeer" />
         </h3>
-        <span :class="['peer-card__status-badge', statusConfig.class]">
-          {{ statusConfig.text }}
+        <span :class="['peer-card__status-badge', `peer-card__status--${status}`]">
+          {{ t(statusKeys[status]) }}
         </span>
         <span v-if="current" class="peer-card__status-badge peer-card__status--current">
           {{ t('peer.current') }}
@@ -160,7 +132,7 @@ const formatCapability = (cap: unknown): string => {
         </button>
       </div>
       <div class="entity-card__actions peer-card__actions">
-        <InkButton :text="t('peer.editConfig')" size="sm" @click="openConfig" />
+        <InkButton :text="t('peer.editConfig')" size="sm" @click="configDialog?.open()" />
         <InkButton
           v-if="!current"
           :text="t('peer.delete')"
@@ -182,33 +154,20 @@ const formatCapability = (cap: unknown): string => {
       {{ saveError }}
     </p>
 
-    <div v-if="diagnostics && hasIssues" class="peer-card__readiness-warning" role="alert">
+    <div v-if="hasIssues" class="peer-card__readiness-warning" role="alert">
       <p>{{ t('peer.readinessIssues') }}</p>
     </div>
     <div v-else-if="readiness?.status === 'unavailable'" class="peer-card__readiness-unavailable">
       <p>{{ t(`peer.readinessUnavailable.${readiness.reason}`) }}</p>
     </div>
 
-    <InkDialog v-model="configPopupOpen" :title="t('peer.editConfig')" :is-loading="savingConfig">
-      <SchemaConfigEditor
-        v-model="configModel"
-        :schema="peer.config_schema"
-        :label="t('peer.editConfig')"
-        :disabled="savingConfig"
-        @validation="configValidation = $event"
-      />
-      <p v-if="configError" role="alert" class="text-feedback-error">{{ configError }}</p>
-      <template #footer>
-        <InkButton :text="t('common.cancel')" @click="configPopupOpen = false" />
-        <InkButton
-          :text="t('common.save')"
-          theme="primary"
-          :is-loading="savingConfig"
-          :disabled="!canSaveConfig"
-          @click="onConfirmConfig"
-        />
-      </template>
-    </InkDialog>
+    <ConfigDialog
+      ref="configDialog"
+      :title="t('peer.editConfig')"
+      :config="peer.config"
+      :schema="peer.config_schema"
+      :save="saveConfig"
+    />
 
     <InkDialog
       v-model="capabilitiesOpen"

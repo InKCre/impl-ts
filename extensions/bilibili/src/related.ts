@@ -1,10 +1,28 @@
-import { blocks, favorites, links } from './queries.ts'
-import { parseRecord, resolverTypes, type BilibiliRecord, type Membership } from './schema.ts'
+import { Relation } from '@inkcre/core'
+import { blocks, linkQuery, rows } from './queries.ts'
+import {
+  parseRecord,
+  readMembership,
+  resolverTypes,
+  type BilibiliRecord,
+  type Membership,
+} from './schema.ts'
+
+const pageSize = 50
+export const groupsByKind = {
+  user: [{ role: 'folders', title: '已保存的收藏夹', relation: 'owns', target: 'folder' }],
+  folder: [{ role: 'videos', title: '已保存的收藏条目', relation: 'favorites', target: 'video' }],
+  video: [
+    { role: 'author', title: 'UP 主', relation: 'author', target: 'user' },
+    { role: 'folders', title: '所在收藏夹', relation: 'favorites', target: 'folder' },
+  ],
+} as const
+type Group = (typeof groupsByKind)[BilibiliRecord['kind']][number]
 
 export type RelatedRecord = BilibiliRecord & { blockId: number; membership?: Membership }
 export interface RelatedGroup {
   title: string
-  role: 'folders' | 'videos' | 'author' | 'item'
+  role: Group['role']
   items: RelatedRecord[]
   nextOffset: number | null
 }
@@ -16,7 +34,7 @@ async function records(ids: number[], kind: BilibiliRecord['kind']) {
     const content = await block.getHydratedContent()
     if (typeof content !== 'string') throw new Error('B 站资料应为文本记录。')
     const value = parseRecord(block.resolver, JSON.parse(content))
-    if (value?.kind === kind) result.set(block.id, { ...value, blockId: block.id })
+    result.set(block.id, { ...value, blockId: block.id })
   }
   return result
 }
@@ -27,50 +45,27 @@ export async function readRelated(
   role: RelatedGroup['role'],
   offset: number
 ): Promise<RelatedGroup> {
-  const readingFolder = kind === 'folder' && role === 'videos'
-  const readingVideo = kind === 'video' && role === 'folders'
-  if (readingFolder || readingVideo) {
-    const initial = await links([id], 'favorites', readingVideo, offset, 51)
-    const entries = await favorites(initial.slice(0, 50), {
-      incoming: readingVideo,
-      partial: offset > 0 || initial.length > 50,
-    })
-    const endpoint = readingVideo ? 'folder' : 'video'
-    const targets = await records(
-      entries.map((entry) => entry[endpoint]),
-      endpoint
-    )
-    const items: RelatedRecord[] = []
-    for (const entry of entries) {
-      const target = targets.get(entry[endpoint])
-      if (target) items.push({ ...target, membership: entry.membership })
-    }
-    return {
-      title: readingFolder ? '已保存的收藏条目' : '所在收藏夹',
-      role,
-      items,
-      nextOffset: initial.length > 50 ? offset + 50 : null,
-    }
-  }
-  const config =
-    kind === 'user' && role === 'folders'
-      ? (['已保存的收藏夹', 'owns', 'folder'] as const)
-      : kind === 'video' && role === 'author'
-        ? (['UP 主', 'author', 'user'] as const)
-        : kind === 'membership' && role === 'item'
-          ? (['视频', 'item', 'video'] as const)
-          : null
-  if (!config) throw new Error('此资料没有所选关系。')
-  const [title, relation, target] = config
-  const initial = await links([id], relation, false, offset, 51)
-  const items = await records(
-    initial.slice(0, 50).map((edge) => edge.to_),
+  const group = groupsByKind[kind].find((entry) => entry.role === role)
+  if (!group) throw new Error('此资料没有所选关系。')
+  const { title, relation, target } = group
+  const incoming = relation === 'favorites' && target === 'folder'
+  const [source, endpoint] = incoming ? (['to_', 'from_'] as const) : (['from_', 'to_'] as const)
+  const edges = await rows(
+    (start, end) => linkQuery(relation).eq(source, id).range(start, end).throwOnError(),
+    offset,
+    pageSize + 1
+  )
+  const page = edges.slice(0, pageSize).map((edge) => Relation.parse(edge))
+  const targets = await records(
+    page.map((edge) => edge[endpoint]),
     target
   )
-  return {
-    title,
-    role,
-    items: [...items.values()],
-    nextOffset: initial.length > 50 ? offset + 50 : null,
+  const result = { title, role, nextOffset: edges.length > pageSize ? offset + pageSize : null }
+  if (relation !== 'favorites') return { ...result, items: [...targets.values()] }
+  const items: RelatedRecord[] = []
+  for (const edge of page) {
+    const record = targets.get(edge[endpoint])
+    if (record) items.push({ ...record, membership: readMembership(edge.content) })
   }
+  return { ...result, items }
 }

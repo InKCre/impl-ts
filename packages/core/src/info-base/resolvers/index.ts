@@ -1,48 +1,28 @@
+import { SourceResolver } from '../../source/resolver'
+import { Resolver } from './base'
+import {
+  ImageResolver,
+  AudioResolver,
+  VideoResolver,
+  PdfResolver,
+  EpubResolver,
+  ZipResolver,
+  FileResolver,
+} from './bytes'
+import { HtmlResolver } from './html'
+import { TextResolver, MarkdownResolver } from './text'
+
 export {
   Resolver,
   type ResolverContentState,
   type RecallTarget,
   type SolvedContentRendererProps,
 } from './base'
-
-export {
-  CORE_RESOLVER_IDS,
-  DuplicateResolverRegistrationError,
-  ResolverContentError,
-  ResolverContractError,
-  UnknownResolverError,
-  UnsupportedResolverCapability,
-  type CoreResolverId,
-  type ProjectionOptions,
-  type TextProjectionContext,
-} from './contracts'
-
+export * from './bytes'
+export * from './contracts'
 export { ResolverCache } from './cache'
-
-export { TextResolver } from './text'
-export { MarkdownResolver } from './markdown'
 export { HtmlResolver, type HtmlRawContent } from './html'
-export { ImageResolver, type ImageSolvedContent } from './image'
-export { AudioResolver, type AudioSolvedContent } from './audio'
-export { VideoResolver, type VideoSolvedContent } from './video'
-export { PdfResolver, type PdfSolvedContent } from './pdf'
-export { EpubResolver, type EpubSolvedContent } from './epub'
-export { ZipResolver, type ZipSolvedContent } from './zip'
-export { FileResolver, type FileSolvedContent } from './file'
-export type { ByteSolvedContent } from './actual-content'
-
-import { AudioResolver } from './audio'
-import { Resolver } from './base'
-import { EpubResolver } from './epub'
-import { FileResolver } from './file'
-import { HtmlResolver } from './html'
-import { ImageResolver } from './image'
-import { PdfResolver } from './pdf'
-import { TextResolver } from './text'
-import { MarkdownResolver } from './markdown'
-import { VideoResolver } from './video'
-import { ZipResolver } from './zip'
-import { SourceResolver } from '../../source/resolver'
+export { TextResolver, MarkdownResolver } from './text'
 
 export function registerCoreResolvers(): void {
   for (const resolverClass of [

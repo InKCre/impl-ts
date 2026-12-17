@@ -163,7 +163,8 @@ void test('submission closes the saved draft and another Peer can read it when d
       form = useJobCreator({
         sourceId: computed(() => 4),
         jobs,
-        isBusy: () => false,
+        crons: ref([]),
+        blocked: ref(false),
         onCreated: (job) => {
           navigatedJob = job.id
         },
@@ -174,14 +175,18 @@ void test('submission closes the saved draft and another Peer can read it when d
   app.use(createI18n({ legacy: false, locale: 'en', messages: { en: messages } }))
   try {
     await renderToString(app)
-    form.onNewJob()
-    form.jobKind.value = 'backfill'
-    form.jobConfig.value = '{"limit":20}'
-    await form.onCreateJob()
-    form.onCloseJob()
-    assert.equal(form.newJobOpen.value, false)
-    assert.equal(form.jobConfig.value, '{}')
-    assert.equal(form.jobError.value, '')
+    form.open('job')
+    form.draft.intent = 'backfill'
+    assert.equal(form.canSubmit, false)
+    form.draft.validated = form.draft.config
+    form.draft.config = '{"limit":20}'
+    await form.submit()
+    assert.equal(writes, 0)
+    form.draft.validated = form.draft.config
+    await form.submit()
+    form.close()
+    assert.equal(form.draft, null)
+    assert.equal(form.error, '')
     assert.equal(confirmations, 0)
     assert.equal(navigatedJob, 13)
     assert.equal(jobs.value[0].id, 13)
@@ -206,22 +211,24 @@ void test('submission closes the saved draft and another Peer can read it when d
     })
     assert.deepEqual(observations.records, [])
 
-    form.onNewJob()
-    form.jobConfig.value = '{"limit":40}'
+    form.open('job')
+    assert.equal(form.draft.config, '{}')
+    form.draft.config = '{"limit":40}'
+    form.draft.validated = form.draft.config
     rejectSubmission = true
-    await form.onCreateJob()
-    assert.equal(form.newJobOpen.value, true)
-    assert.equal(form.jobConfig.value, '{"limit":40}')
-    assert.equal(form.jobError.value, messages.source.runFailed)
-    assert.equal(form.jobSaving.value, false)
-    form.onCloseJob()
-    assert.equal(form.newJobOpen.value, true)
-    assert.equal(form.jobConfig.value, '{"limit":40}')
+    await form.submit()
+    assert.equal(form.draft.kind, 'job')
+    assert.equal(form.draft.config, '{"limit":40}')
+    assert.equal(form.error, messages.source.runFailed)
+    assert.equal(form.saving, false)
+    form.close()
+    assert.equal(form.draft.kind, 'job')
+    assert.equal(form.draft.config, '{"limit":40}')
     assert.equal(confirmations, 1)
     discard = true
-    form.onCloseJob()
-    form.onCloseJob()
-    assert.equal(form.newJobOpen.value, false)
+    form.close()
+    form.close()
+    assert.equal(form.draft, null)
     assert.equal(confirmations, 2)
     assert.equal(writes, 1)
   } finally {

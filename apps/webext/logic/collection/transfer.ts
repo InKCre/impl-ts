@@ -40,6 +40,15 @@ export async function importLocalData(raw: unknown) {
     throw new Error('文件缺少当前信息库连接。')
   for (const item of [...data.outbox, ...data.imports])
     if (!ids.has(item.connectionId)) throw new Error('文件中的待办缺少原信息库连接。')
+  const requests = new Map(data.outbox.map((item) => [item.id, item]))
+  for (const run of data.imports) {
+    for (const checkpoint of [run, ...run.remaining.map((item) => item.pausedCheckpoint)]) {
+      if (!checkpoint || !('requestId' in checkpoint)) continue
+      const item = requests.get(checkpoint.requestId)
+      if (item?.importId !== run.id || item.connectionId !== run.connectionId)
+        throw new Error('导入进度与原信息库的提交记录不匹配。')
+    }
+  }
   for (const records of [data.connections, data.outbox, data.imports])
     if (new Set(records.map((record) => record.id)).size !== records.length)
       throw new Error('文件包含重复记录。')

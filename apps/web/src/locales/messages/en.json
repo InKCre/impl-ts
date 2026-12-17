@@ -223,6 +223,8 @@
     "version": "Version",
     "editConfig": "Edit Config",
     "editConfigTitle": "Edit Extension Configuration",
+    "recommendedVersion": "{version} (recommended)",
+    "noCompatibleVersion": "No published version supports the SDK in this browser.",
     "changeVersion": "Change Version",
     "changeVersionTitle": "Change Exact Extension Version",
     "uninstall": "Uninstall",

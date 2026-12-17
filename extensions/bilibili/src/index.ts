@@ -1,16 +1,20 @@
 import { z } from 'zod'
 import { Resolver, SourceManager, SourceType, type ExtensionModule } from '@inkcre/core'
-import { UserResolver, FolderResolver, VideoResolver, MembershipResolver } from './resolver.ts'
+import { UserResolver, FolderResolver, VideoResolver } from './resolver.ts'
 import { SourceConfigSchema, CollectConfigSchema, sourceType } from './schema.ts'
 import { bilibiliSource } from './source.ts'
 import BilibiliSetup from './BilibiliSetup.vue'
 
-const resolvers = [UserResolver, FolderResolver, VideoResolver, MembershipResolver]
+const resolvers = [UserResolver, FolderResolver, VideoResolver]
+export async function registerBilibili() {
+  for (const resolver of resolvers) Resolver.register(resolver.type, resolver)
+  SourceManager.register(sourceType, bilibiliSource)
+}
+
 const extension: ExtensionModule = {
   setup: { component: BilibiliSetup },
   async initialize() {
-    for (const resolver of resolvers) Resolver.register(resolver.type, resolver)
-    SourceManager.register(sourceType, bilibiliSource)
+    await registerBilibili()
     await SourceType.dbApi
       .upsert({
         id: sourceType,
@@ -21,8 +25,6 @@ const extension: ExtensionModule = {
       })
       .throwOnError()
   },
-  async activate() {},
-  async deactivate() {},
   async dispose() {
     SourceManager.unregister(sourceType, bilibiliSource)
     for (const resolver of resolvers) Resolver.unregister(resolver.type, resolver)

@@ -7,3 +7,55 @@
   gap: sys-var(space, lg);
   overflow-y: auto;
 }
+
+.peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: sys-var(space, md);
+
+  &__header {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: sys-var(space, md);
+  }
+
+  &__list {
+    display: flex;
+    flex-direction: column;
+    gap: sys-var(space, lg);
+  }
+  &__skeleton {
+    display: grid;
+    gap: sys-var(space, md);
+    padding: sys-var(space, lg) sys-var(space, md);
+    border: 1px solid sys-var(color, border, subtle);
+  }
+  &__error {
+    display: grid;
+    justify-items: start;
+    gap: sys-var(space, sm);
+    p {
+      margin: 0;
+    }
+  }
+
+  &__error-details {
+    text-align: left;
+
+    summary {
+      cursor: pointer;
+      color: sys-var(color, text, subtle);
+      @include apply-font(body-sm);
+    }
+
+    code {
+      display: block;
+      margin-top: sys-var(space, xs);
+      padding: sys-var(space, sm);
+      background: sys-var(color, surface, subtle);
+      @include apply-font(label-md, $mono: true);
+      overflow-wrap: anywhere;
+    }
+  }
+}

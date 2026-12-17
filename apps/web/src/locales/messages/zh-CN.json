@@ -223,6 +223,8 @@
     "version": "版本",
     "editConfig": "编辑配置",
     "editConfigTitle": "编辑扩展配置",
+    "recommendedVersion": "{version}（推荐）",
+    "noCompatibleVersion": "已发布的版本都不支持当前浏览器的 SDK。",
     "changeVersion": "变更版本",
     "changeVersionTitle": "变更扩展的精确版本",
     "uninstall": "卸载",

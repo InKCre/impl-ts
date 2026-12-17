@@ -5,10 +5,8 @@ import {
   generatePassword,
   configuredRegistry,
   RegistryConfigurationError,
-  runtimeFailed,
-  runtimeReady,
+  runtimeState,
   savedPassword,
-  waitingForRuntime,
 } from '../../src/setup-state.ts'
 
 const running: ExtensionRuntimeStatus = {
@@ -43,29 +41,33 @@ void test('a Python nullable Registry override uses shared configuration without
 })
 
 void test('readiness requires the selected version to be actually running', () => {
-  assert.equal(runtimeReady(running), true)
+  assert.equal(runtimeState(running), 'ready')
+  assert.equal(runtimeState(null), 'inactive')
   for (const change of [
     { enabled: false },
     { running: false },
     { loaded_version: '0.0.1' },
-    { restart_required: true },
-    { operation: 'restarting' },
-    { operation: 'downloading' },
-    { operation: 'failed' },
-    { error: 'failed' },
+    { version: null },
   ])
-    assert.equal(runtimeReady({ ...running, ...change }), false)
-  assert.equal(runtimeReady(null), false)
+    assert.equal(runtimeState({ ...running, ...change }), 'inactive')
 })
 
-void test('a completed failure is not presented as installation still in progress', () => {
-  assert.equal(waitingForRuntime({ ...running, operation: 'failed', error: 'failed' }), false)
-  assert.equal(waitingForRuntime({ ...running, operation: 'applying' }), true)
-  const failed = { ...running, operation: 'failed', restart_required: true }
-  assert.equal(waitingForRuntime(failed), false)
-  assert.equal(runtimeFailed(failed), true)
-  assert.equal(runtimeReady(failed), false)
-  assert.equal(waitingForRuntime({ ...running, version: null, operation: 'downloading' }), true)
+void test('a completed failure takes priority over a pending restart', () => {
+  for (const change of [
+    { operation: 'failed' },
+    { error: 'failed' },
+    { operation: 'failed', restart_required: true },
+    { operation: 'restarting', error: 'failed' },
+  ])
+    assert.equal(runtimeState({ ...running, ...change }), 'failed')
+  for (const change of [
+    { restart_required: true },
+    { operation: 'restarting' },
+    { operation: 'applying' },
+    { operation: 'downloading' },
+    { version: null, operation: 'downloading' },
+  ])
+    assert.equal(runtimeState({ ...running, ...change }), 'waiting')
 })
 
 void test('password preparation matches Python character limits and preserves existing values', () => {

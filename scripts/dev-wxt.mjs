@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { repoRoot } from './contract-files.mjs'
+import { isDevInstance } from './dev-origin.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const instance = process.env.INKCRE_DEV_INSTANCE
 const port = Number.parseInt(process.env.PORT ?? '', 10)
 
-if (!instance || !/^[a-f0-9]{16}$/.test(instance)) {
+if (!isDevInstance(instance)) {
   console.error('[webext] Missing or invalid worktree instance.')
   process.exit(2)
 }

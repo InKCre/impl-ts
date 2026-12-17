@@ -15,7 +15,7 @@ void test('Local Files indexes its own metadata even after reading the body', as
   })
   t.after(() => vite.close())
   const { Block } = await vite.ssrLoadModule(corePath)
-  const { LocalFileResolver, LocalFileV2Resolver } = await vite.ssrLoadModule('/src/resolver.ts')
+  const { LocalFileResolver } = await vite.ssrLoadModule('/src/resolver.ts')
   const metadata = {
     location: 'inkcre-peer-file://a143b185-f43d-47d1-8ef7-1d3857284b01/Notes/%E4%B8%AD%20A.txt',
     available: false,
@@ -36,23 +36,20 @@ void test('Local Files indexes its own metadata even after reading the body', as
     content: '正文专有词',
   })
   const find = t.mock.method(Block, 'find', async () => body)
-  for (const Reader of [LocalFileResolver, LocalFileV2Resolver]) {
-    const root = Block.parse({
-      id: 17,
-      storage: null,
-      resolver: Reader.type,
-      content: JSON.stringify(metadata),
-    })
-    const reader = new Reader(root, [{ from_: root.id, to_: body.id, content: 'body' }])
-    const relations = t.mock.method(reader, 'getRelations')
-    const expected = '/Notes/中 A.txt\n原件已失效\n提取失败：文件损坏'
-    const before = find.mock.callCount()
-    assert.equal(await reader.getText({ context: 'lexical' }), expected)
-    assert.equal(relations.mock.callCount(), 0)
-    assert.equal(find.mock.callCount(), before)
-    assert.match(await reader.getText(), /正文专有词/)
-    assert.equal(await reader.getText({ context: 'lexical' }), expected)
-    assert.equal(relations.mock.callCount(), 1)
-    assert.equal(find.mock.callCount(), before + 1)
-  }
+  const root = Block.parse({
+    id: 17,
+    storage: null,
+    resolver: LocalFileResolver.type,
+    content: JSON.stringify(metadata),
+  })
+  const reader = new LocalFileResolver(root, [{ from_: root.id, to_: body.id, content: 'body' }])
+  const relations = t.mock.method(reader, 'getRelations')
+  const expected = '/Notes/中 A.txt\n原件已失效\n提取失败：文件损坏'
+  assert.equal(await reader.getText({ context: 'lexical' }), expected)
+  assert.equal(relations.mock.callCount(), 0)
+  assert.equal(find.mock.callCount(), 0)
+  assert.match(await reader.getText(), /正文专有词/)
+  assert.equal(await reader.getText({ context: 'lexical' }), expected)
+  assert.equal(relations.mock.callCount(), 1)
+  assert.equal(find.mock.callCount(), 1)
 })

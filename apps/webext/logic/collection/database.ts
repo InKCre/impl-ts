@@ -1,7 +1,7 @@
 import { APIError, MetaConfigSchema, WebPeerRuntime, signDatabaseToken } from '@inkcre/core'
 import { WebMaterialClient } from './material'
 import { browser } from 'wxt/browser'
-import { siteMatchPattern } from './permissions'
+import { hasSitePermission } from './permissions'
 import { settings, type Connection } from './store'
 
 export { APIError as DatabaseFailure }
@@ -53,14 +53,17 @@ export function refreshPeer(target: Connection, renewLease = false): Promise<voi
   const current = peer
   current.pending ??= (async () => {
     try {
-      if (!(await browser.permissions.contains({ origins: [siteMatchPattern(target.url)] })))
+      if (!(await hasSitePermission(target.url)))
         throw new Error('尚未取得数据库地址的访问权限，请检查连接并授权。')
       await current.runtime.register()
       if (renewLease && (await settings()).renewPeerLease) await current.runtime.renew()
       current.error = undefined
     } catch (error) {
       current.error =
-        error instanceof APIError && error.response?.code === 'PGRST301'
+        error instanceof APIError &&
+        error.response instanceof Object &&
+        'code' in error.response &&
+        error.response.code === 'PGRST301'
           ? '信息库认证失败（PGRST301）：当前地址未接受此密钥签发的 JWT。'
           : error instanceof Error
             ? error.message

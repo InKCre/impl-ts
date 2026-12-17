@@ -150,7 +150,7 @@ export class PeerHTTPOutbound {
             throw new PeerProtocolError(`Peer ${this.peer.id} returned a non-JSON HTTP body`)
           }
         }
-        return PeerProtocolResponseSchema.parse(responseEnvelope) as JsonValue
+        return PeerProtocolResponseSchema.parse(responseEnvelope)
       },
       {
         kind: SpanKind.CLIENT,

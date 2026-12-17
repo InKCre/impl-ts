@@ -5,8 +5,8 @@ import { makeNumberProp, makeObjectProp } from '../utils/vue-props'
 import { SourceTypeRefZ } from './source-type'
 
 export type SourceRef = number
-export const makeSourceProp = (v?: any) => makeObjectProp<Source>(v)
-export const makeSourceRefProp = (v?: any) => makeNumberProp<SourceRef>(v)
+export const makeSourceProp = (value?: Source) => makeObjectProp(value)
+export const makeSourceRefProp = (value?: SourceRef) => makeNumberProp(value)
 export const SourceRefZ = z.number()
 
 export class Source extends Z.class({
@@ -32,9 +32,7 @@ export class Source extends Z.class({
   }
 
   static async getAll(): Promise<Source[]> {
-    return ((await this.dbApi.from().select().throwOnError()).data ?? []).map((item) =>
-      Source.parse(item)
-    )
+    return (await this.dbApi.from().select().throwOnError()).data.map((item) => Source.parse(item))
   }
 
   public async save(): Promise<Source> {

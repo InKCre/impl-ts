@@ -33,27 +33,20 @@ export function generatePassword(): string {
   ).join('')
 }
 
-export function runtimeFailed(status: ExtensionRuntimeStatus | null): boolean {
-  return !!status && (!!status.error || status.operation === 'failed')
-}
-
-export function waitingForRuntime(status: ExtensionRuntimeStatus | null): boolean {
-  return (
-    !!status &&
-    !runtimeFailed(status) &&
-    (status.restart_required ||
-      ['downloading', 'applying', 'restarting'].includes(status.operation ?? ''))
+export function runtimeState(
+  status: ExtensionRuntimeStatus | null | undefined
+): 'failed' | 'waiting' | 'ready' | 'inactive' {
+  if (!status) return 'inactive'
+  if (status.error || status.operation === 'failed') return 'failed'
+  if (
+    status.restart_required ||
+    ['downloading', 'applying', 'restarting'].includes(status.operation ?? '')
   )
-}
-
-export function runtimeReady(status: ExtensionRuntimeStatus | null): boolean {
-  return (
-    !!status &&
-    status.enabled &&
+    return 'waiting'
+  return status.enabled &&
     status.running &&
-    !waitingForRuntime(status) &&
-    !!status.version &&
-    status.loaded_version === status.version &&
-    !runtimeFailed(status)
-  )
+    status.version &&
+    status.loaded_version === status.version
+    ? 'ready'
+    : 'inactive'
 }

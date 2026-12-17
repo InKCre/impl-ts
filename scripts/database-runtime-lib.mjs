@@ -202,12 +202,10 @@ export async function runtimeState(
   const statePath = `${directory}/runtime.json`
   try {
     const state = validateRuntimeState(await readJson(statePath), instance)
-    if (create) {
-      if (!sameDatabaseProvider(state.provider, configuredProvider)) {
-        throw new Error(
-          `database runtime ${instance} belongs to a different provider; stop it explicitly first`
-        )
-      }
+    if (create && !sameDatabaseProvider(state.provider, configuredProvider)) {
+      throw new Error(
+        `database runtime ${instance} belongs to a different provider; stop it explicitly first`
+      )
     }
     return state
   } catch (error) {

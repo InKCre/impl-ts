@@ -6,8 +6,8 @@
   "scripts": {
     "doctor": "node scripts/doctor.mjs",
     "dev": "node scripts/dev.mjs web",
-    "dev:ui": "node scripts/dev-ui.mjs",
-    "dev:all:ui": "node scripts/dev-ui.mjs --with-remotes",
+    "dev:ui": "node scripts/dev.mjs web-ui",
+    "dev:all:ui": "node scripts/dev.mjs web-ui --with-remotes",
     "dev:webext": "node scripts/dev.mjs webext",
     "dev:status": "svc dev status --repo . --json",
     "dev:stop": "node scripts/dev-stop.mjs",
@@ -55,6 +55,7 @@
     "@changesets/pre": "3.0.0",
     "@changesets/read": "1.0.0",
     "@manypkg/get-packages": "3.1.0",
+    "@module-federation/vite": "^1.1.0",
     "@playwright/test": "1.61.1",
     "@tanstack/intent": "0.3.6",
     "@types/semver": "7.5.8",
@@ -68,6 +69,8 @@
     "semver": "7.8.5",
     "supabase": "2.112.0",
     "typescript": "catalog:",
+    "unocss": "^66.5.12",
+    "vite": "^7.0.6",
     "wrangler": "4.114.0"
   },
   "devEngines": {

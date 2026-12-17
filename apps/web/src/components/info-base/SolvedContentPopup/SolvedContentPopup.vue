@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { InkButton, InkLoading, InkPopup } from '@inkcre/ui-web'
 import {
   Block,
+  type BlockRef,
   CORE_RESOLVER_IDS,
   getInfoBaseRouter,
   Relation,
@@ -12,18 +13,16 @@ import {
 } from '@inkcre/core'
 
 import { extensionHostRestoreState } from '@/core'
-import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
-import type { SolvedContentPopupProps } from './SolvedContentPopup'
+import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
+import type { Inspection } from '../use-inspector'
 
-const props = defineProps<SolvedContentPopupProps>()
+const props = defineProps<{ block: BlockRef }>()
 const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
-const status = ref<'loading' | 'restoring' | 'success' | 'missing' | 'error'>('loading')
-const resolver = shallowRef<Resolver | null>(null)
-const solvedContent = shallowRef<unknown>(null)
-const error = shallowRef<Error | null>(null)
+type Reading = Inspection<{ resolver: Resolver; content: unknown }> | { status: 'restoring' }
+const state = shallowRef<Reading>({ status: 'loading' })
 const relatedContent = shallowRef<Relation[]>([])
 const relatedContentFailed = ref(false)
 const loaded = shallowRef<{ block: Block; refresh: boolean }>()
@@ -37,15 +36,19 @@ async function loadRelatedContent(owner: Resolver): Promise<void> {
       contents: ['origin', 'annotation'],
       limit: 20,
     })
-    if (owner === resolver.value) relatedContent.value = relations
+    if (state.value.status === 'success' && state.value.item.resolver === owner)
+      relatedContent.value = relations
   } catch {
-    if (owner === resolver.value) relatedContentFailed.value = true
+    if (state.value.status === 'success' && state.value.item.resolver === owner)
+      relatedContentFailed.value = true
   }
 }
 
 function failed(cause: unknown): void {
-  error.value = cause instanceof Error ? cause : new Error(String(cause))
-  status.value = 'error'
+  state.value = {
+    status: 'error',
+    error: cause instanceof Error ? cause : new Error(String(cause)),
+  }
 }
 
 // Keep the fetched block while its extension starts or the registration changes.
@@ -57,13 +60,12 @@ watch(
       active = false
     })
     loaded.value = undefined
-    status.value = 'loading'
-    error.value = null
+    state.value = { status: 'loading' }
     try {
       const block = await Block.find(id)
       if (!active) return
       if (block) loaded.value = { block, refresh: id === previousId }
-      else status.value = 'missing'
+      else state.value = { status: 'missing' }
     } catch (cause) {
       if (active) failed(cause)
     }
@@ -83,7 +85,7 @@ watch(
   async (request, _, onCleanup) => {
     if (!request) return
     if (request === 'restoring') {
-      status.value = 'restoring'
+      state.value = { status: 'restoring' }
       return
     }
     const { block, refresh, reader } = request
@@ -92,13 +94,10 @@ watch(
       return
     }
 
-    status.value = 'loading'
+    state.value = { status: 'loading' }
     let active = true
     onCleanup(() => {
       active = false
-      void resolver.value?.dispose()
-      resolver.value = null
-      solvedContent.value = null
       relatedContent.value = []
       relatedContentFailed.value = false
     })
@@ -111,9 +110,9 @@ watch(
         await next.dispose()
         return
       }
-      resolver.value = next
-      solvedContent.value = solved
-      status.value = 'success'
+      const owner = next
+      onCleanup(() => void owner.dispose())
+      state.value = { status: 'success', item: { resolver: owner, content: solved } }
       if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) void loadRelatedContent(next)
     } catch (cause) {
       await next?.dispose()
@@ -151,7 +150,7 @@ function onOpenChange(value: boolean): void {
             :aria-label="t('common.refresh')"
             theme="subtle"
             type="square"
-            :disabled="status === 'loading' || status === 'restoring'"
+            :disabled="state.status === 'loading' || state.status === 'restoring'"
             @click="refreshCount++"
           />
           <InkButton
@@ -165,32 +164,32 @@ function onOpenChange(value: boolean): void {
       </header>
 
       <div
-        v-if="status === 'loading' || status === 'restoring'"
+        v-if="state.status === 'loading' || state.status === 'restoring'"
         class="solved-content-popup__state"
       >
         <InkLoading
           :label="
-            status === 'restoring'
+            state.status === 'restoring'
               ? t('infoBase.solvedContent.loadingExtension')
               : t('infoBase.solvedContent.loadingContent')
           "
         />
       </div>
-      <div v-else-if="status === 'missing'" class="solved-content-popup__state">
+      <div v-else-if="state.status === 'missing'" class="solved-content-popup__state">
         {{ t('infoBase.solvedContent.missing', { block: props.block }) }}
       </div>
-      <div v-else-if="status === 'error'" class="solved-content-popup__state">
+      <div v-else-if="state.status === 'error'" class="solved-content-popup__state">
         {{
-          error instanceof UnknownResolverError
-            ? t('infoBase.solvedContent.unavailable', { resolver: error.resolverId })
-            : error?.message
+          state.error instanceof UnknownResolverError
+            ? t('infoBase.solvedContent.unavailable', { resolver: state.error.resolverId })
+            : state.error.message
         }}
       </div>
-      <template v-else-if="resolver">
-        <SolvedContentRenderer
+      <template v-else-if="state.status === 'success'">
+        <ContentRenderer
           class="solved-content-popup__content"
-          :resolver="resolver"
-          :solved-content="solvedContent"
+          :resolver="state.item.resolver"
+          :solved-content="state.item.content"
         />
         <footer
           v-if="relatedContent.length || relatedContentFailed"

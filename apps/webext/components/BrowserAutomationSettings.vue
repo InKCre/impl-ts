@@ -1,51 +1,30 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { browser } from 'wxt/browser'
+import type { AutomationCommand, AutomationState } from '~/logic/browser-automation/runtime'
+import { useAction } from '~/logic/collection/ui'
+import { request } from '~/logic/collection/messages'
 import { InkButton, InkForm, InkInput } from '@inkcre/ui-web'
-import { siteMatchPattern } from '~/logic/collection/permissions'
+import { requestSites } from '~/logic/collection/permissions'
 
 const props = defineProps<{ provider?: string }>()
 const origin = ref('')
-const grants = ref<Array<{ origin: string; provider: string }>>([])
-const busy = ref(false)
-const error = ref('')
-const feedback = ref('')
+const grants = ref<AutomationState['grants']>([])
+const { busy, error, feedback, action } = useAction()
 const supported = import.meta.env.CHROME
 
-async function update(type: string, value: Record<string, unknown> = {}) {
-  const result = (await browser.runtime.sendMessage({ type, ...value })) as {
-    ok: boolean
-    error?: string
-    value?: { grants: Array<{ origin: string; provider: string }> }
-  }
-  if (!result.ok || !result.value) throw new Error(result.error ?? '浏览器设置读取失败。')
-  grants.value = result.value.grants
-}
-
-async function action(run: () => Promise<void>) {
-  busy.value = true
-  error.value = ''
-  feedback.value = ''
-  try {
-    await run()
-  } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : String(failure)
-  } finally {
-    busy.value = false
-  }
+async function update(command: AutomationCommand) {
+  grants.value = (await request<AutomationState>(command)).grants
 }
 
 async function grant() {
   if (!props.provider) throw new Error('请先配置当前信息库连接。')
   const exactOrigin = new URL(origin.value).origin
-  if (!(await browser.permissions.request({ origins: [siteMatchPattern(exactOrigin)] })))
-    throw new Error('未取得此 Web 站点的访问权限。')
-  await update('browser-automation-grant', { origin: exactOrigin, provider: props.provider })
+  if (!(await requestSites([exactOrigin]))) throw new Error('未取得此 Web 站点的访问权限。')
+  await update({ type: 'browser-automation-grant', origin: exactOrigin, provider: props.provider })
   origin.value = ''
-  feedback.value = '已授权。回到该 Web 页面查找并绑定此浏览器。'
 }
 
-onMounted(() => void action(() => update('browser-automation-state')))
+onMounted(() => void action(() => update({ type: 'browser-automation-state' })))
 </script>
 
 <template>
@@ -55,7 +34,11 @@ onMounted(() => void action(() => update('browser-automation-state')))
     <template v-else>
       <p>授权的 InKCre Web 站点可操作此浏览器的标签页，使用其中的登录状态采集信息。</p>
       <p v-if="!provider">请先加入信息库，再授权可信任的 InKCre Web 地址。</p>
-      <InkForm v-else layout="col" @submit="action(grant)">
+      <InkForm
+        v-else
+        layout="col"
+        @submit="action(grant, '已授权。回到该 Web 页面查找并绑定此浏览器。')"
+      >
         <InkInput
           v-model="origin"
           label="InKCre Web 地址"
@@ -78,7 +61,7 @@ onMounted(() => void action(() => update('browser-automation-state')))
           text="撤销授权"
           size="sm"
           :disabled="busy"
-          @click="action(() => update('browser-automation-revoke', grantItem))"
+          @click="action(() => update({ type: 'browser-automation-revoke', ...grantItem }))"
         />
       </div>
     </template>

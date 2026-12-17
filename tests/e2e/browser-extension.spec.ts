@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './browser-extension-fixture'
 import { access, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -21,7 +22,7 @@ test('Discourse imports retain each author, short replies, links and code', asyn
   const parse = async (value: string) => {
     const result = await worker.evaluate(
       async (input) =>
-        (globalThis as any).chrome.runtime.sendMessage({
+        chrome.runtime.sendMessage({
           type: 'collection-parse-html',
           html: input,
           url: 'https://forum.example/t/packaging/1',
@@ -66,8 +67,7 @@ test('acquired structures retain read-only content, messages and embedded posts'
   const worker = context.serviceWorkers()[0]!
   const parse = (html: string, url: string) =>
     worker.evaluate(
-      async (input) =>
-        (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-parse-html', ...input }),
+      async (input) => chrome.runtime.sendMessage({ type: 'collection-parse-html', ...input }),
       { html, url }
     )
   const notion = await parse(
@@ -204,7 +204,7 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
       'get-tab-id',
     ]) {
       try {
-        result.push(await (globalThis as any).chrome.runtime.sendMessage({ type, text: 'retired' }))
+        result.push(await chrome.runtime.sendMessage({ type, text: 'retired' }))
       } catch {
         result.push(null)
       }
@@ -212,12 +212,10 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
     return result
   })
   expect(oldMessages.every((result) => result == null)).toBe(true)
-  await page.evaluate(() => (globalThis as any).chrome.action.openPopup())
+  await page.evaluate(() => chrome.action.openPopup())
   const nativeLayout = () =>
     page.evaluate(() => {
-      const popup = (globalThis as any).chrome.extension.getViews({ type: 'popup' })[0] as
-        | Window
-        | undefined
+      const popup = chrome.extension.getViews({ type: 'popup' })[0] as Window | undefined
       if (!popup?.document.querySelector('.section')) return null
       const document = popup.document
       const buttons = [...document.querySelectorAll('button')]
@@ -259,8 +257,7 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
     contentType: 'application/json',
   })
   await page.evaluate(() => {
-    for (const popup of (globalThis as any).chrome.extension.getViews({ type: 'popup' }))
-      popup.close()
+    for (const popup of chrome.extension.getViews({ type: 'popup' })) window.close.call(popup)
   })
   expect(
     await page.locator('.collection-page').evaluate((node) => node.clientWidth)
@@ -273,6 +270,23 @@ test('built Chromium extension sizes its native toolbar popup and opens independ
   await expect(page.getByText('旧工具', { exact: true })).toHaveCount(0)
   expect(pageErrors).toEqual([])
 })
+
+async function exported(page: Page): Promise<unknown> {
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '导出本机数据', exact: true }).click()
+  const file = await (await download).path()
+  return JSON.parse(await readFile(file, 'utf8'))
+}
+
+async function expectMigrated(page: Page, values: Record<string, string>) {
+  await page.getByText('本机数据迁移', { exact: true }).click()
+  expect(await exported(page)).toMatchObject({
+    legacy: expect.arrayContaining(Object.entries(values)),
+  })
+  expect(
+    await page.evaluate((keys) => chrome.storage.local.get(keys), Object.keys(values))
+  ).toEqual({})
+}
 
 test('local data survives an identity transfer and a relocated fixed-identity upgrade', async ({
   restartContext,
@@ -320,7 +334,7 @@ test('local data survives an identity transfer and a relocated fixed-identity up
             coverage: [],
           },
           storage_id: -4,
-          parts: [{ role: 'pdf', base64: 'JVBERi0xLjcK' }],
+          parts: [{ role: 'body', format: 'pdf', base64: 'JVBERi0xLjcK' }],
         },
       },
     ],
@@ -358,22 +372,22 @@ test('local data survives an identity transfer and a relocated fixed-identity up
     await page.getByText('本机数据迁移', { exact: true }).click()
     return { page, id }
   }
-  async function restore(page: Awaited<ReturnType<typeof open>>['page'], value: unknown) {
+  async function restore(page: Page, value: unknown) {
     await page.getByLabel('本机数据文件').setInputFiles({
       name: 'local.json',
       mimeType: 'application/json',
       buffer: Buffer.from(JSON.stringify(value)),
     })
   }
-  async function exported(page: Awaited<ReturnType<typeof open>>['page']) {
-    const download = page.waitForEvent('download')
-    await page.getByRole('button', { name: '导出本机数据', exact: true }).click()
-    const file = await (await download).path()
-    return JSON.parse(await readFile(file!, 'utf8'))
-  }
   const previous = await open(await restartContext({ legacyIdentity: true }))
   await restore(previous.page, { ...data, connections: [] })
-  await expect(previous.page.getByRole('alert')).toContainText('缺少')
+  await expect(
+    previous.page.getByRole('alert').filter({ hasText: '文件缺少当前信息库连接。' })
+  ).toBeVisible()
+  await restore(previous.page, { ...data, outbox: [] })
+  await expect(
+    previous.page.getByRole('alert').filter({ hasText: '导入进度与原信息库的提交记录不匹配。' })
+  ).toBeVisible()
   await restore(previous.page, data)
   await expect(previous.page.getByRole('status')).toContainText('数据已迁入')
   await expect(previous.page.getByRole('switch', { name: '自动续约 Peer 租约' })).not.toBeChecked()
@@ -384,13 +398,15 @@ test('local data survives an identity transfer and a relocated fixed-identity up
   await restore(current.page, saved)
   await expect(current.page.getByRole('status')).toContainText('数据已迁入')
   await restore(current.page, {
-    ...saved,
-    connections: saved.connections.map((entry: any) => ({ ...entry, name: '不能覆盖' })),
+    ...data,
+    connections: data.connections.map((entry) => ({ ...entry, name: '不能覆盖' })),
   })
-  await expect(current.page.getByRole('alert')).toContainText('仅能迁入空')
+  await expect(
+    current.page.getByRole('alert').filter({ hasText: '仅能迁入空的扩展实例；现有数据未修改。' })
+  ).toBeVisible()
   expect(await exported(current.page)).toEqual(saved)
   const installedVersion: string = await current.page.evaluate(
-    () => (globalThis as any).chrome.runtime.getManifest().version
+    () => chrome.runtime.getManifest().version
   )
   const nextVersion = installedVersion.replace(/\d+$/, (patch) => String(Number(patch) + 1))
   const upgraded = await open(await restartContext({ version: nextVersion, relocate: true }))
@@ -501,7 +517,7 @@ test('settings preserve the WebExt card style across desktop, narrow and dark la
   await expect(page.getByRole('status')).toHaveCount(0)
 
   await page.evaluate(async () => {
-    const api = (globalThis as any).chrome.runtime
+    const api = chrome.runtime
     const { value } = await api.sendMessage({ type: 'collection-status' })
     await api.sendMessage({
       type: 'collection-settings',
@@ -553,7 +569,7 @@ test('legacy configuration and pending notes survive the private-storage migrati
     stopwords: JSON.stringify(['原有偏好']),
   }
   await page.evaluate(async (value) => {
-    await (globalThis as any).chrome.storage.local.set(value)
+    await chrome.storage.local.set(value)
     await new Promise<void>((resolve, reject) => {
       const request = indexedDB.open('inkcre-webext-collection')
       request.onerror = () => reject(request.error)
@@ -573,7 +589,7 @@ test('legacy configuration and pending notes survive the private-storage migrati
   const options = await restored.newPage()
   await options.goto(`chrome-extension://${extensionId}/options.html`)
   const status = await options.evaluate(() =>
-    (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-status' })
+    chrome.runtime.sendMessage({ type: 'collection-status' })
   )
   expect(status.ok).toBe(true)
   expect(status.value.connections).toEqual(
@@ -584,37 +600,9 @@ test('legacy configuration and pending notes survive the private-storage migrati
   expect(status.value.legacyTasks).toEqual([
     { id: 'old-note', state: 'pending', text: '尚未发送的旧摘录', url: 'https://source.test/old' },
   ])
-  const stored = await options.evaluate(async () => {
-    const local = await (globalThis as any).chrome.storage.local.get(null)
-    const privateValues = await new Promise<Record<string, unknown>>((resolve, reject) => {
-      const request = indexedDB.open('inkcre-webext-collection')
-      request.onerror = () => reject(request.error)
-      request.onsuccess = () => {
-        const db = request.result
-        const tx = db.transaction('legacy')
-        const result: Record<string, unknown> = {}
-        for (const key of ['inkcre_app_config', 'llmProviders', 'tasks']) {
-          const read = tx.objectStore('legacy').get(key)
-          read.onsuccess = () => {
-            result[key] = read.result
-          }
-        }
-        tx.oncomplete = () => {
-          db.close()
-          resolve(result)
-        }
-      }
-    })
-    return { local, privateValues }
-  })
-  expect(stored.privateValues).toEqual({
-    inkcre_app_config: legacy.inkcre_app_config,
-    llmProviders: legacy.llmProviders,
-    tasks: legacy.tasks,
-  })
-  expect(stored.local).toMatchObject({ stopwords: legacy.stopwords })
-  for (const key of ['inkcre_app_config', 'llmProviders', 'tasks'])
-    expect(stored.local).not.toHaveProperty(key)
+  const { stopwords, ...privateValues } = legacy
+  await expectMigrated(options, privateValues)
+  expect(await options.evaluate(() => chrome.storage.local.get('stopwords'))).toEqual({ stopwords })
 })
 
 test('a failed save stays retryable after 100 newer confirmations', async ({
@@ -642,8 +630,26 @@ test('a failed save stays retryable after 100 newer confirmations', async ({
                 createdAt: index,
                 automatic: false,
                 url: `https://source.test/save-${index}`,
-                state: index === 0 ? 'blocked' : 'confirmed',
-                error: index === 0 ? '测试连接暂不可用' : undefined,
+                ...(index === 0
+                  ? {
+                      state: 'blocked',
+                      error: '测试连接暂不可用',
+                      command: {
+                        request_id: id,
+                        mode: 'record',
+                        source: { scope: 'test', key: id, metadata: {} },
+                      },
+                    }
+                  : {
+                      state: 'confirmed',
+                      receipt: {
+                        request_id: id,
+                        root_id: index,
+                        mode: 'record',
+                        part_ids: {},
+                        committed_at: new Date().toISOString(),
+                      },
+                    }),
               },
               id
             )
@@ -691,17 +697,15 @@ test('named connections migrate atomically and survive reload and cross-page swi
   const initial = await context.newPage()
   await initial.goto(`chrome-extension://${extensionId}/options.html`)
   await expect(initial.getByRole('heading', { name: '信息库', exact: true })).toBeVisible()
-  const [worker] = context.serviceWorkers()
-  await worker.evaluate(async (previous) => {
-    const chrome = (globalThis as any).chrome
-    await chrome.storage.local.set({
-      inkcre_app_config: JSON.stringify(previous),
-      inkcreApi: 'https://legacy-api.example',
-      inkcreApiConnections: JSON.stringify({
-        connections: [{ name: '旧 API', url: 'https://legacy-api.example' }],
-      }),
-    })
-  }, previous)
+  const worker = context.serviceWorkers()[0]!
+  const legacy = {
+    inkcre_app_config: JSON.stringify(previous),
+    inkcreApi: 'https://legacy-api.example',
+    inkcreApiConnections: JSON.stringify({
+      connections: [{ name: '旧 API', url: 'https://legacy-api.example' }],
+    }),
+  }
+  await worker.evaluate((values) => chrome.storage.local.set(values), legacy)
   const restarted = await restartContext()
   const page = await restarted.newPage()
   await page.goto(`chrome-extension://${extensionId}/options.html`)
@@ -712,7 +716,7 @@ test('named connections migrate atomically and survive reload and cross-page swi
   await expect(other.getByLabel('本 Peer ID')).toHaveText(second.peerId)
   const added = await page.evaluate(
     async (secret) =>
-      (globalThis as any).chrome.runtime.sendMessage({
+      chrome.runtime.sendMessage({
         type: 'collection-connect',
         connection: { name: '新增', url: 'https://new-database.example', secret, storageId: -4 },
       }),
@@ -730,26 +734,11 @@ test('named connections migrate atomically and survive reload and cross-page swi
   await restored.goto(`chrome-extension://${extensionId}/options.html`)
   await expect(restored.getByLabel('本 Peer ID')).toHaveText(first.peerId)
   const status = await restored.evaluate(
-    async () =>
-      (await (globalThis as any).chrome.runtime.sendMessage({ type: 'collection-status' })).value
+    async () => (await chrome.runtime.sendMessage({ type: 'collection-status' })).value
   )
   expect(status.connections).toHaveLength(3)
   expect(status.connections).toEqual(
     expect.arrayContaining([expect.objectContaining(first), expect.objectContaining(second)])
   )
-  const legacyUrl = await restored.evaluate(
-    () =>
-      new Promise((resolve, reject) => {
-        const request = indexedDB.open('inkcre-webext-collection')
-        request.onerror = () => reject(request.error)
-        request.onsuccess = () => {
-          const db = request.result
-          const tx = db.transaction('legacy')
-          const value = tx.objectStore('legacy').get('inkcreApi')
-          value.onsuccess = () => resolve(value.result)
-          tx.oncomplete = () => db.close()
-        }
-      })
-  )
-  expect(legacyUrl).toBe('https://legacy-api.example')
+  await expectMigrated(restored, legacy)
 })

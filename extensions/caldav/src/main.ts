@@ -1,10 +1,6 @@
-import { bootstrapExtension } from '@inkcre/ext-dev-utils'
+import { previewExtension } from '@inkcre/ext-dev-utils'
 import '@inkcre/ui-web/styles'
-import App from './DevApp.vue'
-import extensionModule from './index'
+import extension from './index'
+import Preview from './CalDAVSetup.vue'
 
-void bootstrapExtension({
-  rootComponent: App,
-  extensionModule,
-  routes: [{ path: '/', component: () => import('./CalDAVSetup.vue') }],
-}).catch(() => console.error('Unable to start the CalDAV extension playground.'))
+previewExtension('CalDAV Extension', extension, Preview)

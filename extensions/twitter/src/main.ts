@@ -1,16 +1,6 @@
-import { bootstrapExtension } from '@inkcre/ext-dev-utils'
-import Extension from './index'
-import App from './DevApp.vue'
-
+import { previewExtension } from '@inkcre/ext-dev-utils'
 import '@inkcre/ui-web/styles'
+import extension from './index'
+import Preview from './views/DevHome.vue'
 
-void bootstrapExtension({
-  rootComponent: App,
-  extensionModule: Extension,
-  routes: [
-    {
-      path: '/',
-      component: () => import('./views/DevHome.vue'),
-    },
-  ],
-}).catch((error) => console.error('Failed to bootstrap Twitter extension:', error))
+previewExtension('Twitter Extension', extension, Preview)

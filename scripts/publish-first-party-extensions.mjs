@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extensionPackages } from './contract-files.mjs'
 import { prepareRepositoryExtension } from './prepare-repository-extension.mjs'
 import {
   githubApi as api,
@@ -40,17 +41,7 @@ export async function captureCandidates({
 }) {
   await mkdir(deliveryDirectory, { recursive: true })
   const candidates = []
-  for (const entry of await readdir(path.join(workspace, 'extensions'), { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const directory = entry.name
-    const packagePath = path.join(workspace, 'extensions', directory, 'package.json')
-    let manifest
-    try {
-      manifest = await readJson(packagePath)
-    } catch (error) {
-      if (error.code === 'ENOENT') continue
-      throw error
-    }
+  for (const { directory, manifest } of await extensionPackages(workspace)) {
     if (!manifest.inkcre?.module_federation || pendingPackages.has(manifest.name)) continue
     const name = manifest.inkcre.name
     const version = manifest.version

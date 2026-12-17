@@ -41,7 +41,7 @@ import {
   ComponentRelationSchema,
   ContainsRelationSchema,
   EmbeddedReferenceRelationSchema,
-  ParticipantRelationSchema,
+  OutgoingRelationSchema,
   parseJson,
   type CanonicalEmailAddress,
   type CanonicalMailFlag,
@@ -76,36 +76,76 @@ function parseRelation(content: string): unknown {
   }
 }
 
-async function relatedBlocks(relations: Relation[], focal: number): Promise<Map<number, Block>> {
-  const refs = new Set(
-    relations.map((relation) => (relation.from_ === focal ? relation.to_ : relation.from_))
-  )
-  const blocks = await Promise.all([...refs].map((ref) => Block.find(ref)))
-  return new Map(
-    blocks.filter((block): block is Block => block !== null).map((block) => [block.id, block])
-  )
+// Bound PostgREST's id=in.(...) URL, including long publication histories.
+function* batches(ids: Iterable<number>) {
+  const refs = [...new Set(ids)]
+  for (let i = 0; i < refs.length; i += 100) yield refs.slice(i, i + 100)
 }
 
-// Shared only by readers in the same Peer response, never across searches or libraries.
+async function blocksById(ids: Iterable<number>): Promise<Map<number, Block>> {
+  const blocks = new Map<number, Block>()
+  for (const batch of batches(ids)) {
+    for (const block of await Block.getMany(batch)) blocks.set(block.id, block)
+  }
+  return blocks
+}
+
+// Endpoint pages are newest first. Restore source order and then creation order.
+async function outgoing(sources: Block[], contents?: string[]) {
+  const bySource = new Map<number, Relation[]>(sources.map(({ id }) => [id, []]))
+  for (const blockIds of batches(bySource.keys())) {
+    let cursor: number | undefined
+    for (;;) {
+      const page = await Relation.getEndpointPage({
+        blockIds,
+        endpoint: 'from_',
+        contents,
+        cursor,
+        limit: 100,
+      })
+      for (const edge of page) bySource.get(edge.from_)!.push(edge)
+      if (page.length < 100) break
+      cursor = page[page.length - 1]!.id
+    }
+  }
+  return [...bySource.values()].flatMap((edges) => edges.reverse())
+}
+
+async function incoming(ids: number[], content?: 'has' | 'publishes') {
+  const rows = []
+  for (const batch of batches(ids)) {
+    const query = Relation.dbApi
+      .from()
+      .select('from_,to_,content', { count: 'exact' })
+      .in('to_', batch)
+    const { data, count, error } = await (content ? query.eq('content', content) : query)
+    if (error) throw error
+    // A truncated response cannot establish ownership.
+    if (!data || count !== data.length) return []
+    rows.push(...data)
+  }
+  return rows
+}
+
+function headerOrder(edge: Relation) {
+  return Number(/^(?:parent|reference):(\d+)$/.exec(edge.content)?.[1] ?? 0)
+}
+
+function emailRecord(block: Block) {
+  return { block, solvedContent: CanonicalEmailSchema.parse(parseJson(block.content)) }
+}
+
+// Shared only by readers in the same search, never across searches or libraries.
 const publicationNames = new WeakMap<readonly Block[], Promise<Map<number, Set<string>>>>()
 
 async function loadPublications(targets: readonly Block[]) {
-  const emails = targets.filter((block) => block.resolver === EmailResolver.type)
-  const { data, error } = await Relation.dbApi
-    .from()
-    .select('from_,to_')
-    .in(
-      'to_',
-      emails.map((block) => block.id)
-    )
-    .eq('content', 'publishes')
-  if (error) throw error
-  const rows = data ?? []
-  const publishers = await Block.getMany(
+  const emails = targets.filter((b) => b.resolver === EmailResolver.type).map((b) => b.id)
+  const rows = await incoming(emails, 'publishes')
+  const publishers = await blocksById(
     rows.flatMap((row) => (row.from_ === null ? [] : [row.from_]))
   )
   const names = new Map<number, string>()
-  for (const block of publishers) {
+  for (const block of publishers.values()) {
     if (block.resolver !== MailingListResolver.type) continue
     const list = CanonicalMailingListSchema.parse(parseJson(block.content))
     names.set(block.id, list.name || list.list_id)
@@ -153,80 +193,46 @@ async function emailRecallTarget(
   }
 }
 
-async function bodyRecallTarget(
-  block: Block,
-  match: LexicalRecallMatch
-): Promise<RecallTarget | null> {
-  const response = await Relation.dbApi.from().select().eq('to_', block.id)
-  if (response.error) throw response.error
-  const owners = new Set(
-    (response.data ?? [])
-      .filter(
-        (row) => ComponentRelationSchema.safeParse(parseRelation(row.content)).data?.role === 'body'
-      )
-      .flatMap((row) => (row.from_ === null ? [] : [row.from_]))
-  )
-  const emails = (await Block.getMany(owners)).filter(
-    (item) => item.resolver === EmailResolver.type
-  )
-  if (emails.length !== 1) return null
-  return emailRecallTarget(emails[0]!, match)
-}
-
 export class EmailResolver extends Resolver<string, SolvedEmail> {
   static readonly type = 'extensions.mail.email.v1'
   static readonly previewRenderer = markRaw(ContentEmailPreview)
   static readonly solvedContentRenderer = markRaw(ContentEmail)
 
-  static {
-    Resolver.register(EmailResolver.type, EmailResolver)
-  }
-
   // A body identifies the email to open, not an assertion of equivalent content.
-  static async findRecallOwners(matches: readonly LexicalRetrievalMatch[]) {
+  static async findRecallOwners(matches: readonly Pick<LexicalRetrievalMatch, 'block'>[]) {
     const bodies = matches
-      .filter(({ block }) => block.resolver === 'core.text.v1' || block.resolver === 'core.html.v1')
+      .filter(({ block }) => HTML_BODIES.has(block.resolver) || TEXT_BODIES.has(block.resolver))
       .map(({ block }) => block.id)
     const result = new Map<number, Block>()
-    if (!bodies.length) return result
-    const { data, count, error } = await Relation.dbApi
-      .from()
-      .select('from_,to_,content', { count: 'exact' })
-      .in('to_', bodies)
-    if (error) throw error
-    // Never infer a unique owner from a response truncated by the server.
-    if (!data || count !== data.length) return result
-    const owners = new Map<number, Set<number>>()
-    for (const row of data) {
-      if (row.from_ === null || row.to_ === null) continue
-      const role = ComponentRelationSchema.safeParse(parseRelation(row.content)).data?.role
-      if (role !== 'body') continue
-      const refs = owners.get(row.to_) ?? new Set<number>()
-      refs.add(row.from_)
-      owners.set(row.to_, refs)
+    const owners = new Map<number, number | null>()
+    for (const { from_, to_, content } of await incoming(bodies)) {
+      if (from_ === null || to_ === null) continue
+      if (ComponentRelationSchema.safeParse(parseRelation(content)).data?.role !== 'body') continue
+      const previous = owners.get(to_)
+      owners.set(to_, previous === undefined || previous === from_ ? from_ : null)
     }
-    const unique = [...owners].filter(([, refs]) => refs.size === 1)
-    const emails = await Block.getMany(unique.flatMap(([, refs]) => [...refs]))
-    for (const [part, refs] of unique) {
-      const email = emails.find(
-        (block) => refs.has(block.id) && block.resolver === EmailResolver.type
-      )
-      if (email) result.set(part, email)
+    const emails = await blocksById([...owners.values()].filter((id) => id !== null))
+    for (const [part, id] of owners) {
+      const email = id === null ? undefined : emails.get(id)
+      if (email?.resolver === EmailResolver.type) result.set(part, email)
     }
     return result
   }
 
   override getRecallTarget(
     match: LexicalRecallMatch,
-    targets?: readonly Block[]
+    targets?: readonly Block[],
+    localTargets?: readonly Block[]
   ): Promise<RecallTarget | null> {
-    return emailRecallTarget(this.block, match, targets)
+    return emailRecallTarget(this.block, match, targets ?? localTargets)
   }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
     const root = CanonicalEmailSchema.parse(parseJson(await this.getRawContent(options)))
     const relations = await this.getRelations({ refresh: options.refresh })
-    const blocks = await relatedBlocks(relations, this.block.id)
+    const blocks = await blocksById(
+      relations.map((r) => (r.from_ === this.block.id ? r.to_ : r.from_))
+    )
     const result: SolvedEmail = {
       root,
       bodies: [],
@@ -240,51 +246,32 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       embedded: [],
     }
 
-    for (const relation of relations) {
+    // A partial replay can retain reference:10 and insert reference:2 later.
+    for (const relation of [...relations].sort((a, b) => headerOrder(a) - headerOrder(b))) {
       const outgoing = relation.from_ === this.block.id
       const related = blocks.get(outgoing ? relation.to_ : relation.from_)
       if (!related) continue
 
       if (outgoing) {
-        const component = ComponentRelationSchema.safeParse(parseRelation(relation.content))
-        if (component.success && component.data.role === 'body') {
+        const data = OutgoingRelationSchema.safeParse(parseRelation(relation.content)).data
+        if (data?.role === 'body') {
           if (!HTML_BODIES.has(related.resolver) && !TEXT_BODIES.has(related.resolver)) continue
-          result.bodies.push({
-            ...(await solveBlock<string>(related, options)),
-            relation: component.data,
-          })
-          continue
-        }
-        if (component.success && component.data.role !== 'body') {
+          result.bodies.push({ ...(await solveBlock<string>(related, options)), relation: data })
+        } else if (data && 'part_id' in data) {
           if (related.resolver !== MailMimePartResolver.type) continue
           result.mimeParts.push({
             ...(await solveBlock<SolvedMimePart>(related, options)),
-            relation: component.data,
+            relation: data,
           })
-          continue
-        }
-
-        const participant = ParticipantRelationSchema.safeParse(parseRelation(relation.content))
-        if (participant.success && related.resolver === EmailAddressResolver.type) {
+        } else if (data && related.resolver === EmailAddressResolver.type) {
           result.participants.push({
-            relation: participant.data,
+            relation: data,
             address: await solveBlock<CanonicalEmailAddress>(related, options),
           })
-          continue
-        }
-        if (related.resolver === EmailResolver.type && relation.content.startsWith('parent:')) {
-          result.parents.push({
-            block: related,
-            solvedContent: CanonicalEmailSchema.parse(parseJson(related.content)),
-          })
-        } else if (
-          related.resolver === EmailResolver.type &&
-          relation.content.startsWith('reference:')
-        ) {
-          result.references.push({
-            block: related,
-            solvedContent: CanonicalEmailSchema.parse(parseJson(related.content)),
-          })
+        } else if (related.resolver === EmailResolver.type) {
+          if (relation.content.startsWith('parent:')) result.parents.push(emailRecord(related))
+          if (relation.content.startsWith('reference:'))
+            result.references.push(emailRecord(related))
         }
         continue
       }
@@ -307,36 +294,30 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       }
     }
 
-    if (result.flags.length) {
-      const owners = await Relation.dbApi
-        .from()
-        .select()
-        .eq('content', 'has')
-        .in(
-          'to_',
-          result.flags.map(({ flag }) => flag.block.id)
-        )
-      if (owners.error) throw owners.error
-      for (const item of result.flags) {
-        const matching = (owners.data ?? []).filter((edge) => edge.to_ === item.flag.block.id)
-        if (matching.length === 1 && matching[0]!.from_ !== null)
-          item.mailboxId = matching[0]!.from_
-      }
+    result.participants.sort((a, b) => a.relation.order - b.relation.order)
+    const owners = await incoming(
+      result.flags.map(({ flag }) => flag.block.id),
+      'has'
+    )
+    for (const item of result.flags) {
+      const matching = owners.filter((edge) => edge.to_ === item.flag.block.id)
+      if (matching.length === 1 && matching[0]!.from_ !== null) item.mailboxId = matching[0]!.from_
     }
 
+    if (!result.mimeParts.length) return result
     const mimeParts = new Map(result.mimeParts.map((part) => [part.block.id, part]))
-    for (const body of result.bodies.filter((item) => HTML_BODIES.has(item.block.resolver))) {
-      for (const relation of await Relation.getByBlock(body.block.id)) {
-        if (relation.from_ !== body.block.id) continue
-        const embedded = EmbeddedReferenceRelationSchema.safeParse(parseRelation(relation.content))
-        const mimePart = mimeParts.get(relation.to_)
-        if (embedded.success && mimePart) {
-          result.embedded.push({
-            body: body.block,
-            reference: embedded.data.reference,
-            mimePart,
-          })
-        }
+    const html = result.bodies.flatMap(({ block }) =>
+      HTML_BODIES.has(block.resolver) ? [block] : []
+    )
+    for (const edge of await outgoing(html)) {
+      const embedded = EmbeddedReferenceRelationSchema.safeParse(parseRelation(edge.content))
+      const mimePart = mimeParts.get(edge.to_)
+      if (embedded.success && mimePart) {
+        result.embedded.push({
+          body: blocks.get(edge.from_)!,
+          reference: embedded.data.reference,
+          mimePart,
+        })
       }
     }
     return result
@@ -370,37 +351,25 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
   static readonly previewRenderer = markRaw(ContentNewsletterPreview)
   static readonly solvedContentRenderer = markRaw(ContentMailingList)
 
-  static {
-    Resolver.register(MailingListResolver.type, MailingListResolver)
-  }
-
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedMailingList> {
     const root = CanonicalMailingListSchema.parse(parseJson(await this.getRawContent(options)))
     const response = await Block.dbApi.from().select().eq('resolver', MailingListResolver.type)
     if (response.error) throw response.error
-    const publications = (response.data ?? [])
+    const publications = response.data
       .map((row) => Block.parse(row))
       .filter(
         (block) =>
           CanonicalMailingListSchema.parse(parseJson(block.content)).list_id === root.list_id
       )
-    const ids = new Set<number>()
-    for (const publication of publications) {
-      for (const relation of await Relation.getByBlock(publication.id)) {
-        if (relation.from_ === publication.id && relation.content === 'publishes')
-          ids.add(relation.to_)
-      }
+    const published = await outgoing(publications, ['publishes'])
+    const ids = new Set(published.map((edge) => edge.to_))
+    const blocks = await blocksById(ids)
+    const emails: SolvedMailingList['emails'] = []
+    for (const id of ids) {
+      const block = blocks.get(id)
+      if (block?.resolver === EmailResolver.type) emails.push(emailRecord(block))
     }
-    const emails = await Promise.all([...ids].map((id) => Block.find(id)))
-    return {
-      root,
-      emails: emails
-        .filter((block): block is Block => block !== null && block.resolver === EmailResolver.type)
-        .map((block) => ({
-          block,
-          solvedContent: CanonicalEmailSchema.parse(parseJson(block.content)),
-        })),
-    }
+    return { root, emails }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
@@ -409,14 +378,28 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
   }
 }
 
-export class NewsletterHtmlResolver extends Resolver<string, string> {
-  static readonly type = NEWSLETTER_HTML
+abstract class NewsletterBodyResolver extends Resolver<string, string> {
   static readonly previewRenderer = markRaw(ContentNewsletterPreview)
   static readonly solvedContentRenderer = markRaw(ContentNewsletterBody)
 
-  static {
-    Resolver.register(NewsletterHtmlResolver.type, NewsletterHtmlResolver)
+  override async getRecallTarget(
+    match: LexicalRecallMatch,
+    targets?: readonly Block[],
+    localTargets?: readonly Block[]
+  ): Promise<RecallTarget | null> {
+    // A batch already resolved ownership, including ambiguous and unavailable results.
+    if (targets || localTargets) return null
+    const owners = await EmailResolver.findRecallOwners([this]).catch((error: unknown) => {
+      console.warn('[Mail] Newsletter owner unavailable', error)
+      return null
+    })
+    const email = owners?.get(this.block.id)
+    return email ? emailRecallTarget(email, match) : null
   }
+}
+
+export class NewsletterHtmlResolver extends NewsletterBodyResolver {
+  static readonly type = NEWSLETTER_HTML
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<string> {
     return cleanNewsletterHtml(await this.getRawContent(options))
@@ -425,23 +408,10 @@ export class NewsletterHtmlResolver extends Resolver<string, string> {
   async getText(options: ProjectionOptions = {}): Promise<string> {
     return htmlText(await this.getSolvedContent(options), options.context !== 'lexical')
   }
-
-  override async getRecallTarget(
-    match: LexicalRecallMatch,
-    targets?: readonly Block[]
-  ): Promise<RecallTarget | null> {
-    return targets ? null : bodyRecallTarget(this.block, match)
-  }
 }
 
-export class NewsletterTextResolver extends Resolver<string, string> {
+export class NewsletterTextResolver extends NewsletterBodyResolver {
   static readonly type = NEWSLETTER_TEXT
-  static readonly previewRenderer = markRaw(ContentNewsletterPreview)
-  static readonly solvedContentRenderer = markRaw(ContentNewsletterBody)
-
-  static {
-    Resolver.register(NewsletterTextResolver.type, NewsletterTextResolver)
-  }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<string> {
     return cleanNewsletterText(await this.getRawContent(options))
@@ -450,16 +420,11 @@ export class NewsletterTextResolver extends Resolver<string, string> {
   async getText(options: ProjectionOptions = {}): Promise<string> {
     return this.getSolvedContent(options)
   }
-
-  override async getRecallTarget(
-    match: LexicalRecallMatch,
-    targets?: readonly Block[]
-  ): Promise<RecallTarget | null> {
-    return targets ? null : bodyRecallTarget(this.block, match)
-  }
 }
 
 abstract class JsonMailResolver<Content> extends Resolver<string, Content> {
+  static readonly previewRenderer = markRaw(ContentMailFactPreview)
+  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   abstract readonly schema: { parse(value: unknown): Content }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<Content> {
@@ -473,45 +438,23 @@ abstract class JsonMailResolver<Content> extends Resolver<string, Content> {
 
 export class MailboxResolver extends JsonMailResolver<CanonicalMailbox> {
   static readonly type = 'extensions.mail.mailbox.v1'
-  static readonly previewRenderer = markRaw(ContentMailFactPreview)
-  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   readonly schema = CanonicalMailboxSchema
-
-  static {
-    Resolver.register(MailboxResolver.type, MailboxResolver)
-  }
 }
 
 export class EmailAddressResolver extends JsonMailResolver<CanonicalEmailAddress> {
   static readonly type = 'extensions.mail.email_address.v1'
-  static readonly previewRenderer = markRaw(ContentMailFactPreview)
-  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   readonly schema = CanonicalEmailAddressSchema
-
-  static {
-    Resolver.register(EmailAddressResolver.type, EmailAddressResolver)
-  }
 }
 
 export class MailFlagResolver extends JsonMailResolver<CanonicalMailFlag> {
   static readonly type = 'extensions.mail.flag.v1'
-  static readonly previewRenderer = markRaw(ContentMailFactPreview)
-  static readonly solvedContentRenderer = markRaw(ContentMailFact)
   readonly schema = CanonicalMailFlagSchema
-
-  static {
-    Resolver.register(MailFlagResolver.type, MailFlagResolver)
-  }
 }
 
 export class MailMimePartResolver extends Resolver<string, SolvedMimePart> {
   static readonly type = 'extensions.mail.mime_part.v1'
   static readonly previewRenderer = markRaw(ContentMimePartPreview)
   static readonly solvedContentRenderer = markRaw(ContentMimePart)
-
-  static {
-    Resolver.register(MailMimePartResolver.type, MailMimePartResolver)
-  }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedMimePart> {
     const root = CanonicalMimePartSchema.parse(parseJson(await this.getRawContent(options)))

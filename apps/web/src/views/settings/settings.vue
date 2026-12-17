@@ -23,6 +23,7 @@ import { setLocale, SUPPORT_LOCALES, LOCALE_NAMES, type SupportLocale } from '@/
 import i18n from '@/locales'
 import {
   adoptWebPeerRuntime,
+  hasConnectedConfig,
   prepareWebPeerConfigurationChange,
   webPeerConnectionState,
   startConfiguredWebPeerRuntime,
@@ -77,11 +78,6 @@ const feedback = ref<{
   error: boolean
   message: string
 } | null>(null)
-const hasConnectedConfig = computed(
-  () =>
-    Boolean(configStore.metaConfig.INKCRE_PGREST_URL) &&
-    Boolean(configStore.metaConfig.INKCRE_JWT_SECRET)
-)
 const formBusy = computed(() => pendingAction.value !== null)
 const readinessTimeoutInput = computed({
   get: () => String(metaFormConfig.peer_readiness_timeout_seconds),

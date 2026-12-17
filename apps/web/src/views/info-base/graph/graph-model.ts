@@ -1,14 +1,14 @@
 import { MarkerType, type Edge, type Node } from '@vue-flow/core'
 import type { Block, Relation, Resolver } from '@inkcre/core'
 
-export interface BlockNodeData {
+export type BlockPreview =
+  | { previewStatus: 'loading' | 'error' }
+  | { previewStatus: 'success'; resolver: Resolver; solvedContent: unknown }
+
+export type BlockNodeData = BlockPreview & {
   block: Block
-  resolver: Resolver | null
-  solvedContent: unknown
-  previewStatus: 'loading' | 'success' | 'error'
   focal: boolean
   muted: boolean
-  focusing?: boolean
 }
 
 export interface RelationEdgeData {
@@ -22,36 +22,23 @@ export type BlockNode = Node<BlockNodeData, Record<string, never>, 'block'> & {
 }
 export type RelationEdge = Edge<RelationEdgeData> & { data: RelationEdgeData }
 
-export function blockNode(
-  block: Block,
-  options: { focal: boolean; muted: boolean; position?: { x: number; y: number } }
-): BlockNode {
+export function blockNode(block: Block, position = { x: 0, y: 0 }): BlockNode {
   return {
     id: String(block.id),
     type: 'block',
-    position: options.position ?? { x: 0, y: 0 },
+    position,
     draggable: true,
-    data: {
-      block,
-      resolver: null,
-      solvedContent: null,
-      previewStatus: 'loading',
-      focal: options.focal,
-      muted: options.muted,
-    },
+    data: { block, previewStatus: 'loading', focal: false, muted: false },
   }
 }
 
-export function relationEdge(
-  relation: Relation,
-  options: { focal: boolean; muted: boolean }
-): RelationEdge {
+export function relationEdge(relation: Relation): RelationEdge {
   return {
     id: String(relation.id),
     type: 'relation',
     source: String(relation.from_),
     target: String(relation.to_),
     markerEnd: MarkerType.ArrowClosed,
-    data: { relation, ...options },
+    data: { relation, focal: false, muted: false },
   }
 }

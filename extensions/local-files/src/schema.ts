@@ -47,10 +47,7 @@ export const fileMetadata = z.strictObject({
   issue: z.string().optional(),
 })
 
-export type SolvedFile = {
-  metadata: z.infer<typeof fileMetadata>
-  text: string | null
-  bodyID: number | null
-  content: string | null
-  format: 'text' | 'html' | 'markdown' | null
-}
+export type SolvedFile = { metadata: z.infer<typeof fileMetadata> } & (
+  | { format: null; bodyID: null; content: null; text: null }
+  | { format: 'text' | 'html' | 'markdown'; bodyID: number; content: string; text: string | null }
+)

@@ -3,21 +3,23 @@ import { discourseHTML } from './discourse'
 
 export function extractPage(html: string, url: string, structuredData: readonly string[] = []) {
   const document = new DOMParser().parseFromString(html, 'text/html')
+  const page = new URL(url)
   const title = document.title
   const canonical = document.querySelector('link[rel="canonical"]')?.getAttribute('href')
   const embedded = [...document.querySelectorAll('script[type="application/ld+json"]')].map(
-    (element) => element.textContent ?? ''
+    (element) => element.textContent
   )
   for (const element of document.querySelectorAll(
     'script,style,noscript,template,form,input:not([type="checkbox"]),textarea,select,button,[contenteditable]:not([contenteditable="false" i])'
   ))
     element.remove()
+  const attributes = ['href', 'src', 'poster']
   for (const element of document.querySelectorAll('[href],[src],[poster]')) {
-    for (const attr of ['href', 'src', 'poster']) {
+    for (const attr of attributes) {
       const value = element.getAttribute(attr)
       if (!value || value.startsWith('#')) continue
       try {
-        const target = new URL(value, url)
+        const target = new URL(value, page)
         if (['http:', 'https:'].includes(target.protocol)) element.setAttribute(attr, target.href)
         else element.removeAttribute(attr)
       } catch {
@@ -25,10 +27,47 @@ export function extractPage(html: string, url: string, structuredData: readonly 
       }
     }
   }
-  const host = new URL(url).hostname
-  let body: string | null | undefined = discourseHTML(document)
+  const content =
+    discourseHTML(document) ??
+    siteHTML(document, page, [...structuredData, ...embedded]) ??
+    new Readability(document.cloneNode(true) as Document).parse()?.content
+  const body = content?.trim() ? content : document.body.innerHTML
+  const check = new DOMParser().parseFromString(body, 'text/html')
+  const targets = new Set(
+    [...check.querySelectorAll('[href],[src],[poster]')].flatMap((element) =>
+      attributes.map((attr) => element.getAttribute(attr))
+    )
+  )
+  for (const media of document.querySelectorAll('video,audio')) {
+    const urls = [media, ...media.querySelectorAll('source,track')].flatMap((element) => [
+      element.getAttribute('src'),
+      element.getAttribute('poster'),
+    ])
+    if (urls.some((url) => url && !targets.has(url))) {
+      check.body.append(media.cloneNode(true))
+      for (const url of urls) targets.add(url)
+    }
+  }
+  if (!check.body.textContent.trim()) throw new Error('未取得可读正文，需要打开原页补采。')
+  if (/sign\s?in|log\s?in|登录|验证码|captcha/i.test(title) && check.body.textContent.length < 2000)
+    throw new Error('该页可能需要登录或交互，请在浏览器中打开后保存。')
+  let canonicalURL: string | undefined
+  if (canonical) {
+    try {
+      canonicalURL = new URL(canonical, page).href
+    } catch {}
+  }
+  return { html: check.body.innerHTML, title, canonical: canonicalURL }
+}
+
+function siteHTML(
+  document: Document,
+  { hostname: host, pathname: path }: URL,
+  data: readonly string[]
+) {
   const fragment = document.createElement('section')
-  if (!body && host === 'github.com') {
+  let requiresContent = false
+  if (host === 'github.com') {
     const objects = document.querySelectorAll('[data-testid="issue-body"], .react-issue-comment')
     if (objects.length) {
       const state = document.querySelector('[data-testid="header-state"]')
@@ -39,8 +78,7 @@ export function extractPage(html: string, url: string, structuredData: readonly 
         if (!object.parentElement?.closest('.markdown-body'))
           fragment.append(object.cloneNode(true))
       }
-  }
-  if (!body && host === 'chatgpt.com') {
+  } else if (host === 'chatgpt.com') {
     for (const message of document.querySelectorAll(
       '[data-message-id][data-message-author-role]'
     )) {
@@ -51,55 +89,21 @@ export function extractPage(html: string, url: string, structuredData: readonly 
       article.append(author, message.cloneNode(true))
       fragment.append(article)
     }
-  }
-  if (!body && (host === 'notion.site' || host.endsWith('.notion.site'))) {
+    requiresContent = path.startsWith('/share/')
+  } else if (host === 'notion.site' || host.endsWith('.notion.site')) {
+    requiresContent = true
     const content = document.querySelector('main.notion-frame')
     if (content) fragment.append(content.cloneNode(true))
-  }
-  if (!body && fragment.textContent?.trim()) body = fragment.innerHTML
-  if (!body && host === 'bsky.app') {
+  } else if (host === 'bsky.app') {
     const main = document.querySelector('main, [role="main"]')
-    if (main?.querySelector('a[href*="/post/"]')) body = main.outerHTML
-    else body = blueskyHTML(document, [...structuredData, ...embedded])
+    if (main?.querySelector('a[href*="/post/"]')) return main.outerHTML
+    const body = blueskyHTML(document, data)
+    if (body) return body
+    requiresContent = path.startsWith('/profile/')
   }
-  if (
-    !body &&
-    ((host === 'chatgpt.com' && new URL(url).pathname.startsWith('/share/')) ||
-      (host === 'bsky.app' && new URL(url).pathname.startsWith('/profile/')) ||
-      host === 'notion.site' ||
-      host.endsWith('.notion.site'))
-  )
-    throw new Error('未取得已加载正文，需要打开原页补采。')
-  if (!body) body = new Readability(document.cloneNode(true) as Document).parse()?.content
-  if (!body?.trim()) body = document.body.innerHTML
-  const check = new DOMParser().parseFromString(body, 'text/html')
-  const targets = new Set(
-    [...check.querySelectorAll('[href],[src],[poster]')].flatMap((element) =>
-      ['href', 'src', 'poster'].map((name) => element.getAttribute(name)).filter(Boolean)
-    )
-  )
-  for (const media of document.querySelectorAll('video,audio')) {
-    const resources = [media, ...media.querySelectorAll('source,track')]
-    const urls = resources.flatMap((element) =>
-      ['src', 'poster']
-        .map((name) => element.getAttribute(name))
-        .filter((value): value is string => !!value)
-    )
-    if (urls.some((url) => !targets.has(url))) {
-      check.body.append(media.cloneNode(true))
-      for (const url of urls) targets.add(url)
-    }
-  }
-  if (!check.body.textContent?.trim()) throw new Error('未取得可读正文，需要打开原页补采。')
-  if (/sign\s?in|log\s?in|登录|验证码|captcha/i.test(title) && check.body.textContent.length < 2000)
-    throw new Error('该页可能需要登录或交互，请在浏览器中打开后保存。')
-  let canonicalURL: string | undefined
-  if (canonical) {
-    try {
-      canonicalURL = new URL(canonical, url).href
-    } catch {}
-  }
-  return { html: check.body.innerHTML, title, canonical: canonicalURL }
+  if (fragment.textContent.trim()) return fragment.innerHTML
+  if (requiresContent) throw new Error('未取得已加载正文，需要打开原页补采。')
+  return null
 }
 
 function blueskyHTML(document: Document, data: readonly string[]): string | null {

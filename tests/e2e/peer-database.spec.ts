@@ -804,25 +804,37 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const peerIds = [crypto.randomUUID(), crypto.randomUUID()]
   const browserId = '00000000-0000-4000-8000-000000000001'
-  await page.route(
-    '**/v2/extensions/e2e/handoff/distributions/module_federation/releases/1.0.0',
-    (route) =>
-      route.fulfill({
-        headers: { 'Access-Control-Allow-Origin': '*' },
-        json: {
-          name: extensionName,
-          nickname: 'Handoff check',
-          version: '1.0.0',
-          distribution: 'module_federation',
-          state: 'published',
-          python: null,
-          module_federation: {
-            host_sdk: '@inkcre/core',
-            host_sdk_version: '>=0.2.0 <1.0.0',
-            manifest_url: '/extensions/e2e/handoff/1.0.0/module-federation/mf-manifest.json',
-          },
-        },
-      })
+  const release = (version: string, range = '>=0.2.0, <1.0.0') => ({
+    name: extensionName,
+    nickname: 'Handoff check',
+    version,
+    distribution: 'module_federation',
+    state: 'published',
+    python: null,
+    module_federation: {
+      host_sdk: '@inkcre/core',
+      host_sdk_version: range,
+      manifest_url: `/extensions/e2e/handoff/${version}/module-federation/mf-manifest.json`,
+    },
+  })
+  const catalog = '**/v2/extensions/e2e/handoff/distributions/module_federation'
+  const releases = [
+    release('1.0.0'),
+    release('2.0.0'),
+    release('2.1.0-beta.1'),
+    release('3.0.0', '>=99.0.0'),
+  ]
+  await page.route(catalog + '/releases/1.0.0', (route) =>
+    route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: releases[0],
+    })
+  )
+  await page.route(catalog, (route) =>
+    route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { name: extensionName, nickname: 'Handoff check', releases },
+    })
   )
   const readPins = async () => {
     const response = await fetch(`${endpoint}&select=installations`, { headers })
@@ -831,10 +843,22 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     return body[0]?.installations ?? {}
   }
   try {
+    await page.route(
+      /\/peers\?select=\*&order=name\.asc$/,
+      async (route) => {
+        await expect(page).toHaveTitle(/Handoff check v1\.0\.0/)
+        const response = await route.fetch()
+        const peers: { id: string; name: string }[] = await response.json()
+        for (const peer of peers) if (peer.id === browserId) peer.name = 'Delayed browser'
+        await route.fulfill({ response, json: peers })
+      },
+      { times: 1 }
+    )
     await page.goto(
       '/extensions?install=e2e%2Fhandoff&distribution=module_federation&version=1.0.0'
     )
     await expect(page.getByRole('heading', { name: 'Handoff check' })).toBeVisible()
+    await expect(page.getByText('Delayed browser', { exact: true })).toBeVisible()
     expect(await readPins()).toEqual({})
     await page.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(page).toHaveURL(/\/extensions$/)
@@ -847,6 +871,16 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
         source_repository: null,
       },
     })
+    await page.getByRole('button', { name: 'Change Version', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Change Exact Extension Version' })
+    const version = picker.getByRole('combobox', { name: 'Version' })
+    await expect(version).toHaveText('1.0.0')
+    await version.click()
+    await expect(page.getByText('3.0.0', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('2.1.0-beta.1', { exact: true })).toBeVisible()
+    await page.getByText('2.0.0 (recommended)', { exact: true }).click()
+    await picker.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect((await readPins())[browserId].version).toBe('1.0.0')
     const seeded = await fetch(endpoint, {
       method: 'PATCH',
       headers,
@@ -881,7 +915,7 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
           distribution: 'python',
           version: index ? '2.0.0' : '1.0.0',
           enabled: false,
-          config_schema: null,
+          config_schema: { type: 'object', properties: { mailbox: { type: 'string' } } },
           source_repository: null,
         },
         null
@@ -890,9 +924,15 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       expect(await pin.json()).toMatchObject({ distribution: 'python', enabled: false })
     }
     await page.reload()
-    const first = page
-      .getByRole('article', { name: 'Handoff check' })
-      .getByRole('region', { name: 'E2E Peer 1' })
+    const card = page.getByRole('article', { name: 'Handoff check' })
+    await card.getByRole('button', { name: 'Edit Config' }).click()
+    const config = page.getByRole('dialog', { name: 'Edit Extension Configuration' })
+    await config.getByRole('combobox', { name: 'Configuration form' }).click()
+    await page.getByRole('option', { name: 'E2E Peer 1 · Python 1.0.0' }).click()
+    await expect(config.getByRole('textbox', { name: /mailbox/i })).toHaveValue('preserved')
+    await config.getByRole('button', { name: 'Save' }).click()
+    await expect(config).toBeHidden()
+    const first = card.getByRole('region', { name: 'E2E Peer 1' })
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
     expect((await readPins())[peerIds[1]]).toMatchObject({
@@ -1395,6 +1435,12 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await expect(editor).toHaveAttribute('aria-invalid', 'true')
     await editor.fill('{"limit":2}')
     await expect(save).toBeEnabled()
+    await dialog.getByRole('tab', { name: 'Form' }).click()
+    await expect(dialog.getByRole('textbox', { name: 'Limit' })).toHaveValue('2')
+    await expect(save).toBeEnabled()
+    await dialog.getByRole('tab', { name: 'JSON' }).click()
+    await expect(editor).toHaveText('{"limit":2}')
+    await expect(save).toBeEnabled()
 
     let releaseRequest!: () => void
     const pending = new Promise<void>((resolve) => {
@@ -1806,12 +1852,12 @@ test('semantic search opens existing content and preserves its mode', async ({ p
     await expect(page.getByRole('combobox', { name: 'Search mode' })).toHaveText('Semantic')
     await page.getByRole('button', { name: new RegExp(`block:${blocks[0].id}`) }).click()
     await page.getByRole('button', { name: 'View content', exact: true }).click()
-    await expect(
-      page.locator('.solved-content-popup').getByText(content, { exact: true })
-    ).toBeVisible()
+    const dialog = page.getByRole('dialog', { name: 'Content', exact: true })
+    await expect(dialog.getByText(content, { exact: true })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('q')).toBe('remembered meaning')
     expect(new URL(page.url()).searchParams.get('mode')).toBe('semantic')
-    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toBeHidden()
     fail = true
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(
@@ -2068,7 +2114,7 @@ test('Job preserves readable errors and logs and distinguishes failed and missin
   }
 })
 
-test('Source titles follow saved names across navigation and refresh', async ({ page }) => {
+test('Source titles and edited configuration survive navigation and refresh', async ({ page }) => {
   const authorization = `Bearer ${await token()}`
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const type = `e2e.title.${crypto.randomUUID()}`
@@ -2080,7 +2126,7 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     body: JSON.stringify({
       id: type,
       description: 'Source title regression',
-      config_schema: { type: 'object', properties: {} },
+      config_schema: { type: 'object', properties: { limit: { type: 'integer' } } },
       collect_config_schema: { type: 'object', properties: {} },
     }),
   })
@@ -2101,6 +2147,14 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
     await page.getByLabel('Nickname', { exact: true }).fill(savedName)
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await page.locator('.cm-content').fill('{"limit":42}')
+    await page.getByRole('tab', { name: 'Schedules' }).click()
+    await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Schedules')
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
+    await page.getByRole('tab', { name: 'Form', exact: true }).click()
     const save = page.getByRole('button', { name: 'Save', exact: true })
     await expect(save).toBeEnabled()
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
@@ -2116,6 +2170,8 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     await expect(page).toHaveTitle(`${savedName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
     await expect(page.getByLabel('Nickname', { exact: true })).toHaveValue(savedName)
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
   } finally {
     if (sourceId !== undefined) {
       const removedSource = await fetch(`${postgrestUrl}sources?id=eq.${sourceId}`, {

@@ -1,8 +1,4 @@
-import { z } from 'zod'
-
-function strictObject<T extends z.ZodRawShape>(shape: T) {
-  return z.strictObject(shape)
-}
+import { strictObject, z } from 'zod'
 
 const count = z.number().int().nonnegative()
 
@@ -10,15 +6,12 @@ export const IdSchema = z.string().regex(/^[1-9]\d*$/)
 export type Id = z.infer<typeof IdSchema>
 
 export const InstantSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/)
-export type Instant = z.infer<typeof InstantSchema>
 
 export const RangeSchema = z
   .tuple([count, count])
   .refine(([start, end]) => end >= start, 'range end before start')
-export type Range = z.infer<typeof RangeSchema>
 
 export const RectSchema = z.tuple([count, count, count, count])
-export type Rect = z.infer<typeof RectSchema>
 
 export const EntitySchema = z.discriminatedUnion('type', [
   strictObject({ type: z.literal('url'), range: RangeSchema, expanded: z.string() }),
@@ -38,7 +31,6 @@ export const TextStyleSchema = strictObject({
   range: RangeSchema,
   styles: z.array(z.string()).min(1),
 })
-export type TextStyle = z.infer<typeof TextStyleSchema>
 
 export const RichTextSchema = strictObject({
   text: z.string(),
@@ -48,23 +40,16 @@ export const RichTextSchema = strictObject({
 })
 export type RichText = z.infer<typeof RichTextSchema>
 
-export const UserCountsSchema = strictObject({
-  followers: count.optional(),
-  following: count.optional(),
-  posts: count.optional(),
-  mediaPosts: count.optional(),
-  likes: count.optional(),
-})
-export type UserCounts = z.infer<typeof UserCountsSchema>
-
-export const UserCountsObservedAtSchema = strictObject({
-  followers: z.iso.datetime().optional(),
-  following: z.iso.datetime().optional(),
-  posts: z.iso.datetime().optional(),
-  mediaPosts: z.iso.datetime().optional(),
-  likes: z.iso.datetime().optional(),
-})
-export type UserCountsObservedAt = z.infer<typeof UserCountsObservedAtSchema>
+const userCounters = <T extends z.ZodType>(value: T) =>
+  strictObject({
+    followers: value.optional(),
+    following: value.optional(),
+    posts: value.optional(),
+    mediaPosts: value.optional(),
+    likes: value.optional(),
+  })
+export const UserCountsSchema = userCounters(count)
+export const UserCountsObservedAtSchema = userCounters(z.iso.datetime())
 
 export const AffiliationSchema = strictObject({
   name: z.string(),
@@ -73,7 +58,6 @@ export const AffiliationSchema = strictObject({
   kind: z.string().optional(),
   ownerId: IdSchema.optional(),
 })
-export type Affiliation = z.infer<typeof AffiliationSchema>
 
 export const UserSchema = strictObject({
   id: IdSchema,
@@ -111,7 +95,6 @@ export const VideoVariantSchema = strictObject({
   type: z.string(),
   bitrate: count.optional(),
 })
-export type VideoVariant = z.infer<typeof VideoVariantSchema>
 
 export const MediaSchema = strictObject({
   id: IdSchema,
@@ -146,7 +129,6 @@ export const PollSchema = strictObject({
   final: z.boolean().optional(),
   updatedAt: InstantSchema.optional(),
 })
-export type Poll = z.infer<typeof PollSchema>
 
 export const CardSchema = strictObject({
   type: z.string(),
@@ -208,29 +190,20 @@ export const PlaceSchema = strictObject({
   type: z.string().optional(),
   bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
 })
-export type Place = z.infer<typeof PlaceSchema>
 
 export const TombstoneSchema = z.string().min(1)
 
-export const PostCountsSchema = strictObject({
-  replies: count.optional(),
-  reposts: count.optional(),
-  quotes: count.optional(),
-  likes: count.optional(),
-  bookmarks: count.optional(),
-  views: count.optional(),
-})
-export type PostCounts = z.infer<typeof PostCountsSchema>
-
-export const PostCountsObservedAtSchema = strictObject({
-  replies: z.iso.datetime().optional(),
-  reposts: z.iso.datetime().optional(),
-  quotes: z.iso.datetime().optional(),
-  likes: z.iso.datetime().optional(),
-  bookmarks: z.iso.datetime().optional(),
-  views: z.iso.datetime().optional(),
-})
-export type PostCountsObservedAt = z.infer<typeof PostCountsObservedAtSchema>
+const postCounters = <T extends z.ZodType>(value: T) =>
+  strictObject({
+    replies: value.optional(),
+    reposts: value.optional(),
+    quotes: value.optional(),
+    likes: value.optional(),
+    bookmarks: value.optional(),
+    views: value.optional(),
+  })
+export const PostCountsSchema = postCounters(count)
+export const PostCountsObservedAtSchema = postCounters(z.iso.datetime())
 
 export const PostSchema = strictObject({
   id: IdSchema,
@@ -284,22 +257,8 @@ export const PostSchema = strictObject({
 })
 export type Post = z.infer<typeof PostSchema>
 
-export const TweetSchema = z.object({
-  id: z.number(),
-  user_id: z.string().nullable().optional(),
-  conversation_id: z.number().nullable().optional(),
-  quote: z.number().nullable().optional(),
-  text: z.string(),
-  attachments: z.array(z.string()).optional(),
-  links: z.array(z.string()).optional(),
-})
-export type Tweet = z.infer<typeof TweetSchema>
-export const RELATION_ATTACHMENT_PHOTO = 'attachment:photo'
-export const RELATION_ATTACHMENT_VIDEO = 'attachment:video'
-export const RELATION_ENTITIES_URL = 'entities:url'
-
-const REFERENCE_SCHEMA = 'extensions.twitter.reference.v1'
-const ReferenceBaseSchema = { schema: z.literal(REFERENCE_SCHEMA) }
+export const referenceSchema = 'extensions.twitter.reference.v1'
+const ReferenceBaseSchema = { schema: z.literal(referenceSchema) }
 export const PostReferenceSchema = z.discriminatedUnion('type', [
   strictObject({ ...ReferenceBaseSchema, type: z.literal('author') }),
   strictObject({
@@ -312,6 +271,15 @@ export const PostReferenceSchema = z.discriminatedUnion('type', [
   strictObject({ ...ReferenceBaseSchema, type: z.literal('repost') }),
 ])
 export type PostReference = z.infer<typeof PostReferenceSchema>
+
+export function parseStored<T>(value: string | undefined, schema: z.ZodType<T>): T | null {
+  if (!value) return null
+  try {
+    return schema.parse(JSON.parse(value))
+  } catch {
+    return null
+  }
+}
 
 export const PostRecordSchema = z.union([strictObject({ id: IdSchema }), PostSchema])
 export const UserRecordSchema = z.union([strictObject({ id: IdSchema }), UserSchema])

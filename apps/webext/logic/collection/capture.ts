@@ -1,6 +1,6 @@
 import {
   MaterialMetadataSchema,
-  MaterialPartSchema,
+  MaterialPartsSchema,
   contentPart,
   MATERIAL_BYTE_LIMIT,
 } from './schema'
@@ -9,7 +9,7 @@ import { extractPage } from './extract'
 
 export const PageCaptureSchema = z.object({
   material: MaterialMetadataSchema,
-  parts: z.array(MaterialPartSchema).min(1).max(3),
+  parts: MaterialPartsSchema,
 })
 export type PageCapture = z.infer<typeof PageCaptureSchema>
 
@@ -110,7 +110,7 @@ export function capturePage(selectionOnly: boolean): PageCapture {
     return clone
   }
   const structured = [...document.querySelectorAll('script[type="application/ld+json"]')]
-    .map((element) => element.textContent ?? '')
+    .map((element) => element.textContent)
     .filter((value) => value.length <= 32_768)
     .slice(0, 8)
   let parts

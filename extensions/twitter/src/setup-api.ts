@@ -1,12 +1,9 @@
-import corePackage from '../../../packages/core/package.json'
+import { pythonPeers, selectPythonRelease } from '@inkcre/ext-dev-utils/python-setup'
 import {
-  RegistryReleaseReader,
-  sortPublishedReleases,
+  listAdvertisedExtensionManagementPeers,
   manageExtensionOnPeer,
-  readExtensionPeerStatus,
 } from '@inkcre/extension-runtime-web'
 import {
-  configStore,
   ExtensionParticipationModel,
   ExtensionRegistryOriginResolver,
   Cron,
@@ -23,11 +20,9 @@ import {
   type ExtensionRuntimeStatus,
   type JsonValue,
 } from '@inkcre/core'
-import * as core from '@inkcre/core'
 import { z } from 'zod'
 
 const EXTENSION_NAME = 'inkcre/twitter'
-const EXTENSION_MANAGEMENT_CAPABILITY = 'core.extension.management.v2'
 const TWITTER_SETUP_STATUS_CAPABILITY = 'inkcre.twitter.setup.status.v1'
 const TWITTER_OAUTH_APP_CONFIGURE_CAPABILITY = 'inkcre.twitter.oauth-app.configure.v1'
 const TWITTER_OAUTH_BEGIN_CAPABILITY = 'inkcre.twitter.oauth.begin.v1'
@@ -106,30 +101,21 @@ export async function discoverCoreCandidates(signal?: AbortSignal): Promise<Core
   signal?.throwIfAborted()
   const [extension, peers, participations] = await Promise.all([
     ExtensionModel.get(EXTENSION_NAME),
-    PeerManager.listLive(),
+    listAdvertisedExtensionManagementPeers(),
     ExtensionParticipationModel.list(),
   ])
   signal?.throwIfAborted()
   if (!extension) return []
-  const candidates = await Promise.all(
-    peers
-      .filter((peer) => advertises(peer, EXTENSION_MANAGEMENT_CAPABILITY))
-      .map(async (peer) => ({
-        peer,
-        status: await readExtensionPeerStatus(peer.id, EXTENSION_NAME),
-      }))
-  )
+  const candidates = await pythonPeers(peers, EXTENSION_NAME)
   signal?.throwIfAborted()
-  return candidates
-    .filter(({ status }) => status.supported_distributions.includes('python'))
-    .map(({ peer }) => ({
-      peer,
-      extension,
-      enabled: participations.some(
-        (row) => row.name === EXTENSION_NAME && row.peer_id === peer.id && row.enabled
-      ),
-      setupAvailable: advertises(peer, TWITTER_SETUP_STATUS_CAPABILITY),
-    }))
+  return candidates.map((peer) => ({
+    peer,
+    extension,
+    enabled: participations.some(
+      (row) => row.name === EXTENSION_NAME && row.peer_id === peer.id && row.enabled
+    ),
+    setupAvailable: advertises(peer, TWITTER_SETUP_STATUS_CAPABILITY),
+  }))
 }
 
 export class TwitterSetupAPI {
@@ -137,43 +123,19 @@ export class TwitterSetupAPI {
 
   async enableCore(signal?: AbortSignal): Promise<ExtensionRuntimeStatus> {
     const existing = await ExtensionParticipationModel.get(this.peer.id, EXTENSION_NAME)
-    if (!existing) await this.selectCore()
+    if (!existing) {
+      await selectPythonRelease(
+        this.peer.id,
+        EXTENSION_NAME,
+        () => {
+          const config = PeerConfigSchema.parse(this.peer.config)
+          return new ExtensionRegistryOriginResolver(() => config.extension_registry_url).resolve()
+        },
+        'Twitter has no published Python distribution.'
+      )
+    }
     signal?.throwIfAborted()
     return manageExtensionOnPeer(this.peer.id, { action: 'enable', extension: EXTENSION_NAME })
-  }
-
-  private async selectCore(): Promise<void> {
-    const release = await core.getGitHubPythonSetupRelease?.(
-      EXTENSION_NAME,
-      configStore.metaConfig.INKCRE_PEER_ID
-    )
-    if (release) {
-      await manageExtensionOnPeer(this.peer.id, {
-        action: 'select',
-        extension: EXTENSION_NAME,
-        distribution: 'python',
-        version: release.version,
-        source_repository: release.repository,
-      })
-    } else {
-      const peerConfig = PeerConfigSchema.parse(this.peer.config)
-      const origin = await new ExtensionRegistryOriginResolver(
-        () => peerConfig.extension_registry_url
-      ).resolve()
-      const reader = new RegistryReleaseReader({
-        registryOrigin: origin,
-        hostSdk: { name: '@inkcre/core', version: corePackage.version },
-      })
-      const catalog = await reader.getExtension(EXTENSION_NAME, 'python')
-      const release = sortPublishedReleases(catalog.releases ?? [])[0]
-      if (!release) throw new Error('Twitter has no published Python distribution.')
-      await manageExtensionOnPeer(this.peer.id, {
-        action: 'select',
-        extension: EXTENSION_NAME,
-        distribution: 'python',
-        version: release.version,
-      })
-    }
   }
 
   status(signal?: AbortSignal): Promise<TwitterSetupStatus> {

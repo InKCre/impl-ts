@@ -56,13 +56,13 @@
       outline-offset: -2px;
     }
 
-    &--active {
+    &[aria-current='page'] {
       color: sys-var(color, text, strong);
       font-weight: 500;
       border-color: sys-var(color, border, strong);
     }
 
-    &--disabled {
+    &[aria-disabled='true'] {
       color: sys-var(color, text, subtle);
       cursor: not-allowed;
 

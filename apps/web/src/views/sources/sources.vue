@@ -1,18 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue'
+import { nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
 import { useAsyncState } from '@vueuse/core'
 import SourceCard from '@/components/source/sourceCard/sourceCard.vue'
 import CreateSource from '@/components/source/createSource/createSource.vue'
 import { InkSkeleton, InkButton, InkPlaceholder } from '@inkcre/ui-web'
-import { Source, configStore } from '@inkcre/core'
+import { Source } from '@inkcre/core'
+import { hasConnectedConfig as connected } from '@/core'
 
 const { t } = useI18n()
 const route = useRoute()
-const connected = computed(
-  () => !!configStore.metaConfig.INKCRE_PGREST_URL && !!configStore.metaConfig.INKCRE_JWT_SECRET
-)
 const {
   state: sources,
   execute: refetchSources,

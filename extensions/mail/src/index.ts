@@ -1,4 +1,4 @@
-import { Resolver, type ExtensionModule } from '@inkcre/core'
+import { resolverLifecycle } from '@inkcre/ext-dev-utils/resolvers'
 import {
   EmailResolver,
   MailboxResolver,
@@ -10,7 +10,7 @@ import {
   NewsletterTextResolver,
 } from './resolver'
 
-const resolvers = [
+export default resolverLifecycle(
   EmailResolver,
   MailboxResolver,
   EmailAddressResolver,
@@ -18,18 +18,5 @@ const resolvers = [
   MailMimePartResolver,
   MailingListResolver,
   NewsletterHtmlResolver,
-  NewsletterTextResolver,
-]
-
-const Extension: ExtensionModule = {
-  async initialize() {
-    for (const resolver of resolvers) Resolver.register(resolver.type, resolver)
-  },
-  async activate() {},
-  async deactivate() {},
-  async dispose() {
-    for (const resolver of resolvers) Resolver.unregister(resolver.type, resolver)
-  },
-}
-
-export default Extension
+  NewsletterTextResolver
+)

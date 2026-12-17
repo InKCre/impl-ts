@@ -1,5 +1,5 @@
 import { browser } from 'wxt/browser'
-import { idbResult, transaction } from './store'
+import { idbResult, transaction, readLocal } from './store'
 
 const protectedKeys = [
   'inkcre_app_config',
@@ -14,25 +14,19 @@ function assertExtensionOrigin() {
 }
 export async function readLegacyValue(key: (typeof protectedKeys)[number]): Promise<unknown> {
   assertExtensionOrigin()
-  const existing = await transaction(['legacy'], 'readonly', (tx) =>
-    idbResult(tx.objectStore('legacy').get(key))
-  )
-  if (existing !== undefined) return existing
-  const previous = (await browser.storage.local.get(key))[key]
-  if (previous === undefined) return null
-  const value = await transaction(['legacy'], 'readwrite', async (tx) => {
-    const current = await idbResult(tx.objectStore('legacy').get(key))
-    if (current !== undefined) return current
-    await idbResult(tx.objectStore('legacy').put(previous, key))
-    return previous
-  })
-  await browser.storage.local.remove(key)
-  return value
+  return (await readLocal('legacy', key)) ?? null
 }
 export async function migrateLegacyStorage() {
   assertExtensionOrigin()
-  for (const key of protectedKeys) {
-    await readLegacyValue(key)
-    await browser.storage.local.remove(key)
-  }
+  const snapshot = await browser.storage.local.get([...protectedKeys])
+  const keys = protectedKeys.filter((key) => Object.hasOwn(snapshot, key))
+  if (!keys.length) return
+  await transaction(['legacy'], 'readwrite', async (tx) => {
+    const store = tx.objectStore('legacy')
+    for (const key of keys) {
+      if ((await idbResult(store.get(key))) === undefined)
+        await idbResult(store.put(snapshot[key], key))
+    }
+  })
+  await browser.storage.local.remove(keys)
 }
