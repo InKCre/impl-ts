@@ -150,17 +150,14 @@ for (const legacyExport of ['httpAdapter', 'envAdapter', 'createEnvAdapter']) {
   }
 }
 
-const localTargets = svcConfig.dev?.targets
-if (!localTargets) {
-  errors.push('svc.json must declare development targets')
+const localTargets = svcConfig.dev?.resources
+if (svcConfig.schema_version !== 5 || !localTargets) {
+  errors.push('svc.json must declare schema 5 development resources')
 } else {
   const expectedTargets = {
     database: {
-      probe: ['node', 'scripts/probe-database.mjs', '${dev.instance}'],
+      probe: ['node', 'scripts/probe-database.mjs', '${dev.instance}', '--svc'],
       command: ['node', 'scripts/database-runtime.mjs', 'ensure', '${dev.instance}'],
-      environment: {
-        INKCRE_DATABASE_PROVIDER: 'local',
-      },
     },
     web: {
       probe: ['node', 'scripts/probe-dev.mjs', 'web', '${dev.instance}'],
@@ -185,20 +182,17 @@ if (!localTargets) {
     if (target.scope !== 'worktree') {
       errors.push(`SVC target "${name}" must be worktree-scoped`)
     }
-    if (
-      target.probe?.kind !== 'exec' ||
-      JSON.stringify(target.probe.argv) !== JSON.stringify(expected.probe)
-    ) {
+    const probe = target.observations?.ready?.probe
+    if (probe?.kind !== 'exec' || JSON.stringify(probe.argv) !== JSON.stringify(expected.probe)) {
       errors.push(`SVC target "${name}" must use the identity probe that proves dev.instance`)
     }
-    if (JSON.stringify(target.provision?.argv) !== JSON.stringify(expected.command)) {
-      errors.push(`SVC target "${name}" must provision through scripts/dev.mjs`)
+    const ensure = target.actions?.ensure
+    if (JSON.stringify(ensure?.argv) !== JSON.stringify(expected.command)) {
+      errors.push(`SVC target "${name}" must use its declared start command`)
     }
-    if (
-      expected.environment &&
-      JSON.stringify(target.provision?.env) !== JSON.stringify(expected.environment)
-    ) {
-      errors.push(`SVC target "${name}" must commit only the portable local provider default`)
+    const completion = name === 'database' ? 'exit' : 'ready'
+    if (ensure?.completion !== completion || !ensure?.conditions?.includes('ready')) {
+      errors.push(`SVC target "${name}" must prove its own readiness`)
     }
   }
 }
@@ -248,7 +242,7 @@ for (const required of [
 if (remoteCompose.includes('eval ') || !remoteCompose.includes('"$docker_bin" compose')) {
   errors.push('remote Compose runner must preserve argv without eval or shell command construction')
 }
-const committedDatabaseEnvironment = svcConfig.dev.targets.database.provision.env
+const committedDatabaseEnvironment = localTargets?.database?.actions?.ensure?.env
 if (
   committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_TARGET ||
   committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_DOCKER_BIN ||

@@ -1,3 +1,4 @@
+import { resolveDatabaseProviderSelection, sameDatabaseProvider } from './database-provider.mjs'
 import { inspectRuntimeReadiness, readiness, runtimeState } from './database-runtime-lib.mjs'
 
 const instance = process.argv[2]
@@ -8,9 +9,13 @@ if (!instance) {
 
 let stage = 'descriptor'
 try {
-  const state = await runtimeState(instance)
+  const { provider } = resolveDatabaseProviderSelection({ forSvc: process.argv[3] === '--svc' })
+  const state = await runtimeState(instance, { configuredProvider: provider })
+  if (!sameDatabaseProvider(state.provider, provider)) {
+    throw new Error('The runtime belongs to another database provider; stop that runtime first')
+  }
   stage = 'contract'
-  if (state.provider.kind === 'external') readiness(instance)
+  if (state.provider.kind === 'external') readiness(instance, provider)
   stage = 'transport'
   const checks = await inspectRuntimeReadiness(state, 1500)
   const ready = Object.values(checks).every(Boolean)
