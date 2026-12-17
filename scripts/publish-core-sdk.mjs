@@ -104,6 +104,22 @@ export async function verifyRelease(release, version, expected) {
   return receipt
 }
 
+async function summarizeCandidate({ version, source, runId, state, recovery }) {
+  const summary = process.env.GITHUB_STEP_SUMMARY
+  if (!summary) return
+  const lines = [
+    '## Core SDK 候选',
+    '',
+    `- 版本：${version ?? '以原始运行的 source.json 为准'}`,
+    `- 源提交：${source}`,
+    `- 制品：${state}`,
+    ...(runId ? [`- 原始运行：${runId}`] : []),
+    ...(recovery ? [`- 恢复：${recovery}`] : []),
+    '',
+  ]
+  await appendFile(summary, `${lines.join('\n')}\n`)
+}
+
 async function checkCandidate() {
   const receipt = validateReceipt(await readJson(`${directory}/source.json`))
   assert.equal(receipt.source_revision, process.env.SOURCE_REVISION)
@@ -143,17 +159,38 @@ export async function main(command) {
         '--slurp',
       ])
     )
-    const saved = savedCandidate(
-      pages.flatMap((page) => page.artifacts),
-      recoveryId ? '2' : process.env.GITHUB_RUN_ATTEMPT,
-      Boolean(release?.draft)
-    )
-    if (saved)
-      assert.equal(
-        saved.workflow_run?.head_sha,
-        payloadSource,
-        'Saved SDK artifact belongs to another source'
+    let saved
+    try {
+      saved = savedCandidate(
+        pages.flatMap((page) => page.artifacts),
+        recoveryId ? '2' : process.env.GITHUB_RUN_ATTEMPT,
+        Boolean(release?.draft)
       )
+      if (saved)
+        assert.equal(
+          saved.workflow_run?.head_sha,
+          payloadSource,
+          'Saved SDK artifact belongs to another source'
+        )
+    } catch (error) {
+      await summarizeCandidate({
+        version: recoveryId ? undefined : version,
+        source: payloadSource,
+        runId,
+        state: error.message,
+        recovery:
+          '查找仍有效的原始 main push 制品。没有可核对的原始制品时交由发布负责人选择后续版本。',
+      })
+      throw error
+    }
+    await summarizeCandidate({
+      version: recoveryId ? undefined : version,
+      source: payloadSource,
+      runId,
+      state: saved ? `已保存，artifact ID ${saved.id}` : '等待构建及保存',
+      recovery:
+        '若本次为当前 main 的原始运行且已保存候选，可重跑该运行。main 已前进时，使用 Core SDK release 的 source_sha（当前 main）和 recovery_run_id（原始 main push 运行编号）恢复已保存的字节。',
+    })
     await appendFile(
       process.env.GITHUB_OUTPUT,
       `artifact_id=${saved?.id ?? ''}\nsource_revision=${payloadSource}\npayload_run_id=${runId}\n`
@@ -179,8 +216,23 @@ export async function main(command) {
     return
   }
   const receipt = await checkCandidate()
-  if (command === 'check') return
+  if (command === 'check') {
+    await summarizeCandidate({
+      version: receipt.version,
+      source: receipt.source_revision,
+      state: '已核对本次候选版本、来源与 SHA256',
+    })
+    return
+  }
   assert.equal(command, 'publish')
+  assert.equal(process.env.GITHUB_REF, 'refs/heads/main', 'SDK publication requires protected main')
+  const controller = process.env.CONTROLLER_REVISION
+  assert.match(controller ?? '', /^[0-9a-f]{40}$/)
+  assert.equal(
+    (await api('git/ref/heads/main'))?.object.sha,
+    controller,
+    'SDK controller is no longer current main; recover the original candidate using the current main source_sha'
+  )
   const payloadTag = `core-v${receipt.version}`
   let release = await releaseByTag(payloadTag)
   if (!release) {

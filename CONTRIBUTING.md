@@ -6,7 +6,7 @@
 
 ## 准备环境
 
-每个工作树管理自己的工具环境和运行资源。运行配置按数据读取，凭据保留在当前环境必需的位置。发布来源使用精确可核验的版本。
+在仓根运行 `pnpm install --frozen-lockfile`。开发 Web 或 WebExt 从 `pnpm dev` 或 `pnpm dev:webext` 开始，环境诊断用 `pnpm doctor`。
 
 <a id="public-dependencies"></a>
 
@@ -18,4 +18,4 @@
 
 ## 验证与评审
 
-覆盖受影响的实际浏览器上下文和扩展装配来源。对正式依赖用从候选制品安装的真实消费者验证；用户操作与启动就绪按各自观察。发行提交按受影响的独立交付记录用户可感的变化。
+提交前运行 `pnpm check`。涉及浏览器或数据库的变更运行 `pnpm run ci`，验收指定 Core 源码用 `pnpm test:e2e:core <impl-py worktree>`。发行提交按受影响的独立交付记录用户可感的变化，恢复所需的候选来源与制品信息见发布运行摘要。
