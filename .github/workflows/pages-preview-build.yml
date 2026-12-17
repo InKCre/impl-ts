@@ -1,33 +1,31 @@
 name: Web Pages preview build
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_call:
+    inputs:
+      head_sha:
+        required: true
+        type: string
+      pull_number:
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: pages-preview-build-${{ github.event.pull_request.number }}
+  group: pages-preview-build-${{ inputs.pull_number }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: >-
-      github.event.pull_request.state == 'open' &&
-      github.event.pull_request.base.ref == 'main' &&
-      github.event.pull_request.base.repo.full_name == github.repository &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    permissions:
-      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - name: Checkout the exact pull-request head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.head_sha }}
           path: candidate
           fetch-depth: 0
           persist-credentials: false
@@ -41,16 +39,14 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: candidate/package.json
-          cache: pnpm
-          cache-dependency-path: candidate/pnpm-lock.yaml
+          package-manager-cache: false
 
       - name: Set up Python and PDM
         uses: pdm-project/setup-pdm@544d7237314ee09c256785bd360f6b30add38b37
         with:
           python-version-file: candidate/.python-version
           version: 2.28.0
-          cache: true
-          cache-dependency-path: candidate/pdm.lock
+          cache: false
 
       - name: Install frozen preview toolchains
         working-directory: candidate
@@ -63,11 +59,7 @@ jobs:
       - name: Inspect pending preview versions
         id: preview-versions
         working-directory: candidate
-        run: |
-          # Read the candidate's checked-in Changesets, including a prepared Version PR with no remaining intents.
-          git branch -f main HEAD
-          pnpm exec changeset status --output "$RUNNER_TEMP/preview-versions.json"
-          node -e 'console.log("needed=" + (require(process.argv[1]).releases.length > 0))' "$RUNNER_TEMP/preview-versions.json" >> "$GITHUB_OUTPUT"
+        run: pnpm check:release-plan
 
       - name: Prepare preview versions in the temporary checkout
         if: steps.preview-versions.outputs.needed == 'true'
@@ -83,7 +75,7 @@ jobs:
       - name: Build the same-origin Preview Registry facade
         working-directory: candidate
         env:
-          PREVIEW_ORIGIN: https://preview-client-web-pr-${{ github.event.pull_request.number }}.${{ vars.CLOUDFLARE_PAGES_PROJECT }}.pages.dev
+          PREVIEW_ORIGIN: https://preview-client-web-pr-${{ inputs.pull_number }}.${{ vars.CLOUDFLARE_PAGES_PROJECT }}.pages.dev
         run: |
           pdm run inkcre-ext preview build \
             --inventory .github/preview/extensions.json \
@@ -95,7 +87,7 @@ jobs:
       - name: Upload exact-head static preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: pages-preview-${{ github.event.pull_request.head.sha }}
+          name: pages-preview-${{ inputs.head_sha }}
           path: .pages-preview
           if-no-files-found: error
           include-hidden-files: true

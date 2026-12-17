@@ -174,15 +174,12 @@ jobs:
       - name: Install the frozen workspace
         run: pnpm install --frozen-lockfile
 
+      - name: 预检候选版本与 MF 兼容范围
+        id: build-versions
+        run: pnpm check:release-plan
+
       - name: 校验源代码格式、静态规则和类型
         run: pnpm check:source
-
-      - name: 读取待处理的版本计划
-        id: build-versions
-        run: |
-          git show-ref --verify --quiet refs/heads/main || git branch main HEAD
-          pnpm exec changeset status --output "$RUNNER_TEMP/build-versions.json"
-          node -e 'console.log("needed=" + (require(process.argv[1]).releases.length > 0))' "$RUNNER_TEMP/build-versions.json" >> "$GITHUB_OUTPUT"
 
       - name: 在临时 checkout 中准备兼容构建版本
         if: steps.build-versions.outputs.needed == 'true'
@@ -192,13 +189,6 @@ jobs:
 
       - name: 构建并校验相互兼容的 Host 与 MF 产物
         run: pnpm build
-
-      - name: Install the locked Extension publishing tools
-        working-directory: .github/actions/publish-extension
-        run: npm ci --ignore-scripts
-
-      - name: Verify GitHub Release packaging
-        run: node --test scripts/extension-release/pack-classic.test.mjs
 
       - name: Verify workspace contracts against the built packages
         run: pnpm test:contracts

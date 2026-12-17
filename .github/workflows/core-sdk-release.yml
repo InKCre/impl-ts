@@ -44,6 +44,10 @@ jobs:
           script: |
             const main = await github.rest.git.getRef({ ...context.repo, ref: 'heads/main' })
             if (context.ref !== 'refs/heads/main' || !/^[0-9a-f]{40}$/.test(process.env.SOURCE_REVISION) || main.data.object.sha !== process.env.SOURCE_REVISION) {
+              await core.summary
+                .addHeading('Core SDK 控制器未获准')
+                .addRaw(`请求的源提交：\`${process.env.SOURCE_REVISION?.match(/^[0-9a-f]{40}$/)?.[0] ?? '无效'}\`。当前 main 为 \`${main.data.object.sha}\`。候选尚未验证。恢复已有候选时，使用当前 main 的 source_sha，并填入原始 main push 的 recovery_run_id。`)
+                .write()
               core.setFailed('SDK controller requires the exact current protected-main source.')
             }
       - name: Checkout trusted controller
@@ -122,6 +126,22 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Explain missing or unavailable SDK candidate
+        if: failure()
+        env:
+          ARTIFACT_ID: ${{ needs.identity.outputs.artifact_id }}
+          PAYLOAD_RUN_ID: ${{ needs.identity.outputs.payload_run_id }}
+        run: |
+          {
+            printf '## Core SDK 候选准备失败\n\n'
+            printf -- '- 源提交：%s，原始运行：%s。已选版本见来源摘要。\n' "$SOURCE_REVISION" "$PAYLOAD_RUN_ID"
+            if [[ -n "$ARTIFACT_ID" ]]; then
+              printf -- '- 已选择制品 %s。核对该运行的制品是否仍有效，再恢复原始字节。\n' "$ARTIFACT_ID"
+            else
+              printf -- '- 本次运行未保存候选。修正构建问题后，由发布负责人核对当前 main 和版本再发起。\n'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Publish immutable Core SDK assets
     needs: [identity, candidate]
@@ -153,4 +173,20 @@ jobs:
         env:
           SOURCE_REVISION: ${{ needs.identity.outputs.source_revision }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONTROLLER_REVISION: ${{ inputs.source_sha || github.sha }}
         run: node scripts/publish-core-sdk.mjs publish
+
+      - name: Explain SDK publication recovery
+        if: failure()
+        env:
+          CONTROLLER_REVISION: ${{ inputs.source_sha || github.sha }}
+          PAYLOAD_REVISION: ${{ needs.identity.outputs.source_revision }}
+          PAYLOAD_RUN_ID: ${{ needs.identity.outputs.payload_run_id }}
+          ARTIFACT_ID: ${{ needs.candidate.outputs.artifact_id }}
+        run: |
+          {
+            printf '## Core SDK 发布失败\n\n'
+            printf -- '- 控制器提交：%s\n- 候选源提交：%s\n' "$CONTROLLER_REVISION" "$PAYLOAD_REVISION"
+            printf -- '- 已保存制品：%s，原始运行：%s。版本见候选校验摘要。\n\n' "$ARTIFACT_ID" "$PAYLOAD_RUN_ID"
+            printf '当前 main 仍是控制器提交时，可重跑此运行。main 已前进时，从 main 手动运行 Core SDK release，将 source_sha 设为当前 main、recovery_run_id 设为上列原始 main push 运行。候选已过期时由发布负责人处理。\n'
+          } >> "$GITHUB_STEP_SUMMARY"
