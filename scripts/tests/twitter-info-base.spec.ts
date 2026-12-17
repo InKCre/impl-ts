@@ -436,7 +436,7 @@ test('Core self-hosted connection writes native records that the real Twitter MF
       alternateMediaId,
     ],
   })
-  const submit = await archiveRequest(
+  const profile = await archiveRequest(
     page,
     new URL('api/v1/archive/submit', archiveBase).toString(),
     {
@@ -448,6 +448,14 @@ test('Core self-hosted connection writes native records that the real Twitter MF
           bio: { text: 'Profile bio retained for lookup.' },
         },
       ],
+    }
+  )
+  expect(profile.status, profile.body).toBe(200)
+  expect(JSON.parse(profile.body)).toMatchObject({ summary: { accepted: 1, failed: 0 } })
+  const submit = await archiveRequest(
+    page,
+    new URL('api/v1/archive/submit', archiveBase).toString(),
+    {
       posts: [
         {
           id: quoteId,
@@ -516,7 +524,7 @@ test('Core self-hosted connection writes native records that the real Twitter MF
   const submitted = JSON.parse(submit.body) as {
     summary: { accepted: number; failed: number; total: number }
   }
-  expect(submitted.summary).toMatchObject({ accepted: 8, failed: 0, total: 8 })
+  expect(submitted.summary).toMatchObject({ accepted: 7, failed: 0, total: 7 })
   await recordPhase('submitted', {
     submit_summary: submitted.summary,
   })

@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
+import { describeDatabaseProvider, resolveDatabaseProviderSelection } from './database-provider.mjs'
+import { checkDatabaseTools, requireTool } from './dev-prerequisites.mjs'
 import { resolveUiSourceFromEnvironment } from './ui-source.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -92,9 +94,24 @@ async function main() {
     return 2
   }
 
+  requireTool('svc')
+  const selection = resolveDatabaseProviderSelection({ forSvc: true })
+  const provider = describeDatabaseProvider(selection)
+  console.log(`[dev] ${target} in ${repoRoot}; database ${provider}`)
+  checkDatabaseTools(selection.provider)
   const databaseExit = await run('svc', ['dev', 'ensure', 'database', '--repo', repoRoot, '--json'])
-  if (databaseExit !== 0) return databaseExit
-  return run('svc', ['dev', 'ensure', target, '--repo', repoRoot, '--json'])
+  if (databaseExit !== 0) {
+    console.error(`[dev] Database startup failed for ${provider}; run pnpm doctor for details.`)
+    return databaseExit
+  }
+  const status = await run('svc', ['dev', 'ensure', target, '--repo', repoRoot, '--json'])
+  if (status === 0) console.log('[dev] Inspect with pnpm dev:status; stop with pnpm dev:stop.')
+  return status
 }
 
-process.exitCode = await main()
+try {
+  process.exitCode = await main()
+} catch (error) {
+  console.error(`[dev] ${error.message}`)
+  process.exitCode = 1
+}

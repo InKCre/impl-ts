@@ -1,5 +1,30 @@
 # @inkcre/client-web
 
+## 0.3.5
+
+### Patch Changes
+
+- c5252b0: 直达内容页时，所需解析器注册后即可展示内容。同一连接的操作记录共享接收端发现并分批发送。
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.3.4
+
+### Patch Changes
+
+- 641cf6c: Web 列表和图检索按阅读目标加载完整资料，命中证据只传输块编号和解释器标识，并保留摘要、排序及打开入口。兼容仍返回完整证据或仅支持逐块检索的 Peer。Core SDK 新增可选的精简检索，原有检索继续返回完整证据。
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+
+## 0.3.3
+
+### Patch Changes
+
+- b2362da: Web 列表和图搜索优先按阅读目标取回结果。同一封邮件的正文和主题共用一个名额，仍可查看和打开每条命中。旧 Peer 继续按块检索，由解释器在本地合并阅读入口。
+- Updated dependencies [b2362da]
+  - @inkcre/core@0.4.8
+
 ## 0.3.2
 
 ### Patch Changes

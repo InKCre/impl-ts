@@ -47,21 +47,30 @@ export function registerGitHubNativeTests(): void {
       },
     }
     const cors = { 'Access-Control-Allow-Origin': '*' }
+    const blockReads: string[] = []
     let leaseRenewals = 0
     let jobScans = 0
     page.on('request', (request) => {
       const url = new URL(request.url())
+      if (url.pathname.endsWith('/blocks') && request.method() === 'GET') {
+        const filter = url.searchParams.get('id')
+        if (filter) blockReads.push(filter)
+      }
       if (url.pathname.endsWith('/rpc/renew_peer_lease')) leaseRenewals++
       if (url.pathname.endsWith('/jobs') && url.searchParams.get('status') === 'eq.pending')
         jobScans++
     })
     let githubApiCalls = 0
-    let holdRemoteEntry = false
+    const sibling = Promise.withResolvers<void>()
+    let siblingPending = false
     let remoteEntryPending = false
-    let releaseRemoteEntry!: () => void
-    const remoteEntryGate = new Promise<void>((resolve) => {
-      releaseRemoteEntry = resolve
-    })
+    let remoteEntryGate: Promise<void> | undefined
+    let releaseRemoteEntry: (() => void) | undefined
+    function holdRemoteEntry() {
+      remoteEntryGate = new Promise<void>((resolve) => {
+        releaseRemoteEntry = resolve
+      })
+    }
     await page.route('https://api.github.com/**', async (route) => {
       githubApiCalls++
       await route.abort()
@@ -80,7 +89,7 @@ export function registerGitHubNativeTests(): void {
       )
       await page.route(`${assetBase}**`, async (route) => {
         const relative = new URL(route.request().url()).pathname.split('/module-federation/')[1]
-        if (holdRemoteEntry && relative === 'remoteEntry.js') {
+        if (remoteEntryGate && relative === 'remoteEntry.js') {
           remoteEntryPending = true
           await remoteEntryGate
         }
@@ -211,15 +220,14 @@ export function registerGitHubNativeTests(): void {
       const row = card.locator('.extension-card__peer-row').filter({ hasText: 'This browser' })
       await row.getByRole('button', { name: 'Enable', exact: true }).click()
       await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
-      holdRemoteEntry = !registryOrigin
+      if (!registryOrigin) holdRemoteEntry()
       await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
       if (!registryOrigin) {
         await expect.poll(() => remoteEntryPending).toBe(true)
         await expect(
           page.getByRole('button', { name: `Explore entry #${list}`, exact: true })
         ).toBeVisible()
-        releaseRemoteEntry()
-        holdRemoteEntry = false
+        releaseRemoteEntry?.()
       }
       await expect(
         page
@@ -242,12 +250,48 @@ export function registerGitHubNativeTests(): void {
         [repository, 'fixture-org/demo'],
         [list, 'Fixture Favorites'],
       ] as const) {
-        await page.goto(`/info-base/list/blocks/${id}/content`)
+        blockReads.length = 0
+        if (!registryOrigin && id === user) {
+          holdRemoteEntry()
+          // Add an unrelated selection that stalls until the GitHub view is visible.
+          await page.route(`${postgrestUrl}extensions?*`, async (route) => {
+            const params = new URL(route.request().url()).searchParams
+            if (params.get('name') === 'eq.fixture/slow') {
+              siblingPending = true
+              await sibling.promise
+              await route.fulfill({ headers: cors, json: [] })
+            } else if (params.has('installations')) {
+              const response = await route.fetch()
+              const rows = await response.json()
+              await route.fulfill({
+                response,
+                json: [...rows, { ...rows[0], name: 'fixture/slow' }],
+              })
+            } else await route.continue()
+          })
+        }
+        await page.goto(`/info-base/list/blocks/${id}/content`, { waitUntil: 'domcontentloaded' })
+        if (!registryOrigin && id === user) {
+          const popup = page.locator('.solved-content-popup')
+          await expect(popup.getByRole('status', { name: 'Loading extension…' })).toBeVisible()
+          await expect(popup.getByRole('button', { name: 'Refresh' })).toBeDisabled()
+          await expect(popup).not.toContainText('Unknown resolver ID')
+          releaseRemoteEntry?.()
+        }
         await expect(
           page
             .locator('.github-content:not(.github-content--compact)')
             .getByRole('heading', { name: title, exact: true })
         ).toBeVisible()
+        if (id === user) {
+          if (!registryOrigin) {
+            expect(siblingPending).toBe(true)
+            sibling.resolve()
+            await page.unroute(`${postgrestUrl}extensions?*`)
+          }
+          // Stars and lists share one lookup, even though both Lists and Owned use "owns".
+          expect(blockReads).toEqual([`eq.${user}`, `in.(${repository},${list})`])
+        }
       }
       const content = page.locator('.github-content:not(.github-content--compact)')
       await expect(
@@ -359,7 +403,9 @@ export function registerGitHubNativeTests(): void {
       await expect(row.getByText('Not running', { exact: true })).toBeVisible()
       await page.goto(`/info-base/list/blocks/${repository}/content`)
       await expect(
-        page.getByText(/Unknown resolver ID: extensions.github.repository.v1/)
+        page.getByText('The extensions.github.repository.v1 resolver is unavailable.', {
+          exact: false,
+        })
       ).toBeVisible()
       await page.goto('/extensions')
       await row.getByRole('button', { name: 'Enable', exact: true }).click()
@@ -466,7 +512,8 @@ export function registerGitHubNativeTests(): void {
       }
       expect(githubApiCalls).toBe(0)
     } finally {
-      releaseRemoteEntry()
+      sibling.resolve()
+      releaseRemoteEntry?.()
       if (!page.isClosed()) await page.goto('about:blank').catch(() => {})
       for (const id of createdRelations)
         await fetch(`${postgrestUrl}relations?id=eq.${id}`, { method: 'DELETE', headers })

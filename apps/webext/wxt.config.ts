@@ -105,6 +105,9 @@ export default defineConfig({
         '@inkcre/core/browser-automation/protocol': fileURLToPath(
           new URL('../../packages/core/src/browser-automation/protocol.ts', import.meta.url)
         ),
+        '@inkcre/core/sdk': fileURLToPath(
+          new URL('../../packages/core/src/sdk.ts', import.meta.url)
+        ),
         '@inkcre/core': fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
       },
     },

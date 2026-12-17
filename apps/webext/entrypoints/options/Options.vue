@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { browser } from 'wxt/browser'
 import { InkButton, InkDropdown, InkForm, InkInput, InkSwitch, InkTextarea } from '@inkcre/ui-web'
-import type { MaterialRead } from '@inkcre/web-collection'
+import type { MaterialRead } from '../../logic/collection/schema'
 import MaterialReader from '~/components/collection/MaterialReader.vue'
 import BrowserAutomationSettings from '~/components/BrowserAutomationSettings.vue'
 import logo from '@inkcre/ui-web/logo/svg/original-transparent/inkcre-original-transparent-32.svg?url'
@@ -206,6 +206,19 @@ onMounted(() => {
     <BrowserAutomationSettings :provider="currentConnection?.peerId" />
     <section class="section" aria-labelledby="connection-heading">
       <h2 id="connection-heading">信息库</h2>
+      <div v-if="status" class="row">
+        <span>自动续约 Peer 租约</span>
+        <InkSwitch
+          size="xs"
+          :model-value="status.config.renewPeerLease"
+          aria-label="自动续约 Peer 租约"
+          :is-switching="busy"
+          @update:model-value="
+            (enabled) =>
+              action(() => collectionMessage({ type: 'collection-renew-peer-lease', enabled }))
+          "
+        />
+      </div>
       <InkDropdown
         v-if="connectionOptions.length"
         v-model="activeConnection"

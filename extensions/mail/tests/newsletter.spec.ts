@@ -145,7 +145,8 @@ test('recall groups one email while preserving ambiguous, orphan and unavailable
   const result = page.locator('#recall-result')
   await expect(result).toBeVisible()
   const groups = JSON.parse((await result.textContent())!)
-  expect(groups.map((group: { id: number }) => group.id)).toEqual([2, 4, 16, 17, 18, 15])
+  expect(groups.map((group: { id: number }) => group.id)).toEqual([2, 4, 16, 17, 18])
+  expect(groups[1].evidence.map((match: { id: number }) => match.id)).toEqual([4, 15])
   expect(groups[0].label).toBe('Weekly research')
   expect(groups[0].readable).toBe(true)
   expect(groups[0].excerpt).toBe('Article 11 tracker.invalid')
@@ -168,6 +169,7 @@ test('lexical text excludes derived links while reading and default projections 
   const result = page.locator('#projection-result')
   await expect(result).toBeVisible()
   const projection = JSON.parse((await result.textContent())!)
+  expect(projection.email).toBe('fallback@example.org')
   expect(projection.lexical).toContain('Article two')
   expect(projection.lexical).toContain('https://example.org/reference')
   expect(projection.lexical).toContain('left | right')
@@ -235,4 +237,75 @@ test('desktop outline scrolls the reader, restores position and retains script i
   await expect(outline).toHaveCount(0)
   await page.getByRole('button', { name: '阅读视图' }).click()
   await expect(outline).toBeVisible()
+})
+
+test('message details keep flags scoped to the mailbox, including legacy tags', async ({
+  page,
+}) => {
+  await page.goto('/?flags')
+  await page.getByText('Message details', { exact: true }).click()
+  const details = page.locator('.content-email__details')
+  await expect(details.locator('dd > div')).toHaveText([
+    'INBOX · \\Seen',
+    'Archive · \\Flagged, Work',
+    'Legacy · OldKeyword',
+    'Cleared',
+  ])
+  await expect(details.getByText('\\Seen', { exact: true })).toHaveAttribute(
+    'title',
+    'The message has been read.'
+  )
+  await expect(details).not.toContainText('StaleKeyword')
+})
+
+test('ordinary mail opens once with all original evidence, including a rich-only hit', async ({
+  page,
+}) => {
+  const read = async (mode: string) => {
+    await page.goto('/?recall&ordinary=' + mode)
+    const result = page.locator('#recall-result')
+    await expect(result).toBeVisible()
+    return JSON.parse((await result.textContent())!)
+  }
+  const groups = await read('all')
+  expect(groups.map((item: { id: number }) => item.id)).toEqual([31, 34, 35])
+  expect(groups[0].evidence.map((match: { id: number }) => match.id)).toEqual([33, 32, 31])
+  expect(groups[0].label).toBe('Ordinary mail')
+  expect(groups[0].readable).toBe(true)
+  expect(await read('html')).toMatchObject([{ id: 31, evidence: [{ id: 33 }] }])
+  expect((await read('offline')).map((item: { id: number }) => item.id)).toEqual([
+    33, 32, 31, 34, 35,
+  ])
+  expect((await read('truncated')).map((item: { id: number }) => item.id)).toEqual([
+    33, 32, 31, 34, 35,
+  ])
+})
+
+test('Peer targets keep the preferred excerpt, batch publication names and preserve raw evidence', async ({
+  page,
+}) => {
+  await page.goto('/?recall&targets')
+  const result = page.locator('#recall-result')
+  await expect(result).toHaveAttribute('data-relation-reads', '1')
+  const groups = JSON.parse((await result.textContent())!)
+  expect(groups).toMatchObject([
+    {
+      id: 2,
+      label: 'Weekly research',
+      description: expect.stringContaining('Research Weekly'),
+      excerpt: 'Article 10 tracker.invalid',
+      readable: true,
+      evidence: [
+        { id: 10, unchanged: true, excerpt: expect.stringContaining('opaque-subscriber-token') },
+        { id: 11, unchanged: true },
+      ],
+    },
+    {
+      id: 4,
+      description: expect.stringContaining('Research Weekly'),
+      readable: true,
+      evidence: [{ id: 15 }],
+    },
+    { id: 16, label: 'Shared', readable: false, evidence: [{ id: 16 }] },
+  ])
 })

@@ -19,8 +19,8 @@ const skipped = computed(
 const missingDetails = computed(() => (archive.value?.issues.length ?? 0) - skipped.value)
 const totalBatches = computed(() => {
   if (!archive.value) return 0
-  const { posts, users, media } = archive.value
-  return Math.ceil(Math.max(posts.length, users.length, media.length) / recordsPerKind)
+  const { posts, media } = archive.value
+  return Math.ceil(Math.max(posts.length, media.length) / recordsPerKind)
 })
 const finished = computed(
   () => totalBatches.value > 0 && confirmedBatches.value === totalBatches.value
@@ -61,7 +61,6 @@ async function importBookmarks(): Promise<void> {
       const end = start + recordsPerKind
       await importBookmarkBatch({
         posts: selection.posts.slice(start, end),
-        users: selection.users.slice(start, end),
         media: selection.media.slice(start, end),
       })
       confirmedBatches.value++
@@ -82,6 +81,7 @@ onBeforeUnmount(() => lifecycle.abort())
     <h3>Import X bookmarks</h3>
     <p class="bookmark-import__hint">
       Export Bookmarks as JSON from twitter-web-exporter v1.4.3 with “Include all metadata” enabled.
+      Posts keep author IDs. The import leaves user profiles unchanged.
     </p>
     <InkField :for="inputId" label="Bookmarks JSON file">
       <input
@@ -104,7 +104,7 @@ onBeforeUnmount(() => lifecycle.abort())
         {{ skipped.toLocaleString() }} unreadable rows in the export.
       </p>
       <p v-if="missingDetails" class="bookmark-import__hint">
-        Some posts are missing related posts, author details, or media in the export.
+        Some posts are missing related posts or media in the export.
       </p>
       <p v-if="!finished && (importing || confirmedBatches)" role="status">
         {{ confirmedBatches }} of {{ totalBatches }} batches saved.

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MaterialReceiptSchema, SubmitMaterialSchema } from '@inkcre/web-collection'
+import { MaterialReceiptSchema, SubmitMaterialSchema } from './schema'
 
 export const ConnectionSchema = z.object({
   id: z.uuid(),
@@ -19,6 +19,7 @@ export const SettingsSchema = z.object({
   profileId: z.uuid().default(() => crypto.randomUUID()),
   activeConnectionId: z.uuid().nullable().default(null),
   paused: z.boolean().default(false),
+  renewPeerLease: z.boolean().default(false),
   origins: z.array(z.string()).default([]),
   excluded: z.array(z.string()).default([]),
 })

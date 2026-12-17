@@ -1,5 +1,35 @@
 # Bilibili Extension
 
+## 0.4.2
+
+### Patch Changes
+
+- b661a7f: WebExt 直接维护网页采集、正文提取和历史材料读取。PDF 与 B 站封面使用 Core SDK 提供的按连接选择可写存储和存储池成员的能力，旧材料沿用原存储地址。
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+  - @inkcre/web-collection@0.2.1
+
+## 0.4.0
+
+### Minor Changes
+
+- b2362da: 新采集的 B 站收藏直接连接收藏夹与视频，各夹独立保存可用性、收藏时间和分页位置。已有条目保留原有引用，收藏夹与视频可以双向浏览新旧记录。旧版 Web 扩展无法列出新关系，请先更新用于浏览和采集的 Web 扩展。
+
+### Patch Changes
+
+- Updated dependencies [b2362da]
+- Updated dependencies [b2362da]
+  - @inkcre/core@0.4.8
+  - @inkcre/web-collection@0.2.0
+
 ## 0.3.0
 
 ### Minor Changes

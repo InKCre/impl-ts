@@ -1,5 +1,28 @@
 # @inkcre/ext-caldav
 
+## 0.1.9
+
+### Patch Changes
+
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.1.8
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+
+## 0.1.7
+
+### Patch Changes
+
+- b2362da: 日历、任务和日志的词法搜索只读取本块的业务字段，保留 UID、日期、时区、状态和重复规则。默认阅读仍展示完整资源。
+- Updated dependencies [b2362da]
+  - @inkcre/core@0.4.8
+
 ## 0.1.6
 
 ### Patch Changes

@@ -1,5 +1,28 @@
 # @inkcre/ext-local-files
 
+## 0.2.7
+
+### Patch Changes
+
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.2.6
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+
+## 0.2.5
+
+### Patch Changes
+
+- b2362da: 本地文件 v1 和 v2 的词法投影只包含文件路径与原件状态，避免重复索引相邻正文。普通阅读仍显示最后一次成功提取的内容。
+- Updated dependencies [b2362da]
+  - @inkcre/core@0.4.8
+
 ## 0.2.4
 
 ### Patch Changes

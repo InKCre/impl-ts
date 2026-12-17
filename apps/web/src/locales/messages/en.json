@@ -429,6 +429,9 @@
     },
     "solvedContent": {
       "title": "Content",
+      "loadingExtension": "Loading extension…",
+      "loadingContent": "Reading content…",
+      "unavailable": "The {resolver} resolver is unavailable. Check that its extension is enabled and loaded.",
       "missing": "Entry #{block} no longer exists.",
       "related": {
         "origin": "Open source",

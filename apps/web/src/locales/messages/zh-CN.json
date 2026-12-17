@@ -429,6 +429,9 @@
     },
     "solvedContent": {
       "title": "内容",
+      "loadingExtension": "正在加载扩展…",
+      "loadingContent": "正在读取内容…",
+      "unavailable": "此内容所需的解析器（{resolver}）不可用。请检查对应扩展是否已启用并成功加载。",
       "missing": "条目 #{block} 已不存在。",
       "related": {
         "origin": "打开出处",

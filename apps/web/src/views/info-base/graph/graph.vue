@@ -389,7 +389,7 @@ function closeSidePanel(): void {
           v-if="status === 'error'"
           :text="t('infoBase.graph.retry')"
           theme="primary"
-          @click="loadScene"
+          @click="loadScene()"
         />
         <InkButton
           v-else

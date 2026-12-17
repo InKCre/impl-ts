@@ -13,7 +13,9 @@ const user = computed(() => (props.author && 'handle' in props.author ? props.au
     }}</span>
     <div class="tweet-identity__text">
       <span class="tweet-identity__name">
-        <strong>{{ user?.name || user?.handle || 'Unknown author' }}</strong>
+        <strong>{{
+          user?.name || user?.handle || (author ? `UID ${author.id}` : 'Unknown author')
+        }}</strong>
         <svg
           v-if="user?.verified?.blue || user?.verified?.type"
           class="tweet-identity__verified"

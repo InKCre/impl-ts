@@ -1,4 +1,4 @@
-import { validateSubmission, type SubmitMaterial } from '@inkcre/web-collection'
+import { validateSubmission, type SubmitMaterial } from './schema'
 import { browser } from 'wxt/browser'
 import { DatabaseFailure, materialClient } from './database'
 import { siteMatchPattern } from './permissions'

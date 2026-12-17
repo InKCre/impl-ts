@@ -47,8 +47,26 @@ jobs:
         id: plan
         run: node scripts/webext-release.mjs plan
       - name: Build and verify browser packages
+        id: candidate
         if: steps.plan.outputs.publish == 'true'
         run: node scripts/webext-release.mjs build
       - name: Publish verified packages
         if: steps.plan.outputs.publish == 'true'
         run: node scripts/webext-release.mjs publish
+
+      - name: Explain WebExt release recovery
+        if: failure()
+        env:
+          CANDIDATE_VERSION: ${{ steps.plan.outputs.version }}
+          BUILD_OUTCOME: ${{ steps.candidate.outcome }}
+        run: |
+          {
+            printf '## WebExt 发布失败\n\n'
+            printf -- '- 版本：%s\n- 源提交：%s\n' "${CANDIDATE_VERSION:-未选定}" "$SOURCE_REVISION"
+            if [[ "$BUILD_OUTCOME" == success ]]; then
+              printf -- '- Chrome、Firefox 和源码制品已在本次运行验证。重试时重新构建同一提交。\n'
+            else
+              printf -- '- 本次运行尚未验证完整的一组制品。\n'
+            fi
+            printf '\n源提交仍是当前 main 时，重跑本次运行或从 main 手动运行 webext deployment，填写上列提交为 source_sha。main 已前进或草稿属于另一提交时，由发布负责人核对 Version PR 与草稿归属。\n'
+          } >> "$GITHUB_STEP_SUMMARY"

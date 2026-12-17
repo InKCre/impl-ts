@@ -1,5 +1,36 @@
 # @inkcre/client-webext
 
+## 0.3.2
+
+### Patch Changes
+
+- b661a7f: WebExt 直接维护网页采集、正文提取和历史材料读取。PDF 与 B 站封面使用 Core SDK 提供的按连接选择可写存储和存储池成员的能力，旧材料沿用原存储地址。
+- 2c37697: WebExt 可单独选择自动续约 Peer 租约，默认关闭。网页剪藏、导入和已授权的浏览器操作继续可用。
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+  - @inkcre/web-collection@0.2.1
+
+## 0.3.0
+
+### Minor Changes
+
+- b2362da: WebExt 保存的网页、选文和 PDF 可直接打开正文，链接、书签和历史记录可通过内置 HTML 阅读。原件、附注和采集出处仍可追溯。新版仍能读取旧材料，旧版 WebExt 无法识别新版采集记录。
+
+### Patch Changes
+
+- Updated dependencies [b2362da]
+- Updated dependencies [b2362da]
+  - @inkcre/core@0.4.8
+  - @inkcre/web-collection@0.2.0
+
 ## 0.2.5
 
 ### Patch Changes

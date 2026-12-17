@@ -1,5 +1,29 @@
 # @inkcre/ext-mail
 
+## 0.4.9
+
+### Patch Changes
+
+- Updated dependencies [c5252b0]
+- Updated dependencies [b661a7f]
+  - @inkcre/core@0.4.10
+
+## 0.4.8
+
+### Patch Changes
+
+- Updated dependencies [641cf6c]
+  - @inkcre/core@0.4.9
+
+## 0.4.7
+
+### Patch Changes
+
+- b2362da: 邮件详情按邮箱显示标志，兼容历史标志块。为邮件生成词法索引时只读取邮件本身。
+- b2362da: Web 列表和图搜索优先按阅读目标取回结果。同一封邮件的正文和主题共用一个名额，仍可查看和打开每条命中。旧 Peer 继续按块检索，由解释器在本地合并阅读入口。
+- Updated dependencies [b2362da]
+  - @inkcre/core@0.4.8
+
 ## 0.4.6
 
 ### Patch Changes
