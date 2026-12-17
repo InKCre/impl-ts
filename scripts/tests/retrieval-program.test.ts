@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   RetrievalProgramResultSchema,
@@ -7,59 +6,6 @@ import {
   RetrievalReasonSchema,
   RetrievalStepSchema,
 } from '../../packages/core/src/retrieval-program/schema.ts'
-
-const corpus = JSON.parse(
-  readFileSync(
-    new URL('../../docs/_shared/contracts/retrieval-program.corpus.json', import.meta.url),
-    'utf8'
-  )
-) as {
-  topology: { blocks: string[]; relations: { alias: string }[] }
-  scenarios: {
-    name: string
-    program: unknown
-    assert: { steps: { op: string }[] }
-  }[]
-  invalid: { name: string; program: unknown }[]
-}
-
-// SDK 测试不建图，按语料声明的插入顺序映射到模拟数据库 ID。
-const entityIds = new Map<string, string>([
-  ...corpus.topology.blocks.map(
-    (alias, index) => [`block:${alias}`, `block:${index + 1}`] as const
-  ),
-  ...corpus.topology.relations.map(
-    ({ alias }, index) => [`relation:${alias}`, `relation:${index + 1}`] as const
-  ),
-])
-
-function withDatabaseIds(value: unknown): unknown {
-  return JSON.parse(JSON.stringify(value), (_key, field: unknown) =>
-    typeof field === 'string' ? (entityIds.get(field) ?? field) : field
-  ) as unknown
-}
-
-for (const scenario of corpus.scenarios) {
-  void test(`retrieval contract: ${scenario.name}`, () => {
-    const program = withDatabaseIds(scenario.program)
-    // 语料没有挂载决策模型，也未启用相似度。补齐 HTTP 必填的诊断字段。
-    const response = withDatabaseIds({
-      ...scenario.assert,
-      deterministic: true,
-      steps: scenario.assert.steps.map((step) =>
-        step.op === 'propagate' ? { ...step, deterministic: true, model_calls: 0 } : step
-      ),
-    })
-    assert.deepEqual(RetrievalProgramSchema.parse(program), program)
-    assert.deepEqual(RetrievalProgramResultSchema.parse(response), response)
-  })
-}
-
-for (const scenario of corpus.invalid) {
-  void test(`retrieval contract rejects: ${scenario.name}`, () => {
-    assert.equal(RetrievalProgramSchema.safeParse(withDatabaseIds(scenario.program)).success, false)
-  })
-}
 
 void test('fusion weights are nonnegative and correspond one to one to its inputs', () => {
   const step = { id: 'f', op: 'fuse', inputs: ['a', 'b'] }
@@ -88,6 +34,42 @@ const seed = { id: 's', op: 'seed', entities: ['block:1'] }
 const feature = { id: 'f', op: 'feature', query: '  查找线索\n', features: ['lexical', 'semantic'] }
 const propagate = { id: 'p', op: 'propagate', from: 's' }
 const filter = { id: 't', op: 'filter', from: 's' }
+const expand = { id: 'e', op: 'expand', from: 'p' }
+const fuse = { id: 'mix', op: 'fuse', inputs: ['f', 'p', 'e'] }
+
+void test('programs preserve each step through a multi-stage retrieval', () => {
+  const program = {
+    version: 1,
+    steps: [seed, feature, propagate, expand, fuse, { ...filter, from: 'mix' }],
+    output: 't',
+  }
+  assert.deepEqual(RetrievalProgramSchema.parse(program), program)
+})
+
+const invalidPrograms: [string, unknown[], string][] = [
+  ['forward reference', [propagate, seed], 'p'],
+  ['duplicate step ID', [seed, seed], 's'],
+  ['unknown operation', [{ ...seed, op: 'rerank' }], 's'],
+  ['unknown output', [seed], 'missing'],
+  ['no steps', [], 's'],
+  ['too many steps', Array.from({ length: 17 }, (_, id) => ({ ...seed, id: `s${id}` })), 's0'],
+  ['too many seeds', [{ ...seed, entities: Array(101).fill('block:1') }], 's'],
+  ['too many fusion inputs', [seed, { ...fuse, inputs: Array(9).fill('s') }], 'mix'],
+  ['unknown filter reference', [seed, { ...filter, exclude_from: ['missing'] }], 't'],
+  ['invalid graph depth', [seed, { ...propagate, depth: 4 }], 'p'],
+  ['invalid edge budget', [seed, propagate, { ...expand, max_edges: 0 }], 'e'],
+  ['model without query', [seed, { ...propagate, decision: 'model' }], 'p'],
+  ['removed model budget', [seed, { ...propagate, max_model_calls: 1 }], 'p'],
+  ['invalid profile', [{ ...feature, profile: 0 }], 'f'],
+  ['duplicate features', [{ ...feature, features: ['lexical', 'lexical'] }], 'f'],
+  ['blank feature query', [{ ...feature, query: '   ' }], 'f'],
+]
+
+for (const [scenario, steps, output] of invalidPrograms) {
+  void test(`retrieval program rejects ${scenario}`, () => {
+    assert.equal(RetrievalProgramSchema.safeParse({ version: 1, steps, output }).success, false)
+  })
+}
 
 void test('every relation content key is preserved and its weight is validated', () => {
   const step = { ...propagate, relation_weights: { ['__proto__']: -100, constructor: 100 } }
@@ -180,7 +162,6 @@ void test('HTTP diagnostics follow operation-specific fields and omit absent val
     count: 0,
     decision: 'model',
     deterministic: true,
-    model_calls: 0,
   }
   const item = {
     entity: 'block:1',
@@ -205,7 +186,7 @@ void test('HTTP diagnostics follow operation-specific fields and omit absent val
   const mixed = {
     ...response,
     deterministic: false,
-    steps: [{ ...graph, decision: 'rules_fallback', deterministic: false, model_calls: 1 }],
+    steps: [{ ...graph, decision: 'rules_fallback', deterministic: false }],
   }
   assert.deepEqual(RetrievalProgramResultSchema.parse(mixed), mixed)
 
@@ -216,12 +197,64 @@ void test('HTTP diagnostics follow operation-specific fields and omit absent val
     { ...response, extra: true },
     { ...response, items: [{ ...item, score: null }] },
     { ...response, items: [{ ...item, label: null }] },
-    { ...response, items: [{ ...item, reasons: Array(9).fill(item.reasons[0]) }] },
     { ...response, steps: [{ ...featureStep, deterministic: true }] },
     { ...response, steps: [{ ...featureStep, errors: [{ ...errors[0], code: 'internal' }] }] },
-    { ...response, steps: [{ ...graph, model_calls: null }] },
+    { ...response, steps: [{ ...graph, model_calls: 0 }] },
   ]) {
     assert.equal(RetrievalProgramResultSchema.safeParse(badResponse).success, false)
+  }
+})
+
+void test('result parsing preserves all seed and feature reasons and limits only graph reasons', () => {
+  const seeds = [
+    { kind: 'seed', rank: 1 },
+    { kind: 'seed', rank: 2 },
+  ]
+  const features = Array.from({ length: 9 }, (_, index) => ({
+    kind: 'feature',
+    feature: 'lexical',
+    rank: 1,
+    evidence: { kind: 'text_substring', entity: `block:${index + 10}` },
+  }))
+  const propagation = {
+    kind: 'propagation',
+    seed: 'block:2',
+    blocks: ['block:2', 'block:1'],
+    relations: ['relation:1'],
+    contribution: 0.5,
+  }
+  const structures = Array.from({ length: 7 }, (_, index) => ({
+    kind: 'structure',
+    from: 'block:2',
+    relation: `relation:${index + 2}`,
+    direction: 'out',
+  }))
+  const response = {
+    status: 'found',
+    deterministic: true,
+    steps: [{ id: 'mix', op: 'fuse', status: 'found', count: 1 }],
+    items: [
+      {
+        entity: 'block:1',
+        score: 1,
+        reasons: [...seeds, ...features, propagation, ...structures],
+      },
+    ],
+  }
+  assert.deepEqual(RetrievalProgramResultSchema.parse(response), response)
+  for (const reasons of [
+    [
+      ...seeds,
+      ...features,
+      propagation,
+      ...structures,
+      { ...structures[0], relation: 'relation:9' },
+    ],
+    [...features, ...seeds, propagation, ...structures],
+    [...seeds, ...features, ...structures, propagation],
+  ]) {
+    const malformed = { ...response, items: [{ ...response.items[0], reasons }] }
+    assert.equal(RetrievalProgramResultSchema.safeParse(malformed).success, false)
   }
 })
 
@@ -238,7 +271,6 @@ void test('propagation preserves a zero-contribution reason for a positive resul
         count: 1,
         decision: 'rules',
         deterministic: true,
-        model_calls: 0,
       },
     ],
     items: [

@@ -59,7 +59,7 @@ void test('retrieval rejects blank exact resolvers before delegation and preserv
       op,
       status: 'not_found',
       count: 0,
-      ...(op === 'propagate' ? { decision: 'rules', deterministic: true, model_calls: 0 } : {}),
+      ...(op === 'propagate' ? { decision: 'rules', deterministic: true } : {}),
     })),
   }
   const delegate = t.mock.method(PeerManager, 'delegate', async () => ({

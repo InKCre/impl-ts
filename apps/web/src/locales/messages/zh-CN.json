@@ -388,7 +388,7 @@
       "unavailable": "当前没有可用来搜索的设备。查询已保留；等设备就绪后重试。",
       "mode": "检索方式",
       "modes": {
-        "hybrid": "综合",
+        "hybrid": "图召回",
         "lexical": "关键词",
         "semantic": "语义"
       },

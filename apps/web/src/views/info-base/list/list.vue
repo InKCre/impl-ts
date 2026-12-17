@@ -13,6 +13,7 @@ import {
 import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
+  LexicalRetrievalManager,
   SemanticRetrievalManager,
   ResolverCache,
   type Resolver,
@@ -36,7 +37,7 @@ import RecallReasons from '@/components/recall/RecallReasons.vue'
 import {
   recallEntityId,
   recallLabels,
-  retrieveRecall,
+  retrieveGraphRecall,
   type RecallSearchResult,
 } from '@/components/recall/retrieve-recall'
 
@@ -45,9 +46,9 @@ const route = useRoute()
 const infoBaseRouter = getInfoBaseRouter()
 
 const input = ref('')
-const mode = ref<string | number>('hybrid')
+const mode = ref<string | number>('lexical')
 const modeOptions = computed(() =>
-  ['hybrid', 'lexical', 'semantic'].map((value) => ({
+  ['lexical', 'semantic', 'hybrid'].map((value) => ({
     value,
     label: t(`infoBase.list.modes.${value}`),
   }))
@@ -76,7 +77,7 @@ const routeQuery = computed(() => {
 })
 const routeMode = computed(() => {
   const value = route.query.mode
-  return value === 'semantic' || value === 'lexical' ? value : 'hybrid'
+  return value === 'semantic' || value === 'hybrid' ? value : 'lexical'
 })
 
 async function retrieve(query: string, restored?: RecallSearchResult): Promise<void> {
@@ -114,7 +115,11 @@ async function retrieve(query: string, restored?: RecallSearchResult): Promise<v
       )
       return
     }
-    const result = restored ?? (await retrieveRecall(query, routeMode.value === 'hybrid'))
+    const result =
+      restored ??
+      (routeMode.value === 'hybrid'
+        ? await retrieveGraphRecall(query)
+        : await LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 }))
     if (current !== generation) return
     if ('items' in result) {
       programResult.value = result
@@ -154,14 +159,14 @@ watch(extensionHostRestoreState, (state) => {
 
 function search(): void {
   const query = input.value.trim()
-  const selected = mode.value === 'semantic' || mode.value === 'lexical' ? mode.value : 'hybrid'
+  const selected = mode.value === 'semantic' || mode.value === 'hybrid' ? mode.value : 'lexical'
   if (query === routeQuery.value && selected === routeMode.value) {
     void retrieve(query)
     return
   }
   void router.push({
     name: 'InfoBaseListOverview',
-    query: { q: query || undefined, mode: selected === 'hybrid' ? undefined : selected },
+    query: { q: query || undefined, mode: selected === 'lexical' ? undefined : selected },
   })
 }
 

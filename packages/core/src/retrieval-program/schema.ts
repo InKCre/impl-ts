@@ -89,7 +89,6 @@ export const RetrievalStepSchema = z.discriminatedUnion('op', [
     similarity: z.boolean().optional(),
     profile: ProfileSchema.optional(),
     decision: DecisionSchema.optional(),
-    max_model_calls: z.number().int().min(1).max(32).optional(),
   }),
   z.strictObject({
     id: StepIdSchema,
@@ -198,10 +197,26 @@ export const RetrievalReasonSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
+const reasonOrder = { seed: 0, feature: 1, propagation: 2, structure: 3 } as const
+
 export const RetrievalItemSchema = z.strictObject({
   entity: RetrievalEntitySchema,
   score: z.number(),
-  reasons: z.array(RetrievalReasonSchema).max(8),
+  reasons: z
+    .array(RetrievalReasonSchema)
+    .refine(
+      (reasons) =>
+        reasons.filter(({ kind }) => kind === 'propagation' || kind === 'structure').length <= 8,
+      'Expected at most eight graph reasons'
+    )
+    .refine(
+      (reasons) =>
+        reasons.every(
+          ({ kind }, index) =>
+            index === 0 || reasonOrder[reasons[index - 1]!.kind] <= reasonOrder[kind]
+        ),
+      'Expected reasons in seed, feature, propagation, structure order'
+    ),
   label: z.string().optional(),
 })
 
@@ -236,7 +251,6 @@ export const RetrievalStepSummarySchema = z.discriminatedUnion('op', [
     op: z.literal('propagate'),
     decision: z.enum(['rules', 'model', 'rules_fallback']),
     deterministic: z.boolean(),
-    model_calls: z.number().int().min(0).max(32),
     similarity_missing: z.number().int().nonnegative().optional(),
   }),
 ])

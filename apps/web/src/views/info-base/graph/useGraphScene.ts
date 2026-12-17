@@ -17,7 +17,11 @@ import {
 } from '@inkcre/core'
 
 import { extensionHostRestoreState, getExtensionHost } from '@/core'
-import { recallEntityId, recallLabels, retrieveRecall } from '@/components/recall/retrieve-recall'
+import {
+  recallEntityId,
+  recallLabels,
+  retrieveGraphRecall,
+} from '@/components/recall/retrieve-recall'
 import { blockNode, relationEdge, type BlockNode, type RelationEdge } from './graph-model'
 import { layoutNewNodes, type LayoutAlgorithm } from './graph-layouts'
 
@@ -334,7 +338,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         if (result.status === 'found') graph = result.graph
         else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
       } else {
-        const result = restored ?? (await retrieveRecall(address.query))
+        const result = restored ?? (await retrieveGraphRecall(address.query))
         if (current !== generation) return
         if ('items' in result) {
           recallItems = result.items

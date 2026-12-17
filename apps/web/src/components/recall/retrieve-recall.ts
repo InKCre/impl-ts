@@ -2,7 +2,6 @@ import {
   CapabilityDelegationUnavailable,
   LexicalRetrievalManager,
   RetrievalProgramManager,
-  createFeatureRetrievalProgram,
   createGraphRecallProgram,
   type CompactLexicalRecallResult,
   type RetrievalEntity,
@@ -13,19 +12,12 @@ import {
 export type RecallSearchResult = CompactLexicalRecallResult | RetrievalProgramResult
 export type RecallLabels = ReadonlyMap<RetrievalEntity, string>
 
-export async function retrieveRecall(query: string, hybrid = true): Promise<RecallSearchResult> {
-  if (hybrid) {
-    try {
-      const result = await RetrievalProgramManager.run(createGraphRecallProgram(query))
-      if (hasCompleteResults(result)) return result
-
-      const lexical = await RetrievalProgramManager.run(
-        createFeatureRetrievalProgram(query, ['lexical'])
-      )
-      if (hasCompleteResults(lexical)) return lexical
-    } catch (error) {
-      if (!(error instanceof CapabilityDelegationUnavailable)) throw error
-    }
+export async function retrieveGraphRecall(query: string): Promise<RecallSearchResult> {
+  try {
+    const result = await RetrievalProgramManager.run(createGraphRecallProgram(query))
+    if (hasCompleteResults(result)) return result
+  } catch (error) {
+    if (!(error instanceof CapabilityDelegationUnavailable)) throw error
   }
   return LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 })
 }

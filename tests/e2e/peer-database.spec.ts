@@ -1757,10 +1757,16 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
-test('Recall shows direct and propagated reasons and degrades to lexical search', async ({
+test('Recall uses feature search directly and shows all reasons in graph recall', async ({
   page,
 }) => {
   const endpoint = `${coreUrl}retrieval/programs`
+  const programQueries: string[] = []
+  const lexicalQueries: string[] = []
+  await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
+    lexicalQueries.push(route.request().postDataJSON().query)
+    await route.continue()
+  })
   await page.route('**/peers?**', async (route) => {
     if (route.request().method() !== 'GET') return route.continue()
     const response = await route.fetch()
@@ -1788,6 +1794,7 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
     label: 'Matching note',
     score: 1 / 61,
     reasons: [
+      { kind: 'seed', rank: 1 },
       {
         kind: 'feature',
         feature: 'lexical',
@@ -1813,7 +1820,14 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
   await page.route(endpoint, async (route) => {
     const { program } = route.request().postDataJSON()
     const [{ query, features }] = program.steps
+    programQueries.push(query)
     expect(route.request().method()).toBe('POST')
+    expect(features).toEqual(['lexical', 'semantic'])
+    expect(program.steps.map(({ op }: { op: string }) => op)).toEqual([
+      'feature',
+      'propagate',
+      'fuse',
+    ])
 
     const endpointStatus = endpointStatuses.get(String(query))
     if (endpointStatus) {
@@ -1825,12 +1839,6 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
       return
     }
 
-    const lexicalOnly = features.length === 1
-    expect(features).toEqual(lexicalOnly ? ['lexical'] : ['lexical', 'semantic'])
-    expect(program.steps.map(({ op }: { op: string }) => op)).toEqual(
-      lexicalOnly ? ['feature'] : ['feature', 'propagate', 'fuse']
-    )
-
     const feature = { id: 'features', op: 'feature', status: 'found', count: 1 }
     const related = {
       id: 'related',
@@ -1839,7 +1847,6 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
       count: 1,
       decision: 'rules',
       deterministic: true,
-      model_calls: 0,
     }
     const fuse = { id: 'combined', op: 'fuse', status: 'found', count: 2 }
     const propagated = {
@@ -1865,19 +1872,23 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
       json: {
         status: 'found',
         deterministic: true,
-        items: lexicalOnly
-          ? [direct]
-          : [
-              { ...direct, reasons: degraded ? direct.reasons : [...direct.reasons, semantic] },
-              propagated,
-            ],
-        steps: lexicalOnly ? [feature] : [featureStatus, related, fuse],
+        items: [
+          { ...direct, reasons: degraded ? direct.reasons : [...direct.reasons, semantic] },
+          propagated,
+        ],
+        steps: [featureStatus, related, fuse],
       },
     })
   })
 
-  await page.goto('/?q=matching')
+  await page.goto('/?q=plain+feature+query')
+  await expect(page.getByText('Nothing matches “plain feature query”.')).toBeVisible()
+  expect(lexicalQueries).toEqual(['plain feature query'])
+  expect(programQueries).toEqual([])
+
+  await page.goto('/?q=matching&mode=hybrid')
   await expect(page.locator('.recall-reasons').first().locator('> span')).toHaveText([
+    'Seed · rank 1',
     'Matched the body in block:23 · matching excerpt',
     ...Array.from(
       { length: 6 },
@@ -1890,7 +1901,7 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
   const input = page.getByRole('searchbox', { name: 'Search the info base' })
   await input.fill('semantic unavailable')
   await input.press('Enter')
-  await expect(page.getByText('Matched the body in block:23 · matching excerpt')).toBeVisible()
+  await expect(page.getByText('Nothing matches “semantic unavailable”.')).toBeVisible()
   await expect(page.getByText('Related note', { exact: true })).toHaveCount(0)
 
   for (const status of [404, 405, 501]) {
@@ -1903,6 +1914,14 @@ test('Recall shows direct and propagated reasons and degrades to lexical search'
   await input.fill('unavailable endpoint')
   await input.press('Enter')
   await expect(page.getByText('The search could not be completed.', { exact: true })).toBeVisible()
+  expect(programQueries).toEqual(['matching', 'semantic unavailable', ...endpointStatuses.keys()])
+  expect(lexicalQueries).toEqual([
+    'plain feature query',
+    'semantic unavailable',
+    'old endpoint 404',
+    'old endpoint 405',
+    'old endpoint 501',
+  ])
 })
 
 test('semantic search opens existing content and preserves its mode', async ({ page }) => {

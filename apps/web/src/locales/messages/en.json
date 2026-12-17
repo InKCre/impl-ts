@@ -388,7 +388,7 @@
       "unavailable": "No device is available to search right now. Your query is preserved; retry once a device is ready.",
       "mode": "Search mode",
       "modes": {
-        "hybrid": "Combined",
+        "hybrid": "Graph recall",
         "lexical": "Keywords",
         "semantic": "Semantic"
       },
