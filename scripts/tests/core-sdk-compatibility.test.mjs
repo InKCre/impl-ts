@@ -13,6 +13,7 @@ import {
   Peer,
   PeerManager,
   PeerOutcomeUnknown,
+  RetrievalProgramManager,
   presentRecallGroups,
   Resolver,
   TextResolver,
@@ -23,6 +24,82 @@ import {
   rawPostgrestFetch,
 } from '../../packages/core/dist/index.js'
 import { WritableStorageCatalog } from '../../packages/core/dist/sdk/sdk.js'
+
+void test('retrieval rejects blank exact resolvers before delegation and preserves member lists', async (t) => {
+  const exactResolver = '  example.resolver  '
+  const feature = {
+    id: 'source',
+    op: 'feature',
+    query: 'needle',
+    features: ['lexical'],
+    filters: { resolver: { eq: exactResolver } },
+  }
+  const relationContents = ['supports', 'mentions', 'supports']
+  const filter = {
+    id: 'filtered',
+    op: 'filter',
+    from: 'nearby',
+    resolver: exactResolver,
+    exclude: ['block:2', 'relation:1', 'block:2'],
+    exclude_from: ['source', 'related', 'source'],
+  }
+  const steps = [
+    feature,
+    { id: 'related', op: 'propagate', from: 'source', relation_contents: relationContents },
+    { id: 'nearby', op: 'expand', from: 'related', relation_contents: relationContents },
+    filter,
+  ]
+  const program = { version: 1, steps, output: filter.id }
+  const result = {
+    status: 'not_found',
+    deterministic: true,
+    items: [],
+    steps: steps.map(({ id, op }) => ({
+      id,
+      op,
+      status: 'not_found',
+      count: 0,
+      ...(op === 'propagate' ? { decision: 'rules', deterministic: true } : {}),
+    })),
+  }
+  const delegate = t.mock.method(PeerManager, 'delegate', async () => ({
+    status: 200,
+    body: result,
+  }))
+
+  for (const blank of ['', ' ', '\t\n', '\u3000']) {
+    await assert.rejects(
+      RetrievalProgramManager.run({
+        ...program,
+        steps: [{ ...feature, filters: { resolver: { eq: blank } } }, ...steps.slice(1)],
+      }),
+      { name: 'ZodError' }
+    )
+    await assert.rejects(
+      RetrievalProgramManager.run({
+        ...program,
+        steps: [...steps.slice(0, -1), { ...filter, resolver: blank }],
+      }),
+      { name: 'ZodError' }
+    )
+  }
+  await assert.rejects(
+    RetrievalProgramManager.run({
+      ...program,
+      steps: [{ ...feature, features: ['lexical', 'lexical'] }, ...steps.slice(1)],
+    }),
+    { name: 'ZodError' }
+  )
+  assert.equal(delegate.mock.callCount(), 0)
+
+  assert.deepEqual(await RetrievalProgramManager.run(program), result)
+  assert.equal(delegate.mock.callCount(), 1)
+  assert.deepEqual(delegate.mock.calls[0].arguments, [
+    'core.retrieval_program.v1',
+    { body: { program } },
+    null,
+  ])
+})
 
 void test('SDK 0.4 preserves the legacy JWT default without changing database admission truth', async () => {
   const generated = JSON.parse(

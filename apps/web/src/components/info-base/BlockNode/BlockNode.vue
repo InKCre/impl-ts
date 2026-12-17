@@ -3,6 +3,7 @@ import { Handle, Position } from '@vue-flow/core'
 import { InkLoading } from '@inkcre/ui-web'
 import { useI18n } from 'vue-i18n'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
+import RecallReasons from '@/components/recall/RecallReasons.vue'
 import type { BlockNodeProps } from './BlockNode'
 import { blockNodeEmits } from './BlockNode'
 
@@ -64,6 +65,12 @@ const inspect = () => emit('inspect', props.data.block.id)
         t('infoBase.graph.previewUnavailable')
       }}</span>
     </div>
+    <RecallReasons
+      v-if="data.recall"
+      class="block-node__recall"
+      :reasons="data.recall.reasons"
+      :labels="data.recall.labels"
+    />
     <footer>
       <span class="block-node__identity">#{{ data.block.id }}</span>
       <button

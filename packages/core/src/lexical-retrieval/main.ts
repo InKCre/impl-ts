@@ -71,6 +71,7 @@ export type CompactLexicalRecallResult =
 
 export class LexicalRetrievalDelegationError extends Error {}
 
+/** 旧 Peer 的独立词法特征入口，也是检索程序不可用时的兼容路径。 */
 export class LexicalRetrievalManager {
   static async retrieve(
     request: LexicalRetrievalRequest,

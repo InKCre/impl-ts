@@ -1,5 +1,7 @@
 import { MarkerType, type Edge, type Node } from '@vue-flow/core'
-import type { Block, Relation, Resolver } from '@inkcre/core'
+import type { Block, Relation, Resolver, RetrievalReason } from '@inkcre/core'
+
+import type { RecallLabels } from '@/components/recall/retrieve-recall'
 
 export interface BlockNodeData {
   block: Block
@@ -9,6 +11,7 @@ export interface BlockNodeData {
   focal: boolean
   muted: boolean
   focusing?: boolean
+  recall?: { reasons: RetrievalReason[]; labels: RecallLabels }
 }
 
 export interface RelationEdgeData {

@@ -1757,6 +1757,173 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
+test('Recall uses feature search directly and shows all reasons in graph recall', async ({
+  page,
+}) => {
+  const endpoint = `${coreUrl}retrieval/programs`
+  const programQueries: string[] = []
+  const lexicalQueries: string[] = []
+  await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
+    lexicalQueries.push(route.request().postDataJSON().query)
+    await route.continue()
+  })
+  await page.route('**/peers?**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const peers = await response.json()
+    const peer = peers.find(
+      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
+    )
+    if (peer) {
+      peer.capabilities = [
+        ...peer.capabilities.filter(({ id }: { id: string }) => id !== 'core.retrieval_program.v1'),
+        {
+          id: 'core.retrieval_program.v1',
+          inbound: {
+            protocol: 'core.peer.protocol.http.v1',
+            parameters: { method: 'POST', url: endpoint },
+          },
+        },
+      ]
+    }
+    await route.fulfill({ response, json: peers })
+  })
+
+  const direct = {
+    entity: 'block:21',
+    label: 'Matching note',
+    score: 1 / 61,
+    reasons: [
+      { kind: 'seed', rank: 1 },
+      {
+        kind: 'feature',
+        feature: 'lexical',
+        rank: 1,
+        excerpt: 'matching excerpt',
+        evidence: { kind: 'text_substring', entity: 'block:23' },
+      },
+      ...Array.from({ length: 6 }, (_, index) => ({
+        kind: 'feature',
+        feature: 'lexical',
+        rank: 1,
+        excerpt: `matching excerpt ${index + 2}`,
+        evidence: { kind: 'text_substring', entity: `block:${index + 24}` },
+      })),
+    ],
+  }
+  const endpointStatuses = new Map([
+    ['old endpoint 404', 404],
+    ['old endpoint 405', 405],
+    ['old endpoint 501', 501],
+    ['unavailable endpoint', 503],
+  ])
+  await page.route(endpoint, async (route) => {
+    const { program } = route.request().postDataJSON()
+    const [{ query, features }] = program.steps
+    programQueries.push(query)
+    expect(route.request().method()).toBe('POST')
+    expect(features).toEqual(['lexical', 'semantic'])
+    expect(program.steps.map(({ op }: { op: string }) => op)).toEqual([
+      'feature',
+      'propagate',
+      'fuse',
+    ])
+
+    const endpointStatus = endpointStatuses.get(String(query))
+    if (endpointStatus) {
+      await route.fulfill(
+        endpointStatus === 404
+          ? { status: endpointStatus, body: 'Not Found' }
+          : { status: endpointStatus, json: { message: 'Unavailable' } }
+      )
+      return
+    }
+
+    const feature = { id: 'features', op: 'feature', status: 'found', count: 1 }
+    const related = {
+      id: 'related',
+      op: 'propagate',
+      status: 'found',
+      count: 1,
+      decision: 'rules',
+      deterministic: true,
+    }
+    const fuse = { id: 'combined', op: 'fuse', status: 'found', count: 2 }
+    const propagated = {
+      entity: 'block:22',
+      label: 'Related note',
+      score: 1 / 61,
+      reasons: [
+        {
+          kind: 'propagation',
+          seed: 'block:21',
+          blocks: ['block:21', 'block:22'],
+          relations: ['relation:9'],
+          contribution: 0.5,
+        },
+      ],
+    }
+    const semantic = { kind: 'feature', feature: 'semantic', rank: 1 }
+    const degraded = query === 'semantic unavailable'
+    const featureStatus = degraded
+      ? { ...feature, errors: [{ feature: 'semantic', code: 'unavailable', message: 'No model' }] }
+      : feature
+    await route.fulfill({
+      json: {
+        status: 'found',
+        deterministic: true,
+        items: [
+          { ...direct, reasons: degraded ? direct.reasons : [...direct.reasons, semantic] },
+          propagated,
+        ],
+        steps: [featureStatus, related, fuse],
+      },
+    })
+  })
+
+  await page.goto('/?q=plain+feature+query')
+  await expect(page.getByText('Nothing matches “plain feature query”.')).toBeVisible()
+  expect(lexicalQueries).toEqual(['plain feature query'])
+  expect(programQueries).toEqual([])
+
+  await page.goto('/?q=matching&mode=hybrid')
+  await expect(page.locator('.recall-reasons').first().locator('> span')).toHaveText([
+    'Seed · rank 1',
+    'Matched the body in block:23 · matching excerpt',
+    ...Array.from(
+      { length: 6 },
+      (_, index) => `Matched the body in block:${index + 24} · matching excerpt ${index + 2}`
+    ),
+    'Semantic match',
+  ])
+  await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
+
+  const input = page.getByRole('searchbox', { name: 'Search the info base' })
+  await input.fill('semantic unavailable')
+  await input.press('Enter')
+  await expect(page.getByText('Nothing matches “semantic unavailable”.')).toBeVisible()
+  await expect(page.getByText('Related note', { exact: true })).toHaveCount(0)
+
+  for (const status of [404, 405, 501]) {
+    const query = `old endpoint ${status}`
+    await input.fill(query)
+    await input.press('Enter')
+    await expect(page.getByText(`Nothing matches “${query}”.`)).toBeVisible()
+  }
+
+  await input.fill('unavailable endpoint')
+  await input.press('Enter')
+  await expect(page.getByText('The search could not be completed.', { exact: true })).toBeVisible()
+  expect(programQueries).toEqual(['matching', 'semantic unavailable', ...endpointStatuses.keys()])
+  expect(lexicalQueries).toEqual([
+    'plain feature query',
+    'semantic unavailable',
+    'old endpoint 404',
+    'old endpoint 405',
+    'old endpoint 501',
+  ])
+})
+
 test('semantic search opens existing content and preserves its mode', async ({ page }) => {
   const headers = {
     Authorization: `Bearer ${await token()}`,

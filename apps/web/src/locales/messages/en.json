@@ -48,7 +48,17 @@
     "findPath": "Find path",
     "pathPlaceholder": "Find path endpoints",
     "placeholder": "Recall a clue",
-    "chooseDestination": "Choose the destination Block."
+    "chooseDestination": "Choose the destination Block.",
+    "limitReached": "Search reached its limit.",
+    "reasons": {
+      "seed": "Seed · rank {rank}",
+      "lexical": "Keyword match",
+      "lexicalEvidence": "{kind} in {entity}",
+      "lexicalExcerpt": "{match} · {excerpt}",
+      "semantic": "Semantic match",
+      "propagation": "From {seed} via {relations}",
+      "structure": "From {from} via {relation}"
+    }
   },
   "sidePanel": {
     "home": "Home",
@@ -378,6 +388,7 @@
       "unavailable": "No device is available to search right now. Your query is preserved; retry once a device is ready.",
       "mode": "Search mode",
       "modes": {
+        "hybrid": "Graph recall",
         "lexical": "Keywords",
         "semantic": "Semantic"
       },
