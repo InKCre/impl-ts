@@ -8,6 +8,7 @@ import { chromium } from '@playwright/test'
 import { CONFIG_STORAGE_KEY } from '../packages/core/src/config/types.ts'
 import { readExternalDatabaseDescriptor } from './database-provider.mjs'
 import { resolveDevOrigin } from './dev-origin.mjs'
+import { requireTool } from './dev-prerequisites.mjs'
 import {
   readiness,
   repoRoot,
@@ -32,17 +33,17 @@ async function ensureTarget(target, cwd, env) {
       throw new Error(`Could not run SVC for ${target} in ${cwd}: ${error.message}`)
     }
   }
-  if (result.ready !== true || !instancePattern.test(result.workspace?.instance ?? '')) {
+  const instance = result.coordination?.workspace_instance
+  if (
+    !['completed', 'ready', 'reused'].includes(result.status) ||
+    !instancePattern.test(instance ?? '')
+  ) {
     const reason =
-      result.error?.details?.reason ??
-      result.error?.message ??
-      result.reason ??
-      result.status ??
-      'unrecognized SVC result'
-    const log = result.attempt?.logs?.merged?.path
+      result.error?.message ?? result.message ?? result.status ?? 'unrecognized receipt'
+    const log = result.execution?.log_path
     throw new Error(`SVC ${target} in ${cwd}: ${reason}${log ? `; log: ${log}` : ''}`)
   }
-  return result
+  return instance
 }
 
 export async function launchWebWithCoreSource(args) {
@@ -52,6 +53,8 @@ export async function launchWebWithCoreSource(args) {
     return 2
   }
 
+  requireTool('svc')
+  requireTool('pdm')
   const coreRoot = await realpath(source)
   const coreEnv = { ...process.env }
   if (coreEnv.INKCRE_DATABASE_PROVIDER === 'external') delete coreEnv.INKCRE_DATABASE_PROVIDER
@@ -60,10 +63,10 @@ export async function launchWebWithCoreSource(args) {
     throw new Error(`Core worktree does not declare the dev:database task: ${coreRoot}`)
   }
   console.log(`[core-source] Preparing ${coreRoot}`)
-  const core = await ensureTarget('database', coreRoot, coreEnv)
-  const descriptor = join(coreRoot, '.runtime', 'database', core.workspace.instance, 'runtime.json')
+  const coreInstance = await ensureTarget('database', coreRoot, coreEnv)
+  const descriptor = join(coreRoot, '.runtime', 'database', coreInstance, 'runtime.json')
   const backend = readExternalDatabaseDescriptor({ descriptor })
-  if (backend.identity !== core.workspace.instance) {
+  if (backend.identity !== coreInstance) {
     throw new Error('Core development descriptor does not match the selected worktree instance')
   }
 
@@ -76,8 +79,8 @@ export async function launchWebWithCoreSource(args) {
   if (typeof credentials.JWT_SECRET !== 'string' || !credentials.JWT_SECRET) {
     throw new Error('Selected Core development runtime has no browser credential')
   }
-  const web = await ensureTarget('web', repoRoot, process.env)
-  const url = resolveDevOrigin('web', web.workspace.instance)
+  const webInstance = await ensureTarget('web', repoRoot, process.env)
+  const url = resolveDevOrigin('web', webInstance)
 
   const id = randomUUID()
   const config = {
@@ -90,15 +93,24 @@ export async function launchWebWithCoreSource(args) {
     activeConnectionId: id,
     connections: [{ id, name: basename(coreRoot), config }],
   }
+  const postgrest = new URL(state.urls.postgrest)
   const observation = {
+    consumer: 'client-web',
     web: url.href,
+    web_worktree: repoRoot,
+    web_instance: webInstance,
+    database_provider: 'external',
+    database_configuration: '--core-source',
     core_worktree: coreRoot,
     core_instance: state.runtime_instance,
     source_revision: state.core_source_revision,
     source_fingerprint: state.source_fingerprint,
     migration_head: state.migration_head,
-    postgrest: state.urls.postgrest,
+    postgrest: postgrest.origin + postgrest.pathname,
+    stop_web: 'pnpm dev:stop (from the Web worktree)',
+    stop_core: 'svc dev stop database (from the selected Core worktree)',
   }
+  console.log(`[core-source] Starting the browser for Web instance ${webInstance}.`)
   const headless = mode === '--headless'
   const browser = await chromium.launch({ headless })
   try {
@@ -126,7 +138,7 @@ export async function launchWebWithCoreSource(args) {
       )
     })
     await Promise.all([connected, page.goto(url.href)])
-    console.log(JSON.stringify(observation))
+    console.log(JSON.stringify({ ...observation, connected: true }))
     if (!headless && browser.isConnected() && !page.isClosed()) {
       await Promise.race([
         page.waitForEvent('close', { timeout: 0 }),

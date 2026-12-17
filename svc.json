@@ -1,84 +1,136 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "dev": {
-    "targets": {
+    "resources": {
       "database": {
-        "poll_interval": 1,
-        "probe": {
-          "argv": ["node", "scripts/probe-database.mjs", "${dev.instance}"],
-          "cwd": ".",
-          "kind": "exec",
-          "output_limit": 2048,
-          "timeout": 5
+        "scope": "worktree",
+        "observations": {
+          "ready": {
+            "purpose": "runtime-readiness",
+            "probe": {
+              "argv": ["node", "scripts/probe-database.mjs", "${dev.instance}", "--svc"],
+              "cwd": ".",
+              "kind": "exec",
+              "output_limit": 2048,
+              "timeout": 5
+            }
+          }
         },
-        "provision": {
-          "argv": ["node", "scripts/database-runtime.mjs", "ensure", "${dev.instance}"],
-          "cwd": ".",
-          "env": {
-            "INKCRE_DATABASE_PROVIDER": "local"
-          },
-          "kind": "exec",
-          "mode": "run"
-        },
-        "readiness_timeout": 180,
-        "scope": "worktree"
+        "actions": {
+          "ensure": {
+            "kind": "exec",
+            "intent": "启动本工作树的数据库和 Core",
+            "traits": ["runtime", "provision"],
+            "effect_scope": "本工作树的数据库、Compose 卷与隧道",
+            "data_effect": "modify",
+            "argv": ["node", "scripts/database-runtime.mjs", "ensure", "${dev.instance}"],
+            "cwd": ".",
+            "completion": "exit",
+            "conditions": ["ready"],
+            "completion_timeout": 180,
+            "poll_interval": 1,
+            "convergent": true
+          }
+        }
       },
       "web": {
+        "scope": "worktree",
         "access": ["https://client-web-${dev.instance}.localhost/"],
-        "poll_interval": 0.5,
-        "probe": {
-          "argv": ["node", "scripts/probe-dev.mjs", "web", "${dev.instance}"],
-          "cwd": ".",
-          "kind": "exec",
-          "output_limit": 1024,
-          "timeout": 5
+        "observations": {
+          "ready": {
+            "purpose": "runtime-readiness",
+            "probe": {
+              "argv": ["node", "scripts/probe-dev.mjs", "web", "${dev.instance}"],
+              "cwd": ".",
+              "kind": "exec",
+              "output_limit": 1024,
+              "timeout": 5
+            }
+          }
         },
-        "provision": {
-          "argv": ["node", "scripts/dev.mjs", "web"],
-          "cwd": ".",
-          "kind": "exec",
-          "mode": "run"
-        },
-        "readiness_timeout": 90,
-        "scope": "worktree"
+        "actions": {
+          "ensure": {
+            "kind": "exec",
+            "intent": "启动本工作树的浏览器开发服务",
+            "traits": ["runtime"],
+            "effect_scope": "本工作树的开发进程与 Portless 路由",
+            "data_effect": "unchanged",
+            "argv": ["node", "scripts/dev.mjs", "web"],
+            "cwd": ".",
+            "completion": "ready",
+            "interruption": "terminate",
+            "conditions": ["ready"],
+            "completion_timeout": 90,
+            "poll_interval": 0.5,
+            "convergent": true
+          }
+        }
       },
       "web-ui": {
+        "scope": "worktree",
         "access": ["https://client-web-ui-${dev.instance}.localhost/"],
-        "poll_interval": 0.5,
-        "probe": {
-          "argv": ["node", "scripts/probe-dev.mjs", "web-ui", "${dev.instance}"],
-          "cwd": ".",
-          "kind": "exec",
-          "output_limit": 1024,
-          "timeout": 5
+        "observations": {
+          "ready": {
+            "purpose": "runtime-readiness",
+            "probe": {
+              "argv": ["node", "scripts/probe-dev.mjs", "web-ui", "${dev.instance}"],
+              "cwd": ".",
+              "kind": "exec",
+              "output_limit": 1024,
+              "timeout": 5
+            }
+          }
         },
-        "provision": {
-          "argv": ["node", "scripts/dev.mjs", "web-ui"],
-          "cwd": ".",
-          "kind": "exec",
-          "mode": "run"
-        },
-        "readiness_timeout": 90,
-        "scope": "worktree"
+        "actions": {
+          "ensure": {
+            "kind": "exec",
+            "intent": "启动本工作树的浏览器开发服务",
+            "traits": ["runtime"],
+            "effect_scope": "本工作树的开发进程与 Portless 路由",
+            "data_effect": "unchanged",
+            "argv": ["node", "scripts/dev.mjs", "web-ui"],
+            "cwd": ".",
+            "completion": "ready",
+            "interruption": "terminate",
+            "conditions": ["ready"],
+            "completion_timeout": 90,
+            "poll_interval": 0.5,
+            "convergent": true
+          }
+        }
       },
       "webext": {
+        "scope": "worktree",
         "access": ["https://webext-${dev.instance}.localhost/popup.html"],
-        "poll_interval": 0.5,
-        "probe": {
-          "argv": ["node", "scripts/probe-dev.mjs", "webext", "${dev.instance}"],
-          "cwd": ".",
-          "kind": "exec",
-          "output_limit": 1024,
-          "timeout": 5
+        "observations": {
+          "ready": {
+            "purpose": "runtime-readiness",
+            "probe": {
+              "argv": ["node", "scripts/probe-dev.mjs", "webext", "${dev.instance}"],
+              "cwd": ".",
+              "kind": "exec",
+              "output_limit": 1024,
+              "timeout": 5
+            }
+          }
         },
-        "provision": {
-          "argv": ["node", "scripts/dev.mjs", "webext"],
-          "cwd": ".",
-          "kind": "exec",
-          "mode": "run"
-        },
-        "readiness_timeout": 120,
-        "scope": "worktree"
+        "actions": {
+          "ensure": {
+            "kind": "exec",
+            "intent": "启动本工作树的浏览器开发服务",
+            "traits": ["runtime"],
+            "effect_scope": "本工作树的开发进程与 Portless 路由",
+            "data_effect": "unchanged",
+            "argv": ["node", "scripts/dev.mjs", "webext"],
+            "cwd": ".",
+            "completion": "ready",
+            "interruption": "terminate",
+            "conditions": ["ready"],
+            "completion_timeout": 120,
+            "poll_interval": 0.5,
+            "convergent": true
+          }
+        }
       }
     }
   }

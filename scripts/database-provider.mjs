@@ -28,26 +28,14 @@ const providerEnvironmentKeys = {
   descriptor: 'INKCRE_DATABASE_RUNTIME_DESCRIPTOR',
 }
 
-function optionalJson(path) {
+function provisionEnvironment(path) {
   if (!existsSync(path)) return {}
-  return JSON.parse(readFileSync(path, 'utf8'))
-}
-
-function provisionEnvironment(config) {
-  return config.dev?.targets?.database?.provision?.env ?? {}
-}
-
-function declaredProviderEnvironment() {
-  const base = optionalJson(baseConfigFile)
-  const local = optionalJson(localConfigFile)
-  return {
-    ...provisionEnvironment(base),
-    ...provisionEnvironment(local),
+  try {
+    const config = JSON.parse(readFileSync(path, 'utf8'))
+    return config.dev?.resources?.database?.actions?.ensure?.env ?? {}
+  } catch {
+    throw new Error(`Could not read database provider configuration from ${path}`)
   }
-}
-
-function configuredValue(name, declared) {
-  return process.env[name] ?? declared[name]
 }
 
 function validateSshTarget(value) {
@@ -64,12 +52,39 @@ function validateRemoteValue(value, label) {
   return value
 }
 
+export function resolveDatabaseProviderSelection({ forSvc = false } = {}) {
+  const base = ['svc.json', provisionEnvironment(baseConfigFile)]
+  const local = ['svc.local.json', provisionEnvironment(localConfigFile)]
+  const environment = ['environment', process.env]
+  // SVC applies the declared provision environment over the inherited environment.
+  const layers = forSvc ? [local, base, environment] : [environment, local, base]
+  const sourceFor = (name) => layers.find(([, values]) => values[name] != null)
+  const configuredValue = (name) => sourceFor(name)?.[1][name]
+  const kindKey = providerEnvironmentKeys.kind
+  const kind = configuredValue(kindKey) ?? 'local'
+  const source = sourceFor(kindKey)?.[0] ?? 'default'
+  try {
+    const provider = parseDatabaseProvider(kind, configuredValue)
+    return { provider, source }
+  } catch (error) {
+    const label = ['local', 'ssh', 'external'].includes(kind) ? kind : 'unknown'
+    throw new Error(`database provider ${label} (from ${source}): ${error.message}`)
+  }
+}
+
 export function resolveDatabaseProviderConfig() {
-  const declared = declaredProviderEnvironment()
-  const kind = configuredValue(providerEnvironmentKeys.kind, declared) ?? 'local'
+  return resolveDatabaseProviderSelection().provider
+}
+
+export function describeDatabaseProvider({ provider, source }) {
+  const target = provider.kind === 'ssh' ? ` via SSH alias ${provider.target}` : ''
+  return `${provider.kind}${target} (from ${source})`
+}
+
+function parseDatabaseProvider(kind, configuredValue) {
   if (kind === 'local') return { kind }
   if (kind === 'external') {
-    const descriptor = configuredValue(providerEnvironmentKeys.descriptor, declared)
+    const descriptor = configuredValue(providerEnvironmentKeys.descriptor)
     if (
       !descriptor ||
       !isAbsolute(descriptor) ||
@@ -80,22 +95,19 @@ export function resolveDatabaseProviderConfig() {
         'external database provider requires one absolute INKCRE_DATABASE_RUNTIME_DESCRIPTOR'
       )
     }
-    return {
-      kind,
-      descriptor: resolve(descriptor),
-    }
+    return { kind, descriptor: resolve(descriptor) }
   }
   if (kind !== 'ssh') {
-    throw new Error(`unsupported database provider: ${kind}`)
+    throw new Error('INKCRE_DATABASE_PROVIDER must be local, ssh, or external')
   }
 
-  const target = configuredValue(providerEnvironmentKeys.target, declared)
+  const target = configuredValue(providerEnvironmentKeys.target)
   if (!target) {
     throw new Error('SSH database provider requires INKCRE_DATABASE_SSH_TARGET')
   }
 
-  const dockerBin = configuredValue(providerEnvironmentKeys.dockerBin, declared) ?? 'docker'
-  const forwardHost = configuredValue(providerEnvironmentKeys.forwardHost, declared) ?? '127.0.0.1'
+  const dockerBin = configuredValue(providerEnvironmentKeys.dockerBin) ?? 'docker'
+  const forwardHost = configuredValue(providerEnvironmentKeys.forwardHost) ?? '127.0.0.1'
 
   return {
     kind,
