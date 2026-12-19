@@ -160,6 +160,7 @@ export {
   BlockForm,
   Relation,
   RelationForm,
+  type BlockFileMetadata,
   type BlockRef,
   type RelationRef,
   makeBlockProp,
