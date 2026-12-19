@@ -12,7 +12,7 @@ import {
   type ReaderOffer,
 } from './web-reader-install'
 
-const props = defineProps<{ resolver: string; compact?: boolean }>()
+const props = defineProps<{ resolver: string; count?: number }>()
 const { t } = useI18n()
 const name = computed(() => readerExtensionName(props.resolver))
 const offer = shallowRef<ReaderOffer>()
@@ -92,13 +92,20 @@ async function enable(): Promise<void> {
 </script>
 
 <template>
-  <section class="web-reader-recovery" :class="{ 'web-reader-recovery--compact': compact }">
+  <section class="web-reader-recovery" :class="{ 'web-reader-recovery--notice': count }">
     <InkLoading v-if="copy === 'searching'" :label="t('infoBase.webReader.searching')" />
     <template v-else>
-      <h4>{{ t(`infoBase.webReader.${copy}.title`) }}</h4>
-      <p>{{ t(`infoBase.webReader.${copy}.description`, { resolver }) }}</p>
+      <div v-if="count" class="web-reader-recovery__summary">
+        <strong>{{ name }}</strong>
+        <span>{{ t('infoBase.webReader.affected', count) }}</span>
+      </div>
+      <div v-if="!count || !action">
+        <h4>{{ t(`infoBase.webReader.${copy}.title`) }}</h4>
+        <p>{{ t(`infoBase.webReader.${copy}.description`, { resolver }) }}</p>
+      </div>
       <div v-if="action" class="web-reader-recovery__release">
-        <span>{{ name }} · v{{ action.release.version }}</span>
+        <span v-if="!count">{{ name }} · v{{ action.release.version }}</span>
+        <span v-else>v{{ action.release.version }}</span>
         <a :href="action.release.label" target="_blank" rel="noopener noreferrer" @click.stop>{{
           action.release.label.replace(/^https?:\/\//, '')
         }}</a>
@@ -109,7 +116,7 @@ async function enable(): Promise<void> {
       <InkButton
         v-if="action"
         theme="primary"
-        :size="compact ? 'sm' : 'md'"
+        :size="count ? 'sm' : 'md'"
         :text="
           enabling
             ? t('infoBase.webReader.enabling')
@@ -122,7 +129,7 @@ async function enable(): Promise<void> {
       <InkButton
         v-else-if="lookupError"
         theme="subtle"
-        :size="compact ? 'sm' : 'md'"
+        :size="count ? 'sm' : 'md'"
         :text="t('infoBase.webReader.action.search')"
         @click.stop="revision++"
       />
@@ -139,9 +146,36 @@ async function enable(): Promise<void> {
   line-height: 1.5;
   overflow-wrap: anywhere;
 
-  &--compact {
-    gap: sys-var(space, xs);
+  &--notice {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    width: 100%;
+    box-sizing: border-box;
+    padding: sys-var(space, sm) sys-var(space, md);
+    gap: sys-var(space, sm) sys-var(space, md);
     @include apply-font(body-sm);
+
+    & + & {
+      border-top: 1px solid sys-var(color, border, subtle);
+    }
+
+    .web-reader-recovery__release {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0 sys-var(space, sm);
+    }
+  }
+
+  &__summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 sys-var(space, sm);
+    margin-inline-end: auto;
+    color: sys-var(color, text, subtle);
+    strong {
+      color: sys-var(color, text, base);
+    }
   }
 
   h4,

@@ -3,7 +3,7 @@
   min-width: 0;
   overflow-y: auto;
   color: sys-var(color, text, base);
-  padding: clamp(48px, 9vw, 112px) clamp(24px, 7vw, 96px);
+  padding: clamp(20px, 4vw, 48px) clamp(16px, 5vw, 80px);
 
   &__view-switch {
     width: min(880px, 100%);
@@ -78,7 +78,10 @@
   }
 
   &__results {
-    margin-top: clamp(40px, 7vw, 72px);
+    margin-top: sys-var(space, lg);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: sys-var(space, md);
   }
 
   &__state {
@@ -108,6 +111,7 @@
   &__match {
     width: 100%;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: sys-var(space, sm);
     border: 1px solid sys-var(color, border, base);
     border-radius: sys-var(radius, none);
@@ -125,12 +129,6 @@
       border-color: sys-var(color, text, base);
       background: sys-var(color, surface, base);
     }
-  }
-
-  &__reader-recovery {
-    padding: sys-var(space, sm) sys-var(space, md);
-    border: 1px solid sys-var(color, border, subtle);
-    border-top: 0;
   }
 
   &__match-heading,
@@ -159,7 +157,7 @@
   }
 
   &__evidence {
-    @include apply-font(label-md);
+    @include apply-font(body-sm);
     color: sys-var(color, text, subtle);
   }
 

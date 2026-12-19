@@ -12,27 +12,21 @@ import {
 
 import type { BlockNode, RelationEdge } from './graph-model'
 
-export const GRAPH_NODE_WIDTH = 182
-export const GRAPH_NODE_HEIGHT = 122
-export const FALLBACK_NODE_WIDTH = 180
-export const FALLBACK_NODE_HEIGHT = 80
-
-export interface MeasuredNode {
-  id: string
-  position: { x: number; y: number }
-  dimensions: { width: number; height: number }
-}
+type Position = BlockNode['position']
+type Dimensions = { width: number; height: number }
+type Rectangle = Position & Dimensions
+const NODE_GAP = 24
 
 export interface LayoutContext {
   nodes: BlockNode[]
   edges: RelationEdge[]
-  measured: MeasuredNode[]
-  dragged: Set<string>
+  dimensions: ReadonlyMap<string, Dimensions>
+  pinned: ReadonlyMap<string, Position>
 }
 
 export type LayoutAlgorithm = 'hierarchical' | 'radial' | 'force'
 
-interface SimNode extends SimulationNodeDatum {
+interface SimNode extends SimulationNodeDatum, Dimensions {
   id: string
   radius: number
   targetRadius?: number
@@ -40,49 +34,117 @@ interface SimNode extends SimulationNodeDatum {
 
 type SimLink = SimulationLinkDatum<SimNode>
 
-function measuredById(ctx: LayoutContext): Map<string, MeasuredNode> {
-  return new Map(ctx.measured.map((node) => [node.id, node]))
+function dimensions(ctx: LayoutContext, id: string): Dimensions {
+  return ctx.dimensions.get(id)!
 }
 
-function pinDragged(
-  ctx: LayoutContext,
-  byId: Map<string, MeasuredNode>
-): Map<string, { x: number; y: number }> {
-  const positions = new Map<string, { x: number; y: number }>()
-  for (const node of ctx.nodes) {
-    if (ctx.dragged.has(node.id)) {
-      const current = byId.get(node.id)?.position
-      if (current) positions.set(node.id, current)
+function overlaps(a: Rectangle, b: Rectangle): boolean {
+  return (
+    a.x < b.x + b.width + NODE_GAP &&
+    a.x > b.x - a.width - NODE_GAP &&
+    a.y < b.y + b.height + NODE_GAP &&
+    a.y > b.y - a.height - NODE_GAP
+  )
+}
+
+function nearestFreePosition(rect: Rectangle, placed: Rectangle[]): Position {
+  if (!placed.some((other) => overlaps(rect, other))) return rect
+
+  let nearest = rect
+  let distance = Infinity
+  // Search along each axis so a late size change only moves nodes as far as necessary.
+  for (const axis of ['x', 'y'] as const) {
+    const size = axis === 'x' ? 'width' : 'height'
+    for (const direction of [-1, 1]) {
+      const candidate = { ...rect }
+      let obstacle = placed.find((other) => overlaps(candidate, other))
+      while (obstacle) {
+        candidate[axis] =
+          direction === 1
+            ? obstacle[axis] + obstacle[size] + NODE_GAP
+            : obstacle[axis] - rect[size] - NODE_GAP
+        obstacle = placed.find((other) => overlaps(candidate, other))
+      }
+      const shift = Math.abs(candidate[axis] - rect[axis])
+      if (shift < distance) {
+        nearest = candidate
+        distance = shift
+      }
     }
   }
-  return positions
+  return nearest
 }
 
-function applyPositions(
-  nodes: BlockNode[],
-  positions: Map<string, { x: number; y: number }>
+function placeNodes(
+  ctx: LayoutContext,
+  positions: ReadonlyMap<string, Position>,
+  order: BlockNode[]
 ): BlockNode[] {
-  return nodes.map((node) => ({
-    ...node,
-    position: positions.get(node.id) ?? node.position,
-  }))
+  const placed: Rectangle[] = []
+  const result = new Map<string, Position>()
+  for (const node of ctx.nodes) {
+    const pinned = ctx.pinned.get(node.id)
+    if (pinned) {
+      result.set(node.id, pinned)
+      placed.push({ ...pinned, ...dimensions(ctx, node.id) })
+    }
+  }
+  for (const node of order) {
+    if (result.has(node.id)) continue
+    const rect = { ...(positions.get(node.id) ?? node.position), ...dimensions(ctx, node.id) }
+    const { x, y } = nearestFreePosition(rect, placed)
+    result.set(node.id, { x, y })
+    placed.push({ ...rect, x, y })
+  }
+  return ctx.nodes.map((node) => {
+    const position = result.get(node.id)!
+    return position.x === node.position.x && position.y === node.position.y
+      ? node
+      : { ...node, position }
+  })
+}
+
+function focalFirst(nodes: BlockNode[], focalId: string | null): BlockNode[] {
+  const focal = nodes.find((node) => node.id === focalId)
+  return focal ? [focal, ...nodes.filter((node) => node !== focal)] : nodes
+}
+
+export function resolveNodeOverlaps(ctx: LayoutContext, focalId: string | null): BlockNode[] {
+  return placeNodes(ctx, new Map(), focalFirst(ctx.nodes, focalId))
+}
+
+function buildSimNodes(ctx: LayoutContext): SimNode[] {
+  return ctx.nodes.map((node) => {
+    const { width, height } = dimensions(ctx, node.id)
+    const pinned = ctx.pinned.get(node.id)
+    const position = pinned ?? node.position
+    return {
+      id: node.id,
+      width,
+      height,
+      x: position.x + width / 2,
+      y: position.y + height / 2,
+      fx: pinned ? pinned.x + width / 2 : undefined,
+      fy: pinned ? pinned.y + height / 2 : undefined,
+      radius: Math.hypot(width, height) / 2,
+    }
+  })
 }
 
 function simulate(
   simNodes: SimNode[],
-  simLinks: SimLink[],
   forces: (sim: ReturnType<typeof forceSimulation<SimNode>>) => void
-): Map<string, { x: number; y: number }> {
+): Map<string, Position> {
   const simulation = forceSimulation(simNodes).stop()
   forces(simulation)
   for (let i = 0; i < 300; i++) {
     simulation.tick()
   }
-  const positions = new Map<string, { x: number; y: number }>()
+  const positions = new Map<string, Position>()
   for (const simNode of simNodes) {
     positions.set(simNode.id, {
-      x: (simNode.x ?? 0) - GRAPH_NODE_WIDTH / 2,
-      y: (simNode.y ?? 0) - GRAPH_NODE_HEIGHT / 2,
+      x: (simNode.x ?? 0) - simNode.width / 2,
+      y: (simNode.y ?? 0) - simNode.height / 2,
     })
   }
   return positions
@@ -96,20 +158,12 @@ function buildSimLinks(simNodes: SimNode[], edges: RelationEdge[]): SimLink[] {
 }
 
 export function layoutHierarchical(ctx: LayoutContext): BlockNode[] {
-  const byId = measuredById(ctx)
-  const unpositioned = ctx.nodes.filter((node) => !ctx.dragged.has(node.id))
-  if (unpositioned.length === 0) return ctx.nodes
-
   const g = new dagre.graphlib.Graph()
   g.setDefaultEdgeLabel(() => ({}))
   g.setGraph({ rankdir: 'TB', nodesep: 80, ranksep: 120, marginx: 40, marginy: 40 })
 
-  for (const node of unpositioned) {
-    const measured = byId.get(node.id)
-    g.setNode(node.id, {
-      width: measured?.dimensions.width || FALLBACK_NODE_WIDTH,
-      height: measured?.dimensions.height || FALLBACK_NODE_HEIGHT,
-    })
+  for (const node of ctx.nodes) {
+    g.setNode(node.id, { ...dimensions(ctx, node.id) })
   }
   for (const edge of ctx.edges) {
     if (g.hasNode(edge.source) && g.hasNode(edge.target)) {
@@ -119,8 +173,8 @@ export function layoutHierarchical(ctx: LayoutContext): BlockNode[] {
 
   dagre.layout(g)
 
-  const positions = pinDragged(ctx, byId)
-  for (const node of unpositioned) {
+  const positions = new Map<string, Position>()
+  for (const node of ctx.nodes) {
     const laidOut = g.node(node.id)
     if (laidOut) {
       positions.set(node.id, {
@@ -129,20 +183,14 @@ export function layoutHierarchical(ctx: LayoutContext): BlockNode[] {
       })
     }
   }
-  return applyPositions(ctx.nodes, positions)
+  return placeNodes(ctx, positions, ctx.nodes)
 }
 
 export function layoutForce(ctx: LayoutContext): BlockNode[] {
-  const byId = measuredById(ctx)
-  const simNodes: SimNode[] = ctx.nodes.map((node) => ({
-    id: node.id,
-    x: byId.get(node.id)?.position.x ?? (Math.random() - 0.5) * 400,
-    y: byId.get(node.id)?.position.y ?? (Math.random() - 0.5) * 400,
-    radius: Math.hypot(GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT) / 2,
-  }))
+  const simNodes = buildSimNodes(ctx)
   const simLinks = buildSimLinks(simNodes, ctx.edges)
 
-  const positions = simulate(simNodes, simLinks, (simulation) => {
+  const positions = simulate(simNodes, (simulation) => {
     simulation
       .force('charge', forceManyBody().strength(-800))
       .force(
@@ -161,15 +209,10 @@ export function layoutForce(ctx: LayoutContext): BlockNode[] {
       .force('center', forceCenter(0, 0))
   })
 
-  for (const [id, position] of pinDragged(ctx, byId)) {
-    positions.set(id, position)
-  }
-  return applyPositions(ctx.nodes, positions)
+  return placeNodes(ctx, positions, ctx.nodes)
 }
 
 export function layoutRadial(ctx: LayoutContext, focalId: string | null): BlockNode[] {
-  const byId = measuredById(ctx)
-
   const adjacency = new Map<string, string[]>()
   for (const edge of ctx.edges) {
     if (!adjacency.has(edge.source)) adjacency.set(edge.source, [])
@@ -201,27 +244,23 @@ export function layoutRadial(ctx: LayoutContext, focalId: string | null): BlockN
     for (const node of ctx.nodes) ringDepth.set(node.id, 1)
   }
 
-  const maxDepth = Math.max(...ringDepth.values(), 1)
   const baseRadius = 300
   const radiusStep = 250
-  const depthRadius = new Map<number, number>()
-  for (let depth = 1; depth <= maxDepth; depth++) {
-    depthRadius.set(depth, baseRadius + (depth - 1) * radiusStep)
+  const simNodes = buildSimNodes(ctx)
+  const focal = simNodes.find((node) => node.id === focalId)
+  const centerX = focal?.fx ?? 0
+  const centerY = focal?.fy ?? 0
+  if (focal) {
+    focal.fx = centerX
+    focal.fy = centerY
   }
-
-  const simNodes: SimNode[] = ctx.nodes.map((node) => {
+  for (const node of simNodes) {
     const depth = ringDepth.get(node.id) ?? 1
-    return {
-      id: node.id,
-      x: byId.get(node.id)?.position.x ?? (Math.random() - 0.5) * 400,
-      y: byId.get(node.id)?.position.y ?? (Math.random() - 0.5) * 400,
-      radius: Math.hypot(GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT) / 2,
-      targetRadius: depth === 0 ? 0 : (depthRadius.get(depth) ?? baseRadius),
-    }
-  })
+    node.targetRadius = depth === 0 ? 0 : baseRadius + (depth - 1) * radiusStep
+  }
   const simLinks = buildSimLinks(simNodes, ctx.edges)
 
-  const positions = simulate(simNodes, simLinks, (simulation) => {
+  const positions = simulate(simNodes, (simulation) => {
     simulation
       .force('charge', forceManyBody().strength(-500))
       .force(
@@ -237,73 +276,51 @@ export function layoutRadial(ctx: LayoutContext, focalId: string | null): BlockN
           .radius((node) => node.radius + 30)
           .iterations(2)
       )
-      .force('radial', forceRadial<SimNode>((node) => node.targetRadius ?? 0, 0, 0).strength(0.8))
+      .force(
+        'radial',
+        forceRadial<SimNode>((node) => node.targetRadius ?? 0, centerX, centerY).strength(0.8)
+      )
   })
 
-  for (const [id, position] of pinDragged(ctx, byId)) {
-    positions.set(id, position)
-  }
-  return applyPositions(ctx.nodes, positions)
+  return placeNodes(ctx, positions, focalFirst(ctx.nodes, focalId))
 }
 
-export function layoutNewNodes(ctx: LayoutContext, newNodeIds: Set<string>): BlockNode[] | null {
+export function layoutNewNodes(
+  ctx: LayoutContext,
+  newNodeIds: ReadonlySet<string>
+): BlockNode[] | null {
+  const existingNodes = ctx.nodes.filter((node) => !newNodeIds.has(node.id))
+  if (existingNodes.length === 0) return null
+
   const newNodes = ctx.nodes.filter((node) => newNodeIds.has(node.id))
-  const existingPositions = new Map<string, { x: number; y: number }>()
-  for (const node of ctx.nodes) {
-    if (!newNodeIds.has(node.id)) existingPositions.set(node.id, node.position)
+  const anchors = new Map(existingNodes.map((node) => [node.id, node]))
+  const fallback = {
+    x:
+      existingNodes.reduce(
+        (sum, node) => sum + node.position.x + dimensions(ctx, node.id).width,
+        0
+      ) / existingNodes.length,
+    y: existingNodes.reduce((sum, node) => sum + node.position.y, 0) / existingNodes.length,
   }
-
-  if (existingPositions.size === 0) {
-    return null
-  }
-
-  const spacing = 250
-  const positions = new Map<string, { x: number; y: number }>()
-  const connectionCount = new Map<string, number>()
-
-  const anchor = (connectedId: string): { x: number; y: number } | null => {
-    const connectedPos = existingPositions.get(connectedId)
-    if (!connectedPos) return null
-    const offsetIndex = connectionCount.get(connectedId) ?? 0
-    connectionCount.set(connectedId, offsetIndex + 1)
-    return {
-      x: connectedPos.x + GRAPH_NODE_WIDTH + spacing,
-      y: connectedPos.y + offsetIndex * (GRAPH_NODE_HEIGHT + 50),
-    }
-  }
-
-  let sumX = 0
-  let sumY = 0
-  for (const pos of existingPositions.values()) {
-    sumX += pos.x
-    sumY += pos.y
-  }
+  const positions = new Map<string, Position>()
+  const nextY = new Map<string | undefined, number>()
 
   for (const newNode of newNodes) {
     const connectedEdge = ctx.edges.find(
       (edge) =>
-        (edge.source === newNode.id && existingPositions.has(edge.target)) ||
-        (edge.target === newNode.id && existingPositions.has(edge.source))
+        (edge.source === newNode.id && anchors.has(edge.target)) ||
+        (edge.target === newNode.id && anchors.has(edge.source))
     )
     const connectedId =
       connectedEdge && connectedEdge.source === newNode.id
         ? connectedEdge.target
         : connectedEdge?.source
-    const position = connectedId ? anchor(connectedId) : null
-    if (position) {
-      positions.set(newNode.id, position)
-    } else {
-      const fallbackIndex = newNodes.indexOf(newNode)
-      positions.set(newNode.id, {
-        x: sumX / existingPositions.size + GRAPH_NODE_WIDTH + spacing,
-        y: sumY / existingPositions.size + fallbackIndex * (GRAPH_NODE_HEIGHT + 50),
-      })
-    }
+    const anchor = connectedId ? anchors.get(connectedId) : undefined
+    const x = anchor ? anchor.position.x + dimensions(ctx, anchor.id).width : fallback.x
+    const y = nextY.get(connectedId) ?? anchor?.position.y ?? fallback.y
+    positions.set(newNode.id, { x: x + 250, y })
+    nextY.set(connectedId, y + dimensions(ctx, newNode.id).height + 50)
   }
 
-  return ctx.nodes.map((node) =>
-    newNodeIds.has(node.id) && positions.has(node.id)
-      ? { ...node, position: positions.get(node.id)! }
-      : node
-  )
+  return placeNodes(ctx, positions, [...existingNodes, ...newNodes])
 }

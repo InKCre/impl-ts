@@ -448,6 +448,7 @@
       }
     },
     "webReader": {
+      "affected": "{count} 个条目缺少预览",
       "searching": "正在查找 Web 阅读器…",
       "enabling": "正在启用阅读器…",
       "unknown": {

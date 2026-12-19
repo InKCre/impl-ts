@@ -135,7 +135,7 @@ export function registerGitHubNativeTests(): void {
       },
       { postgrestUrl, jwtSecret, peerId }
     )
-    const createdBlocks: number[] = []
+    const createdBlocks: { id: number }[] = []
     const createdRelations: number[] = []
     async function createBlock(resolver: string, content: unknown): Promise<number> {
       const response = await fetch(`${postgrestUrl}blocks`, {
@@ -145,7 +145,7 @@ export function registerGitHubNativeTests(): void {
       })
       expect(response.status, await response.clone().text()).toBe(201)
       const [block] = await response.json()
-      createdBlocks.push(block.id)
+      createdBlocks.push(block)
       return block.id
     }
     async function relate(from: number, to: number, content: string): Promise<number> {
@@ -233,23 +233,60 @@ export function registerGitHubNativeTests(): void {
       }
 
       const beforeReaderInstall = await githubSelections()
+      const semanticEndpoint = `${process.env.INKCRE_E2E_CORE_URL}semantic-retrieval`
+      const semanticBlocks = createdBlocks.filter(({ id }) => id !== invalid)
+      await page.route(semanticEndpoint, (route) =>
+        route.fulfill({
+          json: {
+            profile: 1,
+            metric: 'cosine',
+            matches: semanticBlocks.map((entity) => ({ type: 'block', entity, score: 0.8 })),
+          },
+        })
+      )
+      await page.goto('/info-base/list?mode=semantic&q=github')
+      for (const { id } of semanticBlocks) {
+        await expect(page.getByText(`block:${id}`, { exact: true })).toBeVisible()
+      }
+      const listRecovery = page.locator('.info-base-list-view .web-reader-recovery')
+      const install = { name: 'Install and enable', exact: true }
+      await expect(listRecovery.getByRole('button', install)).toBeEnabled()
+      await expect(listRecovery).toHaveCount(1)
+      await page.unroute(semanticEndpoint)
+
+      const graph = page.locator('.graph-view')
+      const graphRecovery = graph.locator('.web-reader-recovery')
+      const graphPath = `/info-base/graph?focal_block=${list}`
+      const graphPreviews = [
+        [list, 'Fixture Favorites'],
+        [repository, 'fixture-org/demo'],
+        [user, 'Fixture Reader'],
+      ] as const
+      const graphEntry = (id: number) =>
+        graph.getByRole('button', { name: `Explore entry #${id}`, exact: true })
+      await page.goto(graphPath)
+      for (const [id] of graphPreviews) await expect(graphEntry(id)).toBeInViewport({ ratio: 0.99 })
+      await expect(graphRecovery.getByRole('button', install)).toBeEnabled()
+      await expect(graphRecovery).toHaveCount(1)
+      await expect(graph).not.toContainText('Preview unavailable')
+
       const contentPath = `/info-base/graph/blocks/${list}/content`
       await page.goto(contentPath)
       const readerPopup = page.locator('.solved-content-popup')
       await expect(readerPopup.getByText(`inkcre/github · v${version}`)).toBeVisible()
-      const node = page.locator(`.vue-flow__node[data-id="${list}"]`)
-      await expect(node.locator('.web-reader-recovery')).toContainText(
-        `inkcre/github · v${version}`
-      )
-      await expect(node).not.toContainText('Preview unavailable')
+      await expect(page.locator('.web-reader-recovery')).toHaveCount(1)
       const source = registryOrigin ?? publishingRepository
       await expect(
         readerPopup.getByRole('link', { name: source.replace(/^https?:\/\//, '') })
       ).toHaveAttribute('href', source)
-      await readerPopup.getByRole('button', { name: 'Install and enable', exact: true }).click()
+      await readerPopup.getByRole('button', install).click()
       await expect(readerPopup.getByRole('heading', { name: 'Fixture Favorites' })).toBeVisible()
-      await expect(node.locator('.github-content--compact')).toContainText('Fixture Favorites')
-      await expect(node.locator('.web-reader-recovery')).toHaveCount(0)
+      for (const [id, title] of graphPreviews) {
+        await expect(
+          graph.locator(`.vue-flow__node[data-id="${id}"] .github-content--compact`)
+        ).toContainText(title)
+      }
+      await expect(graphRecovery).toHaveCount(0)
 
       await expect(page).toHaveURL(new RegExp(`${contentPath}$`))
       const afterReaderInstall = await githubSelections()
@@ -269,29 +306,38 @@ export function registerGitHubNativeTests(): void {
       const row = card.locator('.extension-card__peer-row').filter({ hasText: 'This browser' })
       await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
       if (!registryOrigin) holdRemoteEntry()
-      await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
+      await page.goto(graphPath, { waitUntil: 'domcontentloaded' })
       if (!registryOrigin) {
         await expect.poll(() => remoteEntryPending).toBe(true)
-        await expect(
-          page.getByRole('button', { name: `Explore entry #${list}`, exact: true })
-        ).toBeVisible()
+        await expect(graphEntry(list)).toBeVisible()
+        await expect(graphRecovery).toHaveCount(0)
+        await expect(graph).not.toContainText(/Unknown resolver ID|Preview unavailable/)
         releaseRemoteEntry?.()
       }
-      await expect(
-        page
-          .getByRole('button', { name: `Explore entry #${list}`, exact: true })
-          .locator('.github-content--compact')
-      ).toContainText('Fixture Favorites')
-      await expect(
-        page
-          .getByRole('button', { name: `Explore entry #${repository}`, exact: true })
-          .locator('.github-content--compact')
-      ).toContainText('fixture-org/demo')
-      await expect(
-        page
-          .getByRole('button', { name: `Explore entry #${user}`, exact: true })
-          .locator('.github-content--compact')
-      ).toContainText('Fixture Reader')
+      for (const [id, title] of graphPreviews) {
+        await expect(graphEntry(id).locator('.github-content--compact')).toContainText(title)
+        await expect(graphEntry(id)).toBeInViewport({ ratio: 0.99 })
+      }
+      await expect
+        .poll(
+          () =>
+            graph.locator('.vue-flow__node .block-node').evaluateAll((cards) => {
+              const boxes = cards.map((card) => card.getBoundingClientRect())
+              return boxes.some((box, index) =>
+                boxes
+                  .slice(index + 1)
+                  .some(
+                    (other) =>
+                      box.left < other.right &&
+                      other.left < box.right &&
+                      box.top < other.bottom &&
+                      other.top < box.bottom
+                  )
+              )
+            }),
+          { message: 'Graph nodes should not overlap in the default layout' }
+        )
+        .toBe(false)
       for (const [id, title] of [
         [user, 'Fixture Reader'],
         [organization, '@fixture-org'],
@@ -561,7 +607,7 @@ export function registerGitHubNativeTests(): void {
       if (!page.isClosed()) await page.goto('about:blank').catch(() => {})
       for (const id of createdRelations)
         await fetch(`${postgrestUrl}relations?id=eq.${id}`, { method: 'DELETE', headers })
-      for (const id of createdBlocks)
+      for (const { id } of createdBlocks)
         await fetch(`${postgrestUrl}blocks?id=eq.${id}`, { method: 'DELETE', headers })
       await fetch(`${postgrestUrl}peers?id=eq.${peerId}`, { method: 'DELETE', headers })
       if (configuredRegistry) {

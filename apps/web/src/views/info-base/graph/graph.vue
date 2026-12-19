@@ -5,6 +5,7 @@ import { VueFlow, useNodesInitialized, useVueFlow, type NodeDragEvent } from '@v
 import { InkButton, InkDropdown, InkForm, InkLoading, InkPlaceholder } from '@inkcre/ui-web'
 import { getInfoBaseRouter, type InfoBaseRoute } from '@inkcre/core'
 
+import WebReaderNotices from '@/components/info-base/WebReaderNotices.vue'
 import BlockNodeComponent from '@/components/info-base/BlockNode/BlockNode.vue'
 import RelationEdgeComponent from '@/components/info-base/RelationEdge/RelationEdge.vue'
 import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/BlockInspectorPopup.vue'
@@ -17,31 +18,35 @@ import {
   layoutHierarchical,
   layoutNewNodes,
   layoutRadial,
-  type MeasuredNode,
+  resolveNodeOverlaps,
+  type LayoutAlgorithm,
+  type LayoutContext,
 } from './graph-layouts'
 import { useGraphScene } from './useGraphScene'
 
 const { t } = useI18n()
 const container = ref<HTMLElement | null>(null)
+const layoutRequest = ref(0)
+const newNodeIds = new Set<string>()
+const dragStartPositions = new Map<string, BlockNode['position']>()
+let autoFit = true
+let replaceLayout = false
+let focusAfterLayout: number | null = null
+let realizedAlgorithm: LayoutAlgorithm | undefined
+let realization = 0
 
 const scene = useGraphScene({
   layoutAndRoute: () => {
-    layoutMeasuredNodes()
-    updateNodeInternals(nodes.value.map((node) => node.id))
-    void nextTick(() => routeEdges())
+    autoFit = true
+    replaceLayout = true
+    newNodeIds.clear()
+    focusAfterLayout = null
+    layoutRequest.value++
   },
   layoutMergedAndRoute: (newBlockIds: number[], focusBlock: number | null) => {
-    const laidOut = layoutNewNodes(layoutContext(), new Set(newBlockIds.map(String)))
-    if (laidOut) {
-      nodes.value = laidOut
-    } else {
-      layoutMeasuredNodes()
-    }
-    updateNodeInternals(nodes.value.map((node) => node.id))
-    void nextTick(() => {
-      routeEdges()
-      if (focusBlock !== null) focusCameraOnNode(focusBlock)
-    })
+    for (const id of newBlockIds) newNodeIds.add(String(id))
+    focusAfterLayout = focusBlock
+    layoutRequest.value++
   },
 })
 const {
@@ -53,11 +58,8 @@ const {
   direction,
   expansionMode,
   layoutAlgorithm,
-  pendingCamera,
-  skipLayout,
   selectedBlock,
   positionCache,
-  draggedNodes,
   currentRoute,
   sceneKey,
   focalBlock,
@@ -68,6 +70,12 @@ const {
   focusBlock,
   focusRelation,
 } = scene
+
+const missingReaders = computed(() =>
+  nodes.value.flatMap(({ data }) =>
+    data.previewStatus === 'missing-reader' ? [data.block.resolver] : []
+  )
+)
 
 const scaleOptions = computed(() => [
   { value: 'compact', label: t('infoBase.graph.scale.compact') },
@@ -95,41 +103,32 @@ const {
   zoomOut,
   getNodes,
   onMoveStart,
-  updateNodeInternals,
   setViewport,
   getViewport,
+  viewportHelper,
+  dimensions: canvas,
 } = useVueFlow()
 const nodesInitialized = useNodesInitialized()
-onMoveStart(() => {
-  pendingCamera.value = false
-})
+// Fit asynchronous previews until the user takes control of the viewport.
+function stopAutoFit(): void {
+  autoFit = false
+  focusAfterLayout = null
+}
+onMoveStart(stopAutoFit)
 
-function measuredNodes(): MeasuredNode[] {
-  return getNodes.value.map((node) => ({
-    id: node.id,
-    position: node.position,
-    dimensions: node.dimensions,
-  }))
+function zoom(step: typeof zoomIn): void {
+  stopAutoFit()
+  void step()
 }
 
-function layoutContext() {
-  return {
-    nodes: nodes.value,
-    edges: edges.value,
-    measured: measuredNodes(),
-    dragged: draggedNodes,
-  }
-}
-
-function layoutMeasuredNodes(): void {
-  const context = layoutContext()
+function layoutMeasuredNodes(context: LayoutContext, focalId: string | null): BlockNode[] {
   if (layoutAlgorithm.value === 'radial') {
-    nodes.value = layoutRadial(context, focalBlock.value !== null ? String(focalBlock.value) : null)
-  } else if (layoutAlgorithm.value === 'force') {
-    nodes.value = layoutForce(context)
-  } else {
-    nodes.value = layoutHierarchical(context)
+    return layoutRadial(context, focalId)
   }
+  if (layoutAlgorithm.value === 'force') {
+    return layoutForce(context)
+  }
+  return layoutHierarchical(context)
 }
 
 function routeEdges(): void {
@@ -160,9 +159,6 @@ function routeEdges(): void {
   })
 }
 
-const realizing = ref(false)
-let realizationRequested = false
-
 function focusCameraOnNode(blockId: number): void {
   const node = getNodes.value.find((n) => n.id === String(blockId))
   if (!node) return
@@ -182,72 +178,88 @@ function focusCameraOnNode(blockId: number): void {
   )
 }
 
+function fitCamera(): void {
+  const narrow = (container.value?.clientWidth ?? 0) < 640
+  const focalId =
+    focalBlock.value ??
+    (scene.sceneAddress.value?.type === 'path' ? scene.sceneAddress.value.from : null)
+  const visibleNodes =
+    narrow && focalId !== null ? [String(focalId)] : nodes.value.map((node) => node.id)
+  void fitView({
+    nodes: visibleNodes,
+    minZoom: 0.05,
+    maxZoom: 1,
+    padding: 0.3,
+    duration: 0,
+  })
+}
+
 async function realizeScene(): Promise<void> {
-  if (realizing.value) {
-    realizationRequested = true
+  if (
+    status.value !== 'ready' ||
+    !nodesInitialized.value ||
+    !viewportHelper.value.viewportInitialized
+  )
     return
+  const dimensions = new Map(getNodes.value.map((node) => [node.id, node.dimensions]))
+  if (nodes.value.some((node) => !dimensions.has(node.id))) return
+
+  const pinned = new Map(positionCache)
+  for (const node of getNodes.value) {
+    if (dragStartPositions.has(node.id)) pinned.set(node.id, node.position)
   }
-  realizing.value = true
-  const current = scene.epoch.value
-  try {
-    updateNodeInternals(nodes.value.map((node) => node.id))
-    setTimeout(() => {
-      if (current !== scene.epoch.value) {
-        realizing.value = false
-        return
-      }
-      if (!skipLayout.value) {
-        layoutMeasuredNodes()
-      }
-      routeEdges()
-      if (!pendingCamera.value) {
-        realizing.value = false
-        return
-      }
-      pendingCamera.value = false
-      const narrow = (container.value?.clientWidth ?? 0) < 640
-      const focalId =
-        focalBlock.value ??
-        (scene.sceneAddress.value?.type === 'path' ? scene.sceneAddress.value.from : null)
-      const visibleNodes =
-        narrow && focalId !== null ? [String(focalId)] : nodes.value.map((node) => node.id)
-      void fitView({
-        nodes: visibleNodes,
-        minZoom: 0.05,
-        maxZoom: 1,
-        padding: 0.3,
-        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260,
-      }).finally(() => {
-        realizing.value = false
-        if (realizationRequested) {
-          realizationRequested = false
-          void realizeScene()
-        }
-      })
-    }, 100)
-  } catch (error) {
-    realizing.value = false
-    console.error('[Graph] realizeScene error:', error)
+  const context = { nodes: nodes.value, edges: edges.value, dimensions, pinned }
+  const focalId = focalBlock.value === null ? null : String(focalBlock.value)
+  const laidOut =
+    replaceLayout || realizedAlgorithm !== layoutAlgorithm.value
+      ? layoutMeasuredNodes(context, focalId)
+      : newNodeIds.size > 0
+        ? (layoutNewNodes(context, newNodeIds) ?? layoutMeasuredNodes(context, focalId))
+        : resolveNodeOverlaps(context, focalId)
+  replaceLayout = false
+  realizedAlgorithm = layoutAlgorithm.value
+  newNodeIds.clear()
+  if (laidOut.some((node, index) => node !== nodes.value[index])) nodes.value = laidOut
+
+  const revision = ++realization
+  const epoch = scene.epoch.value
+  const request = layoutRequest.value
+  await nextTick()
+  if (revision !== realization || epoch !== scene.epoch.value || request !== layoutRequest.value)
+    return
+  routeEdges()
+  if (focusAfterLayout !== null) {
+    const block = focusAfterLayout
+    focusAfterLayout = null
+    autoFit = false
+    focusCameraOnNode(block)
+  } else if (autoFit) {
+    fitCamera()
   }
 }
 
 function refocus(): void {
-  pendingCamera.value = true
-  void realizeScene()
+  autoFit = true
+  fitCamera()
 }
 
 function onNodeDragStart(event: NodeDragEvent): void {
-  pendingCamera.value = false
-  draggedNodes.add(event.node.id)
+  for (const node of event.nodes) dragStartPositions.set(node.id, { ...node.position })
 }
 
 function onNodeDrag(_event: NodeDragEvent): void {
+  stopAutoFit()
   routeEdges()
 }
 
 function onNodeDragStop(event: NodeDragEvent): void {
-  positionCache.set(event.node.id, { ...event.node.position })
-  draggedNodes.delete(event.node.id)
+  for (const node of event.nodes) {
+    const start = dragStartPositions.get(node.id)
+    if (start && (start.x !== node.position.x || start.y !== node.position.y)) {
+      positionCache.set(node.id, { ...node.position })
+    }
+    dragStartPositions.delete(node.id)
+  }
   routeEdges()
 }
 
@@ -260,21 +272,23 @@ watch(
   { immediate: true }
 )
 watch(direction, applyPresentation)
-watch(layoutAlgorithm, () => {
-  layoutMeasuredNodes()
-  void nextTick(() => routeEdges())
-})
 watch(
   [
     nodesInitialized,
+    () => viewportHelper.value.viewportInitialized,
+    () => canvas.value.width,
+    () => canvas.value.height,
     () =>
       getNodes.value
         .map((node) => `${node.id}:${node.dimensions.width}:${node.dimensions.height}`)
         .join(','),
+    layoutAlgorithm,
+    layoutRequest,
   ],
   () => {
-    if (nodesInitialized.value) void realizeScene()
-  }
+    void realizeScene()
+  },
+  { flush: 'post' }
 )
 
 function inspectBlock(block: number): void {
@@ -352,6 +366,7 @@ function closeSidePanel(): void {
         </details>
       </div>
     </header>
+    <WebReaderNotices v-if="currentRoute?.name !== 'solved-content'" :resolvers="missingReaders" />
 
     <div v-if="status === 'loading' && nodes.length === 0" class="graph-view__state" role="status">
       <InkLoading />
@@ -431,14 +446,14 @@ function closeSidePanel(): void {
           aria-label="Zoom in"
           type="square"
           theme="subtle"
-          @click="zoomIn()"
+          @click="zoom(zoomIn)"
         />
         <InkButton
           icon="i-mdi-minus"
           aria-label="Zoom out"
           type="square"
           theme="subtle"
-          @click="zoomOut()"
+          @click="zoom(zoomOut)"
         />
         <InkButton
           icon="i-mdi-crosshairs-gps"

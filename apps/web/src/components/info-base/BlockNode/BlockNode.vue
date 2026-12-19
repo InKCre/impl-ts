@@ -2,7 +2,7 @@
 import { Handle, Position } from '@vue-flow/core'
 import { InkLoading } from '@inkcre/ui-web'
 import { useI18n } from 'vue-i18n'
-import WebReaderRecovery from '@/components/info-base/WebReaderRecovery.vue'
+import { readerExtensionName } from '@/components/info-base/web-reader-install'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
 import type { BlockNodeProps } from './BlockNode'
 import { blockNodeEmits } from './BlockNode'
@@ -61,15 +61,12 @@ const inspect = () => emit('inspect', props.data.block.id)
         :resolver="data.resolver"
         :solved-content="data.solvedContent"
       />
-      <span v-else-if="data.previewStatus === 'missing-reader'">{{
-        t('infoBase.graph.exploreBlock', { block: data.block.id })
+      <span v-else-if="data.previewStatus === 'missing-reader'" class="block-node__preview-error">{{
+        readerExtensionName(data.block.resolver) ?? data.block.resolver
       }}</span>
       <span v-else class="block-node__preview-error">{{
         t('infoBase.graph.previewUnavailable')
       }}</span>
-    </div>
-    <div v-if="data.previewStatus === 'missing-reader'" class="block-node__recovery nodrag nopan">
-      <WebReaderRecovery :resolver="data.block.resolver" compact />
     </div>
     <footer>
       <span class="block-node__identity">#{{ data.block.id }}</span>

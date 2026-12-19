@@ -19,7 +19,7 @@ import {
 
 import { extensionHostConnectionReady, extensionHostRestoreState, getExtensionHost } from '@/core'
 import { blockNode, relationEdge, type BlockNode, type RelationEdge } from './graph-model'
-import { layoutNewNodes, type LayoutAlgorithm } from './graph-layouts'
+import type { LayoutAlgorithm } from './graph-layouts'
 
 export type { LayoutAlgorithm }
 
@@ -73,14 +73,10 @@ export function useGraphScene(hooks: GraphSceneHooks) {
   const layoutAlgorithm = ref<LayoutAlgorithm>(
     (localStorage.getItem(LAYOUT_KEY) as LayoutAlgorithm) || 'radial'
   )
-  const previewReady = ref(false)
-  const pendingCamera = ref(false)
   const transitioning = ref(false)
-  const skipLayout = ref(false)
   const selectedBlock = ref<number | null>(null)
 
   const positionCache = new Map<string, { x: number; y: number }>()
-  const draggedNodes = new Set<string>()
 
   let generation = 0
   const epoch = ref(0)
@@ -202,16 +198,10 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     )
     applyPresentation()
     void loadPreviews(graph.blocks, incident, generation)
-    setTimeout(() => {
-      hooks.layoutAndRoute()
-    }, 100)
+    hooks.layoutAndRoute()
   }
 
   const pendingPreviews = shallowRef<PendingPreview[]>([])
-
-  function updatePreviewReady(): void {
-    previewReady.value = nodes.value.every((node) => node.data.previewStatus !== 'loading')
-  }
 
   async function resolvePreview(entry: PendingPreview, allowRestoreRetry: boolean): Promise<void> {
     if (!entry.owns()) return
@@ -247,7 +237,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
           : node
       )
     }
-    if (entry.owns()) updatePreviewReady()
   }
 
   watch([extensionHostRestoreState, pendingPreviews], ([state]) => {
@@ -291,7 +280,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     incident: Map<number, Relation[]>,
     current: number
   ): Promise<void> {
-    previewReady.value = false
     const meta = { ...configStore.metaConfig }
     const host = getExtensionHost()
     const owns = () =>
@@ -308,7 +296,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       }
     }
     await Promise.all(Array.from({ length: Math.min(4, blocks.length) }, () => worker()))
-    if (owns()) updatePreviewReady()
   }
 
   async function loadScene(restored?: LexicalRetrievalResult): Promise<void> {
@@ -321,8 +308,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       status.value = 'loading'
     }
     delegationUnavailable.value = false
-    previewReady.value = false
-    pendingCamera.value = true
     try {
       const address = sceneAddress.value
       if (!address) return
@@ -472,9 +457,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     if (newBlocks.length === 0 && newRelations.length === 0) {
       applyPresentation()
       if (newFocalBlock !== null) {
-        setTimeout(() => {
-          hooks.layoutMergedAndRoute([], newFocalBlock)
-        }, 100)
+        hooks.layoutMergedAndRoute([], newFocalBlock)
       }
       return
     }
@@ -521,16 +504,10 @@ export function useGraphScene(hooks: GraphSceneHooks) {
 
     void loadPreviews(newBlocks, incident, generation)
 
-    skipLayout.value = true
-    setTimeout(() => {
-      hooks.layoutMergedAndRoute(
-        newBlocks.map((block) => block.id),
-        newFocalBlock
-      )
-      setTimeout(() => {
-        skipLayout.value = false
-      }, 200)
-    }, 100)
+    hooks.layoutMergedAndRoute(
+      newBlocks.map((block) => block.id),
+      newFocalBlock
+    )
   }
 
   return {
@@ -542,13 +519,9 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     direction,
     expansionMode,
     layoutAlgorithm,
-    previewReady,
-    pendingCamera,
     transitioning,
-    skipLayout,
     selectedBlock,
     positionCache,
-    draggedNodes,
     epoch,
     currentRoute,
     sceneAddress,
@@ -562,6 +535,5 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     focusRelation,
     setNodeFocusing,
     mergeGraph,
-    layoutNewNodes,
   }
 }

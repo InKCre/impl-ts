@@ -32,7 +32,8 @@ import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/Bloc
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
-import WebReaderRecovery from '@/components/info-base/WebReaderRecovery.vue'
+import WebReaderNotices from '@/components/info-base/WebReaderNotices.vue'
+import { readerExtensionName } from '@/components/info-base/web-reader-install'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
 import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 
@@ -61,6 +62,13 @@ const restoring = computed(
   () =>
     extensionHostConnectionReady.value &&
     ['idle', 'restoring'].includes(extensionHostRestoreState.value)
+)
+const missingReaders = computed(() =>
+  restoring.value
+    ? []
+    : semanticMatches.value.flatMap(({ match, previewStatus }) =>
+        match.type === 'block' && previewStatus === 'missing-reader' ? [match.entity.resolver] : []
+      )
 )
 const status = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
 const matches = shallowRef<RecallGroup<LexicalRecallMatch>[]>([])
@@ -245,6 +253,10 @@ function refresh(): void {
     </header>
 
     <section class="info-base-list-view__results" aria-live="polite">
+      <WebReaderNotices
+        v-if="currentInfoBaseRoute?.name !== 'solved-content'"
+        :resolvers="missingReaders"
+      />
       <div
         v-if="status === 'loading'"
         class="info-base-list-view__skeletons"
@@ -308,7 +320,6 @@ function refresh(): void {
             class="info-base-list-view__match"
             @click="openSemantic(item.match)"
           >
-            <strong>{{ item.match.type }}:{{ item.match.entity.id }}</strong>
             <PreviewRenderer
               v-if="item.resolver"
               :resolver="item.resolver"
@@ -326,21 +337,15 @@ function refresh(): void {
               "
               :label="t('common.loading')"
             />
-            <span v-else-if="item.previewStatus === 'error'">{{
-              t('infoBase.list.noPreview')
+            <span v-else-if="item.previewStatus === 'missing-reader'">{{
+              readerExtensionName(item.match.entity.resolver) ?? item.match.entity.resolver
             }}</span>
-            <span class="info-base-list-view__evidence"
-              >{{ t('infoBase.list.score') }} · {{ formatRank(item.match.score) }}</span
-            >
+            <span v-else>{{ t('infoBase.list.noPreview') }}</span>
+            <span class="info-base-list-view__evidence">
+              <span>{{ item.match.type }}:{{ item.match.entity.id }}</span>
+              <span>{{ t('infoBase.list.score') }} · {{ formatRank(item.match.score) }}</span>
+            </span>
           </button>
-          <div
-            v-if="
-              item.match.type === 'block' && item.previewStatus === 'missing-reader' && !restoring
-            "
-            class="info-base-list-view__reader-recovery"
-          >
-            <WebReaderRecovery :resolver="item.match.entity.resolver" compact />
-          </div>
         </li>
       </ol>
     </section>

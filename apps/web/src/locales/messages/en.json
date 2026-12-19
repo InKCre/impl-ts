@@ -448,6 +448,7 @@
       }
     },
     "webReader": {
+      "affected": "{count} entry without a preview | {count} entries without previews",
       "searching": "Looking for a Web reader…",
       "enabling": "Enabling reader…",
       "unknown": {
