@@ -1,5 +1,11 @@
 # @inkcre/core
 
+## 0.4.12
+
+### Patch Changes
+
+- fa18c02: 将原件块的文件元数据写入 content，继续支持历史存储指针。WebExt 保存 PDF 和 B 站封面时记录文件类型、大小和来源。
+
 ## 0.4.11
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @inkcre/ext-local-files
 
+## 0.2.9
+
+### Patch Changes
+
+- Updated dependencies [fa18c02]
+  - @inkcre/core@0.4.12
+
 ## 0.2.8
 
 ### Patch Changes
