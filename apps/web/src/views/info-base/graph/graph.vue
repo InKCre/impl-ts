@@ -137,6 +137,7 @@ function routeEdges(): void {
     getNodes.value.map((node) => [
       node.id,
       {
+        ...node.dimensions,
         x: node.position.x + node.dimensions.width / 2,
         y: node.position.y + node.dimensions.height / 2,
       },
@@ -148,8 +149,10 @@ function routeEdges(): void {
     if (!source || !target) return edge
     const dx = target.x - source.x
     const dy = target.y - source.y
+    const horizontalSpace = Math.abs(dx) - (source.width + target.width) / 2
+    const verticalSpace = Math.abs(dy) - (source.height + target.height) / 2
     const [from, to] =
-      Math.abs(dx) > Math.abs(dy)
+      horizontalSpace > verticalSpace
         ? dx > 0
           ? ['right', 'left']
           : ['left', 'right']
@@ -333,6 +336,29 @@ function closeSidePanel(): void {
         </p>
       </div>
       <div class="graph-view__actions">
+        <div v-if="nodes.length" class="graph-view__viewport-controls">
+          <InkButton
+            icon="i-mdi-plus"
+            aria-label="Zoom in"
+            type="square"
+            theme="subtle"
+            @click="zoom(zoomIn)"
+          />
+          <InkButton
+            icon="i-mdi-minus"
+            aria-label="Zoom out"
+            type="square"
+            theme="subtle"
+            @click="zoom(zoomOut)"
+          />
+          <InkButton
+            icon="i-mdi-crosshairs-gps"
+            aria-label="Focus current"
+            type="square"
+            theme="subtle"
+            @click="refocus"
+          />
+        </div>
         <InkButton
           v-if="focalRelation !== null"
           :text="t('infoBase.graph.relationDetails')"
@@ -443,29 +469,6 @@ function closeSidePanel(): void {
       <template #edge-relation="edgeProps">
         <RelationEdgeComponent v-bind="edgeProps" @focus="focusRelation" />
       </template>
-      <div class="graph-view__viewport-controls">
-        <InkButton
-          icon="i-mdi-plus"
-          aria-label="Zoom in"
-          type="square"
-          theme="subtle"
-          @click="zoom(zoomIn)"
-        />
-        <InkButton
-          icon="i-mdi-minus"
-          aria-label="Zoom out"
-          type="square"
-          theme="subtle"
-          @click="zoom(zoomOut)"
-        />
-        <InkButton
-          icon="i-mdi-crosshairs-gps"
-          aria-label="Focus current"
-          type="square"
-          theme="subtle"
-          @click="refocus"
-        />
-      </div>
     </VueFlow>
 
     <div v-if="isSidePanelOpen" class="graph-view__scrim" @click="closeSidePanel" />

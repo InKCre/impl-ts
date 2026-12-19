@@ -15,7 +15,8 @@ import type { BlockNode, RelationEdge } from './graph-model'
 type Position = BlockNode['position']
 type Dimensions = { width: number; height: number }
 type Rectangle = Position & Dimensions
-const NODE_GAP = 24
+// Leave room for a short relation label between neighboring cards.
+const NODE_GAP = 56
 
 export interface LayoutContext {
   nodes: BlockNode[]
