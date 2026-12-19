@@ -2,7 +2,7 @@ import { dirname, resolve, sep } from 'node:path'
 import { mkdir, writeFile } from 'node:fs/promises'
 
 const root = resolve(process.argv[2])
-const origin = 'https://preview-client-web-pr-272.inkcre-client-web.pages.dev'
+const origin = 'https://637eeddb.inkcre-client-web.pages.dev'
 const sha = '32aeb2605d0e57b1aaa7a12e51c9dc1118a4b486'
 const candidate = await (await fetch(origin + '/preview-candidate.json')).json()
 if (candidate.source_revision !== sha)

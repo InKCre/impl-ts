@@ -54,4 +54,4 @@ WEB_DIST="$BENCH_DIR/web-dist" GITHUB_DIST="$BENCH_DIR/github-dist" \
   RESULTS="$BENCH_DIR/results.json" ROUNDS=5 node "$BENCH_SCRIPTS/run.mjs"
 ```
 
-插件下载脚本会检查预览候选 SHA。预览更新后，使用已保留的同提交缓存，或从同一 checkout 通过 `agent-build pnpm --filter @inkcre/ext-github build --outDir "$BENCH_DIR/github-dist"` 构建本地插件。可用 `HELIUM` 指定浏览器绝对路径，用 `CASE` 运行匹配名称的一组样本。单独复跑跨视图场景可设 `CASE=switchContext ROUNDS=1`。浏览器运行只访问临时回环服务，未加载个人库或个人浏览器配置。
+插件下载脚本固定到[测量时的构建](https://637eeddb.inkcre-client-web.pages.dev/preview-candidate.json)并检查候选 SHA。若该构建已回收，使用已保留的同提交缓存，或从同一 checkout 通过 `agent-build pnpm --filter @inkcre/ext-github build --outDir "$BENCH_DIR/github-dist"` 构建本地插件。可用 `HELIUM` 指定浏览器绝对路径，用 `CASE` 运行匹配名称的一组样本。单独复跑跨视图场景可设 `CASE=switchContext ROUNDS=1`。浏览器运行只访问临时回环服务，未加载个人库或个人浏览器配置。
