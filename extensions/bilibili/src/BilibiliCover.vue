@@ -141,15 +141,9 @@ async function save() {
       </div>
       <p v-if="loading" role="status">正在查找可写存储…</p>
     </template>
-    <span v-else :title="unavailable">
-      <InkButton
-        size="sm"
-        text="保存封面…"
-        :is-loading="loading"
-        :disabled="!!unavailable"
-        @click="chooseTarget"
-      />
-    </span>
+    <p v-else-if="loading" role="status">正在读取封面存档…</p>
+    <p v-else-if="unavailable && !error" class="bilibili-cover-note">{{ unavailable }}</p>
+    <InkButton v-else-if="!error" size="sm" text="保存封面…" @click="chooseTarget" />
     <p v-if="error" role="alert">{{ error }}</p>
   </div>
 </template>
@@ -168,5 +162,9 @@ async function save() {
 }
 .bilibili-cover p {
   margin: 0;
+}
+
+.bilibili-cover-note {
+  color: var(--sys-color-text-subtle);
 }
 </style>

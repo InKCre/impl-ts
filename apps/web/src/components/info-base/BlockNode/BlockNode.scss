@@ -73,6 +73,7 @@
     color: sys-var(color, text, subtle);
   }
   &__preview-error {
+    overflow-wrap: anywhere;
     @include apply-font(body-sm);
     color: sys-var(color, text, subtle);
   }

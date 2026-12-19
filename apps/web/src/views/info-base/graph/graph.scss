@@ -123,10 +123,6 @@
     }
   }
   &__viewport-controls {
-    position: absolute;
-    right: sys-var(space, md);
-    bottom: sys-var(space, md);
-    z-index: 4;
     display: flex;
     gap: sys-var(space, xs);
   }
