@@ -188,7 +188,9 @@ export type Database = {
           block: number
           created_at: string
           label: string
+          projected_block_updated_at: string | null
           search_vector: unknown
+          shallow_projection_at: string | null
           text: string | null
           updated_at: string
         }
@@ -196,7 +198,9 @@ export type Database = {
           block: number
           created_at?: string
           label: string
+          projected_block_updated_at?: string | null
           search_vector: unknown
+          shallow_projection_at?: string | null
           text?: string | null
           updated_at?: string
         }
@@ -204,7 +208,9 @@ export type Database = {
           block?: number
           created_at?: string
           label?: string
+          projected_block_updated_at?: string | null
           search_vector?: unknown
+          shallow_projection_at?: string | null
           text?: string | null
           updated_at?: string
         }
