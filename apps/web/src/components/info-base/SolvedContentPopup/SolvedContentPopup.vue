@@ -2,16 +2,10 @@
 import { ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkLoading, InkPopup } from '@inkcre/ui-web'
-import {
-  Block,
-  CORE_RESOLVER_IDS,
-  getInfoBaseRouter,
-  Relation,
-  Resolver,
-  UnknownResolverError,
-} from '@inkcre/core'
+import { Block, CORE_RESOLVER_IDS, getInfoBaseRouter, Relation, Resolver } from '@inkcre/core'
 
-import { extensionHostRestoreState } from '@/core'
+import { extensionHostConnectionReady, extensionHostRestoreState } from '@/core'
+import WebReaderRecovery from '@/components/info-base/WebReaderRecovery.vue'
 import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
 import type { SolvedContentPopupProps } from './SolvedContentPopup'
 
@@ -20,7 +14,9 @@ const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
-const status = ref<'loading' | 'restoring' | 'success' | 'missing' | 'error'>('loading')
+const status = ref<'loading' | 'restoring' | 'success' | 'missing' | 'missing-reader' | 'error'>(
+  'loading'
+)
 const resolver = shallowRef<Resolver | null>(null)
 const solvedContent = shallowRef<unknown>(null)
 const error = shallowRef<Error | null>(null)
@@ -76,7 +72,11 @@ watch(
     const request = loaded.value
     if (!request) return
     const reader = Resolver.findClass(request.block.resolver)
-    if (!reader && ['idle', 'restoring'].includes(extensionHostRestoreState.value))
+    if (
+      !reader &&
+      extensionHostConnectionReady.value &&
+      ['idle', 'restoring'].includes(extensionHostRestoreState.value)
+    )
       return 'restoring'
     return { ...request, reader }
   },
@@ -88,7 +88,7 @@ watch(
     }
     const { block, refresh, reader } = request
     if (!reader) {
-      failed(new UnknownResolverError(block.resolver))
+      status.value = 'missing-reader'
       return
     }
 
@@ -179,12 +179,11 @@ function onOpenChange(value: boolean): void {
       <div v-else-if="status === 'missing'" class="solved-content-popup__state">
         {{ t('infoBase.solvedContent.missing', { block: props.block }) }}
       </div>
+      <div v-else-if="status === 'missing-reader' && loaded" class="solved-content-popup__state">
+        <WebReaderRecovery :resolver="loaded.block.resolver" />
+      </div>
       <div v-else-if="status === 'error'" class="solved-content-popup__state">
-        {{
-          error instanceof UnknownResolverError
-            ? t('infoBase.solvedContent.unavailable', { resolver: error.resolverId })
-            : error?.message
-        }}
+        {{ error?.message }}
       </div>
       <template v-else-if="resolver">
         <SolvedContentRenderer

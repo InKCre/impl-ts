@@ -25,6 +25,31 @@
       "kind": "module_federation",
       "producer": "../../extensions/github/package.json",
       "artifact": "../../extensions/github/dist/web"
+    },
+    {
+      "kind": "module_federation",
+      "producer": "../../extensions/local-files/package.json",
+      "artifact": "../../extensions/local-files/dist/web"
+    },
+    {
+      "kind": "module_federation",
+      "producer": "../../extensions/memos/package.json",
+      "artifact": "../../extensions/memos/dist/web"
+    },
+    {
+      "kind": "module_federation",
+      "producer": "../../extensions/learn-english/package.json",
+      "artifact": "../../extensions/learn-english/dist/web"
+    },
+    {
+      "kind": "module_federation",
+      "producer": "../../extensions/rss/package.json",
+      "artifact": "../../extensions/rss/dist/web"
+    },
+    {
+      "kind": "module_federation",
+      "producer": "../../extensions/telegram/package.json",
+      "artifact": "../../extensions/telegram/dist/web"
     }
   ]
 }

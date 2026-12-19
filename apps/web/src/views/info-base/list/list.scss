@@ -127,6 +127,12 @@
     }
   }
 
+  &__reader-recovery {
+    padding: sys-var(space, sm) sys-var(space, md);
+    border: 1px solid sys-var(color, border, subtle);
+    border-top: 0;
+  }
+
   &__match-heading,
   &__evidence {
     display: flex;

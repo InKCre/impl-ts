@@ -7,9 +7,11 @@ import type { EmailResolver } from '../../resolver'
 import MimePartItem from '../contentMimePart/MimePartItem.vue'
 import type { SolvedEmail } from '../../schema'
 import { readingBodies } from '../../newsletter'
+import { useMailLabels } from '../labels'
 import MailBody from '../MailBody.vue'
 
 const props = defineProps<SolvedContentRendererProps<SolvedEmail, EmailResolver>>()
+const tr = useMailLabels()
 const router = getInfoBaseRouter()
 const email = ref(props.solvedContent)
 const materializing = ref<Set<number>>(new Set())
@@ -23,15 +25,24 @@ watch(
 )
 
 const participants = computed(() => {
+  const labels = {
+    from: tr('From', '发件人'),
+    sender: tr('Sender', '代发人'),
+    reply_to: tr('Reply to', '回复地址'),
+    to: tr('To', '收件人'),
+    cc: tr('Cc', '抄送'),
+    bcc: tr('Bcc', '密送'),
+  }
   const grouped = new Map<string, string[]>()
   for (const participant of [...email.value.participants].sort(
     (left, right) => left.relation.order - right.relation.order
   )) {
-    const values = grouped.get(participant.relation.role) ?? []
+    const role = labels[participant.relation.role]
+    const values = grouped.get(role) ?? []
     const name = participant.relation.display_name
     const address = participant.address.solvedContent.address
     values.push(name ? `${name} <${address}>` : address)
-    grouped.set(participant.relation.role, values)
+    grouped.set(role, values)
   }
   return [...grouped.entries()]
 })
@@ -89,7 +100,9 @@ async function materialize(block: number): Promise<void> {
   errors.delete(block)
   materializeErrors.value = errors
   try {
-    email.value = await props.resolver.materializeMimePart(block)
+    const resolver = props.resolver
+    const updated = await resolver.materializeMimePart(block)
+    if (resolver === props.resolver) email.value = updated
   } catch (cause) {
     materializeErrors.value = new Map(materializeErrors.value).set(
       block,
@@ -110,23 +123,28 @@ function navigate(block: number): void {
 <template>
   <article class="content-email">
     <header class="content-email__header">
-      <h2>{{ email.root.subject || '(no subject)' }}</h2>
-      <p v-if="sender" class="content-email__sender">{{ sender }}</p>
-      <time v-if="email.root.authored_at" :datetime="email.root.authored_at.toISOString()">{{
-        email.root.authored_at.toLocaleString()
-      }}</time>
+      <h2>{{ email.root.subject || tr('(no subject)', '无主题') }}</h2>
+      <div class="content-email__byline">
+        <strong v-if="sender">{{ sender }}</strong>
+        <time v-if="email.root.authored_at" :datetime="email.root.authored_at.toISOString()">{{
+          email.root.authored_at.toLocaleString()
+        }}</time>
+        <span v-if="attachments.length"
+          >{{ tr('Attachments', '附件') }} · {{ attachments.length }}</span
+        >
+      </div>
       <details
         v-if="participants.length || email.mailboxes.length || email.flags.length"
         class="content-email__details"
       >
-        <summary>Message details</summary>
+        <summary>{{ tr('Message details', '邮件详情') }}</summary>
         <dl>
           <template v-for="[role, values] in participants" :key="role">
-            <dt>{{ role.replace(/_/g, ' ') }}</dt>
+            <dt>{{ role }}</dt>
             <dd>{{ values.join(', ') }}</dd>
           </template>
           <template v-if="mailboxes.length">
-            <dt>Mailboxes</dt>
+            <dt>{{ tr('Mailboxes', '文件夹') }}</dt>
             <dd>
               <div v-for="box in mailboxes" :key="box.id">
                 {{ box.name
@@ -143,7 +161,7 @@ function navigate(block: number): void {
             </dd>
           </template>
           <template v-if="unscopedFlags.length">
-            <dt>Legacy flags</dt>
+            <dt>{{ tr('Legacy flags', '历史标记') }}</dt>
             <dd>{{ unscopedFlags.map((item) => item.flag.solvedContent.name).join(', ') }}</dd>
           </template>
         </dl>
@@ -155,7 +173,8 @@ function navigate(block: number): void {
         :key="publication.block.id"
         @click="router.push({ name: 'solved-content', block: publication.block.id })"
       >
-        {{ publication.solvedContent.name || publication.solvedContent.list_id }} · 查看各期
+        {{ publication.solvedContent.name || publication.solvedContent.list_id }} ·
+        {{ tr('Browse issues', '查看各期') }}
       </InkButton>
     </nav>
     <MailBody
@@ -165,10 +184,14 @@ function navigate(block: number): void {
       :content="body.solvedContent"
       :embedded="email.embedded"
     />
-    <p v-if="!bodies.length" class="content-email__empty">No body content</p>
-    <section v-if="attachments.length" class="content-email__parts" aria-label="Attachments">
+    <p v-if="!bodies.length" class="content-email__empty">{{ tr('No body content', '无正文') }}</p>
+    <section
+      v-if="attachments.length"
+      class="content-email__parts"
+      :aria-label="tr('Attachments', '附件')"
+    >
       <h3>
-        Attachments <span>{{ attachments.length }}</span>
+        {{ tr('Attachments', '附件') }} <span>{{ attachments.length }}</span>
       </h3>
       <ul>
         <li v-for="part in attachments" :key="part.block.id" class="content-email__part">
@@ -182,7 +205,7 @@ function navigate(block: number): void {
       </ul>
     </section>
     <details v-if="inlineParts.length" class="content-email__details">
-      <summary>Inline content · {{ inlineParts.length }}</summary>
+      <summary>{{ tr('Inline content', '内嵌文件') }} · {{ inlineParts.length }}</summary>
       <ul>
         <li v-for="part in inlineParts" :key="part.block.id" class="content-email__part">
           <MimePartItem
@@ -195,12 +218,18 @@ function navigate(block: number): void {
       </ul>
     </details>
     <details v-if="conversations.length" class="content-email__details">
-      <summary>Related messages · {{ conversations.length }}</summary>
+      <summary>{{ tr('Related messages', '相关邮件') }} · {{ conversations.length }}</summary>
       <ul>
         <li v-for="target in conversations" :key="target.block.id">
           <button
             type="button"
             class="content-email__message-link"
+            :aria-label="
+              (email.parents.includes(target)
+                ? tr('View reply target: ', '查看回复对象：')
+                : tr('View reference: ', '查看引用：')) +
+              (target.solvedContent.subject || target.solvedContent.message_id || target.block.id)
+            "
             @click="navigate(target.block.id)"
           >
             {{

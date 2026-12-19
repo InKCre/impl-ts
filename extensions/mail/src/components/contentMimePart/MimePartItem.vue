@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import AttachmentPreview from '@inkcre/ext-dev-utils/AttachmentPreview'
+import { useMailLabels } from '../labels'
 import { computed } from 'vue'
 import { InkButton } from '@inkcre/ui-web'
 import type { SolvedMimePart } from '../../schema'
 
+const tr = useMailLabels()
 const props = defineProps<{ content: SolvedMimePart; loading: boolean; error?: string }>()
 defineEmits<{ download: [] }>()
 const url = computed(() => {
@@ -19,20 +22,18 @@ const url = computed(() => {
 <template>
   <div class="mime-part-item" :aria-busy="loading">
     <div class="mime-part-item__identity">
-      <strong>{{
-        content.root.filename || content.root.description || content.root.media_type
-      }}</strong>
-      <p>
-        {{ content.root.media_type
-        }}<span v-if="content.root.encoded_size !== null">
-          · {{ content.root.encoded_size.toLocaleString() }} encoded bytes</span
-        >
+      <AttachmentPreview
+        :name="content.root.filename || content.root.description || tr('Attachment', '附件')"
+        :media-type="content.root.media_type"
+      />
+      <p v-if="content.root.encoded_size !== null">
+        {{ tr('Encoded size', '编码后大小') }} · {{ content.root.encoded_size.toLocaleString() }} B
       </p>
     </div>
-    <a v-if="url" :href="url" target="_blank" rel="noopener noreferrer">Open</a>
+    <a v-if="url" :href="url" target="_blank" rel="noopener noreferrer">{{ tr('Open', '打开') }}</a>
     <InkButton
       v-else
-      text="Download"
+      :text="tr('Download', '下载')"
       theme="subtle"
       :is-loading="loading"
       @click="$emit('download')"
@@ -53,9 +54,6 @@ const url = computed(() => {
   &__identity {
     flex: 1 1 12rem;
     min-width: 0;
-  }
-  strong {
-    @include apply-font(label-lg);
   }
   p {
     margin: sys-var(space, xs) 0 0;

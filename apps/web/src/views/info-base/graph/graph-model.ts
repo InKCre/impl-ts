@@ -5,7 +5,7 @@ export interface BlockNodeData {
   block: Block
   resolver: Resolver | null
   solvedContent: unknown
-  previewStatus: 'loading' | 'success' | 'error'
+  previewStatus: 'loading' | 'success' | 'missing-reader' | 'error'
   focal: boolean
   muted: boolean
   focusing?: boolean
