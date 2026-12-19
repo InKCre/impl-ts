@@ -8,6 +8,7 @@ import {
   GraphNavigationRetrievalManager as graph,
   PdfResolver,
   Relation,
+  BlockForm,
   configStore,
   databaseRuntimeContract,
   peerJwtContract,
@@ -26,7 +27,7 @@ import {
   WritableStorage,
   rawPostgrestFetch,
 } from '../../packages/core/dist/index.js'
-import { WritableStorageCatalog } from '../../packages/core/dist/sdk/sdk.js'
+import { DatabaseClient, WritableStorageCatalog } from '../../packages/core/dist/sdk/sdk.js'
 
 void test('SDK 0.4 preserves the legacy JWT default without changing database admission truth', async () => {
   const generated = JSON.parse(
@@ -82,6 +83,73 @@ void test('binary storage keeps its explicit connection for create, read, update
     }
   } finally {
     globalThis.fetch = originalFetch
+  }
+})
+
+void test('Block reads and writes preserve file metadata and the storage pointer', async () => {
+  const originalDbApi = Block.dbApi
+  const writes = []
+  let row = { id: 1, resolver: 'core.text.v1', storage: null, content: 'legacy inline text' }
+  Block.dbApi = new DatabaseClient('blocks', Block, {
+    baseUrl: 'https://connection.test/database',
+    tokenProvider: async () => 'block-file-metadata-test-token',
+    fetch: async (_input, init) => {
+      if (init.method === 'POST') {
+        const payload = JSON.parse(init.body)
+        writes.push(payload)
+        row = { ...payload, id: row.id }
+      }
+      return Response.json([row])
+    },
+  })
+  try {
+    const legacy = await Block.get(1)
+    assert.equal(legacy.file_metadata, undefined)
+    assert.equal(await legacy.getHydratedContent(), 'legacy inline text')
+    await legacy.update()
+    assert.equal(Object.hasOwn(writes[0], 'file_metadata'), false)
+
+    const content = '{"blob_id":"00000000-0000-4000-8000-000000000009"}'
+    const fileMetadata = {
+      filename: 'report.pdf',
+      media_type: 'application/pdf',
+      size: 0,
+      created_at: '2026-12-19T12:00:00.123456+08:00',
+      origin: 'memos',
+    }
+    const created = await BlockForm.parse({
+      resolver: 'core.pdf.v1',
+      storage: -4,
+      content,
+      file_metadata: fileMetadata,
+    }).create()
+    assert.deepEqual(created.file_metadata, fileMetadata)
+
+    const found = await Block.get(created.id)
+    const updated = await found.update()
+    assert.deepEqual(updated.file_metadata, fileMetadata)
+    assert.equal(writes.length, 3)
+    for (const write of writes.slice(1)) {
+      assert.deepEqual(write.file_metadata, fileMetadata)
+      assert.equal(write.content, content)
+      assert.equal(write.storage, -4)
+    }
+  } finally {
+    Block.dbApi = originalDbApi
+  }
+})
+
+void test('Block file metadata accepts absent values and rejects invalid facts', () => {
+  const input = { resolver: 'core.file.v1', storage: null, content: '' }
+  assert.equal(Block.parse({ ...input, id: 1, file_metadata: null }).file_metadata, null)
+  assert.throws(() => BlockForm.parse({ ...input, id: 1 }))
+  const fileMetadata = { filename: null, created_at: '2026-12-19T12:00:00' }
+  assert.deepEqual(
+    BlockForm.parse({ ...input, file_metadata: fileMetadata }).file_metadata,
+    fileMetadata
+  )
+  for (const invalid of [[], { size: -1 }, { size: 1.5 }, { created_at: '2026-12-19' }]) {
+    assert.throws(() => BlockForm.parse({ ...input, file_metadata: invalid }))
   }
 })
 

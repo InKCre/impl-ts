@@ -1,4 +1,11 @@
-export { Block, BlockForm, type BlockRef, makeBlockProp, makeBlockRefProp } from './block'
+export {
+  Block,
+  BlockForm,
+  type BlockFileMetadata,
+  type BlockRef,
+  makeBlockProp,
+  makeBlockRefProp,
+} from './block'
 export {
   Relation,
   RelationForm,
