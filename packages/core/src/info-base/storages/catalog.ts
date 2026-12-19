@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { APIError, DatabaseClient, type DatabaseConnection } from '../../base/client'
 import type { RelationRow } from '../../database'
+import { getBlockStoragePointer } from '../file-content'
 import { PostgreSQLBlobStorage } from './blob'
 
 type StorageBlock = Pick<RelationRow<'blocks'>, 'id' | 'storage' | 'content'>
@@ -79,7 +80,7 @@ export class WritableStorageCatalog {
     if (block.storage == null) throw new Error('内联块没有外部存储。')
     const storage = this.open(await readStorageRecord(this.storages, block.storage))
     return storage instanceof PostgreSQLBlobStorage
-      ? storage.getRawContent(block.content)
+      ? storage.getRawContent(getBlockStoragePointer(block))
       : storage.getRawContent(block)
   }
 

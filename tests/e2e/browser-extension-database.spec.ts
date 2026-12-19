@@ -9,6 +9,7 @@ import { CAPTURE, sourceLink } from '../../apps/webext/logic/collection/source-l
 import {
   Block,
   DBAPIClient,
+  decodeBlockFileContent,
   TextResolver,
   HtmlResolver,
   MetaConfigSchema,
@@ -368,7 +369,13 @@ test('PDF storage pool records the selected member and reads it after removal fr
   const first = await submitPdf(firstBytes)
   const firstBlock = await client.blocks.from().select().eq('id', first.part_ids.body!).single()
   expect(firstBlock.data?.storage).toBe(-4)
-  expect(JSON.parse(firstBlock.data!.content)).toHaveProperty('blob_id')
+  const stored = decodeBlockFileContent(firstBlock.data!)
+  expect(stored?.fileMetadata).toEqual({
+    media_type: 'application/pdf',
+    size: firstBytes.byteLength,
+    origin: 'inkcre/webext',
+  })
+  expect(JSON.parse(stored!.pointer)).toHaveProperty('blob_id')
 
   const memberId = otherMember.data!.id
   const updated = await storages.update({ config: { storage_ids: [memberId] } }).eq('id', poolId)

@@ -11,6 +11,9 @@ import {
   BlockForm,
   configStore,
   databaseRuntimeContract,
+  decodeBlockFileContent,
+  encodeBlockFileContent,
+  getBlockStoragePointer,
   peerJwtContract,
   presentLexicalMatches,
   LexicalRetrievalManager,
@@ -70,12 +73,13 @@ void test('binary storage keeps its explicit connection for create, read, update
     )
     const pointer = await storage.createRawContent(new Uint8Array([37, 80, 68, 70]))
     assert.deepEqual(JSON.parse(pointer), { blob_id: id })
-    assert.deepEqual(
-      await storage.getRawContent({ id: 1, storage: -4, content: pointer }),
-      new Uint8Array([37, 80, 68, 70])
+    const block = { id: 1, storage: -4, content: encodeBlockFileContent(pointer, { size: 4 }) }
+    assert.deepEqual(await storage.getRawContent(block), new Uint8Array([37, 80, 68, 70]))
+    assert.equal(
+      await storage.updateRawContent(getBlockStoragePointer(block), new Uint8Array([1])),
+      true
     )
-    assert.equal(await storage.updateRawContent(pointer, new Uint8Array([1])), true)
-    assert.equal(await storage.deleteRawContent(pointer), true)
+    assert.equal(await storage.deleteRawContent(getBlockStoragePointer(block)), true)
     assert.equal(calls.length, 4)
     for (const call of calls) {
       assert.equal(call.url.startsWith(baseUrl + '/'), true)
@@ -86,10 +90,19 @@ void test('binary storage keeps its explicit connection for create, read, update
   }
 })
 
-void test('Block reads and writes preserve file metadata and the storage pointer', async () => {
+void test('Block reads and writes file metadata inside content', async () => {
   const originalDbApi = Block.dbApi
   const writes = []
-  let row = { id: 1, resolver: 'core.text.v1', storage: null, content: 'legacy inline text' }
+  const fileMetadata = {
+    filename: 'report.pdf',
+    media_type: 'application/pdf',
+    size: 0,
+    created_at: '2026-12-19T12:00:00.123456+08:00',
+    origin: 'memos',
+  }
+  const pointer = ' { "blob_id" : "00000000-0000-4000-8000-000000000009" } '
+  const content = encodeBlockFileContent(pointer, fileMetadata)
+  let row = { id: 1, resolver: 'core.text.v1', storage: null, content }
   Block.dbApi = new DatabaseClient('blocks', Block, {
     baseUrl: 'https://connection.test/database',
     tokenProvider: async () => 'block-file-metadata-test-token',
@@ -103,54 +116,75 @@ void test('Block reads and writes preserve file metadata and the storage pointer
     },
   })
   try {
-    const legacy = await Block.get(1)
-    assert.equal(legacy.file_metadata, undefined)
-    assert.equal(await legacy.getHydratedContent(), 'legacy inline text')
-    await legacy.update()
-    assert.equal(Object.hasOwn(writes[0], 'file_metadata'), false)
+    const inline = await Block.get(1)
+    assert.equal(inline.fileMetadata, undefined)
+    assert.equal(await inline.getHydratedContent(), content)
+    await inline.update()
 
-    const content = '{"blob_id":"00000000-0000-4000-8000-000000000009"}'
-    const fileMetadata = {
-      filename: 'report.pdf',
-      media_type: 'application/pdf',
-      size: 0,
-      created_at: '2026-12-19T12:00:00.123456+08:00',
-      origin: 'memos',
-    }
     const created = await BlockForm.parse({
       resolver: 'core.pdf.v1',
       storage: -4,
       content,
-      file_metadata: fileMetadata,
     }).create()
-    assert.deepEqual(created.file_metadata, fileMetadata)
+    assert.deepEqual(created.fileMetadata, fileMetadata)
 
     const found = await Block.get(created.id)
+    assert.equal(getBlockStoragePointer(found), pointer)
+    found.content = encodeBlockFileContent(getBlockStoragePointer(found), {
+      ...found.fileMetadata,
+      filename: 'updated.pdf',
+    })
     const updated = await found.update()
-    assert.deepEqual(updated.file_metadata, fileMetadata)
+    assert.deepEqual(updated.fileMetadata, { ...fileMetadata, filename: 'updated.pdf' })
     assert.equal(writes.length, 3)
-    for (const write of writes.slice(1)) {
-      assert.deepEqual(write.file_metadata, fileMetadata)
-      assert.equal(write.content, content)
-      assert.equal(write.storage, -4)
-    }
+    for (const write of writes) assert.equal(Object.hasOwn(write, 'file_metadata'), false)
+    assert.equal(writes[0].content, content)
+    assert.deepEqual(JSON.parse(writes[1].content), { pointer, file_metadata: fileMetadata })
+    assert.deepEqual(JSON.parse(writes[2].content), {
+      pointer,
+      file_metadata: { ...fileMetadata, filename: 'updated.pdf' },
+    })
   } finally {
     Block.dbApi = originalDbApi
   }
 })
 
-void test('Block file metadata accepts absent values and rejects invalid facts', () => {
-  const input = { resolver: 'core.file.v1', storage: null, content: '' }
-  assert.equal(Block.parse({ ...input, id: 1, file_metadata: null }).file_metadata, null)
-  assert.throws(() => BlockForm.parse({ ...input, id: 1 }))
-  const fileMetadata = { filename: null, created_at: '2026-12-19T12:00:00' }
-  assert.deepEqual(
-    BlockForm.parse({ ...input, file_metadata: fileMetadata }).file_metadata,
-    fileMetadata
-  )
-  for (const invalid of [[], { size: -1 }, { size: 1.5 }, { created_at: '2026-12-19' }]) {
-    assert.throws(() => BlockForm.parse({ ...input, file_metadata: invalid }))
+void test('stored file wrappers preserve legacy and malformed content at the storage boundary', () => {
+  const pointer = ' https://test.example/%2F '
+  for (const content of [
+    pointer,
+    '{"blob_id":"00000000-0000-4000-8000-000000000009"}',
+    '{"pointer":"driver-specific"}',
+    '{"pointer":"a","file_metadata":[]}',
+    '{"pointer":"a","file_metadata":null}',
+    '{"pointer":"a","file_metadata":{},"extra":1}',
+  ]) {
+    const block = { storage: -4, content }
+    assert.equal(decodeBlockFileContent(block), undefined)
+    assert.equal(getBlockStoragePointer(block), content)
   }
+  for (const invalid of [
+    [],
+    { size: -1 },
+    { size: 1.5 },
+    { created_at: '2026-12-19' },
+    { typo: 1 },
+  ]) {
+    assert.throws(() => encodeBlockFileContent(pointer, invalid))
+  }
+  assert.equal(encodeBlockFileContent(pointer, { filename: null }), pointer)
+  assert.deepEqual(
+    decodeBlockFileContent({ storage: -4, content: '{"pointer":"","file_metadata":{}}' }),
+    { pointer: '', fileMetadata: {} }
+  )
+  const invalidMetadata = { storage: -4, content: '{"pointer":"a","file_metadata":{"size":-1}}' }
+  assert.deepEqual(decodeBlockFileContent(invalidMetadata), {
+    pointer: 'a',
+    fileMetadata: undefined,
+  })
+  assert.throws(() =>
+    BlockForm.parse({ id: 1, resolver: 'core.file.v1', storage: -4, content: pointer })
+  )
 })
 
 void test('optional recall APIs preserve an ordinary resolver and its original match', async () => {
@@ -439,6 +473,8 @@ void test('a pool follows the host registry and archived blocks keep their physi
   assert.equal(target.id, 3)
   assert.ok(target.storage instanceof Archive)
   rows.pop()
-  const bytes = await catalog.getRawContent({ id: 1, storage: target.id, content: 'archived' })
-  assert.equal(new TextDecoder().decode(bytes), 'archived')
+  const pointer = '{"pointer":"archived","file_metadata":{}}'
+  const content = encodeBlockFileContent(pointer, { filename: 'archive' })
+  const bytes = await catalog.getRawContent({ id: 1, storage: target.id, content })
+  assert.equal(new TextDecoder().decode(bytes), pointer)
 })

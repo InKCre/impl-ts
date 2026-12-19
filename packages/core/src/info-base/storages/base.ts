@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Z } from 'zod-class'
 import { DBAPIClient } from '../../base/db-api'
 import type { RelationRow } from '../../database'
+import { getBlockStoragePointer } from '../file-content'
 import { readStorageRecord } from './catalog'
 
 export type StorageTypeRef = string
@@ -94,7 +95,8 @@ export class Storage<RawContentT = unknown> {
   }
 
   async getRawContent(block: IStorageBlock): Promise<RawContentT> {
-    return this._getRawContent(block)
+    const pointer = getBlockStoragePointer(block)
+    return this._getRawContent(pointer === block.content ? block : { ...block, content: pointer })
   }
 
   // Unbound catalog entries have no byte driver.
