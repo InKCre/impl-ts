@@ -5,7 +5,7 @@ import { ConnectionSchema, OutboxItemSchema, SettingsSchema, idbResult, transact
 const stores = ['settings', 'connections', 'outbox', 'imports', 'legacy']
 const TransferSchema = z.object({
   format: z.literal('inkcre-webext-local-v1'),
-  settings: SettingsSchema,
+  settings: SettingsSchema.extend({ profileId: z.uuid().default(() => crypto.randomUUID()) }),
   connections: z.array(ConnectionSchema),
   outbox: z.array(OutboxItemSchema),
   imports: z.array(ImportSchema),

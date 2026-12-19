@@ -537,6 +537,54 @@ test('settings preserve the WebExt card style across desktop, narrow and dark la
   await expect(exclusions).toHaveValue('https://private.example\nhttps://additional.example')
 })
 
+test('missing browser identities are assigned once across reads and restarts', async ({
+  page,
+  extensionId,
+  restartContext,
+}) => {
+  const url = `chrome-extension://${extensionId}/options.html`
+  await page.goto(url)
+  await expect(page.getByRole('heading', { name: '自动采集', exact: true })).toBeVisible()
+  await page.evaluate(async () => {
+    await chrome.storage.local.set({ 'inkcre-browser-automation-v1': { grants: [] } })
+    await new Promise<void>((resolve, reject) => {
+      const request = indexedDB.open('inkcre-webext-collection')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const tx = request.result.transaction('settings', 'readwrite')
+        tx.objectStore('settings').put({ paused: true }, 'current')
+        tx.oncomplete = () => resolve()
+        tx.onabort = () => reject(tx.error)
+      }
+    })
+  })
+  const read = (tab: Page) =>
+    tab.evaluate(async () => {
+      const {
+        value: { config },
+      } = await chrome.runtime.sendMessage({ type: 'collection-status' })
+      const { value } = await chrome.runtime.sendMessage({ type: 'browser-automation-state' })
+      return { profile: config.profileId, paused: config.paused, instance: value.instance }
+    })
+  const restart = async () => {
+    const tab = await (await restartContext()).newPage()
+    await tab.goto(url)
+    return tab
+  }
+  const tab = await restart()
+  const saved = await read(tab)
+  expect(saved).toEqual({ profile: expect.any(String), paused: true, instance: expect.any(String) })
+  expect(await read(tab)).toEqual(saved)
+  const result = await tab.evaluate(() =>
+    chrome.runtime.sendMessage({
+      type: 'collection-settings',
+      settings: { profileId: crypto.randomUUID(), excluded: ['https://one.example'] },
+    })
+  )
+  expect(result.ok).toBe(true)
+  expect(await read(await restart())).toEqual(saved)
+})
+
 test('legacy configuration and pending notes survive the private-storage migration', async ({
   page,
   extensionId,

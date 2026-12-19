@@ -54,12 +54,16 @@ const CurrentMetaConfigSchema = z.object({
     .default(''),
 })
 
+export function storedPeerId(input: Record<string, unknown>): unknown {
+  return input.INKCRE_PEER_ID === undefined
+    ? (input.client_id ?? input.INKCRE_CLIENT_ID)
+    : input.INKCRE_PEER_ID
+}
+
 export const MetaConfigSchema = z.preprocess((value) => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return value
   const input = value as Record<string, unknown>
-  if (input.INKCRE_PEER_ID !== undefined) return input
-  const priorIdentity = input.client_id ?? input.INKCRE_CLIENT_ID
-  return priorIdentity === undefined ? input : { ...input, INKCRE_PEER_ID: priorIdentity }
+  return { ...input, INKCRE_PEER_ID: storedPeerId(input) }
 }, CurrentMetaConfigSchema)
 
 export type MetaConfig = z.infer<typeof MetaConfigSchema>

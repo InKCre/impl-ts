@@ -14,6 +14,7 @@ import {
   SettingsSchema,
   allowsAutomatic,
   idbResult,
+  initializeSettings,
   transaction,
   connection,
   connections,
@@ -122,7 +123,7 @@ export function syncAutomaticScripts() {
 }
 export async function initializeCollection() {
   await migrateLegacyStorage()
-  await settings()
+  await initializeSettings()
   if (!(await connections()).length) {
     const stored = await readLegacyValue('inkcre_app_config')
     try {
@@ -140,8 +141,8 @@ export async function initializeCollection() {
           })
         )
         await transaction(['connections', 'settings'], 'readwrite', async (tx) => {
-          if (await idbResult(tx.objectStore('connections').count())) return
-          const config = SettingsSchema.parse(
+          if (!migrated.length || (await idbResult(tx.objectStore('connections').count()))) return
+          const config = SettingsSchema.passthrough().parse(
             await idbResult(tx.objectStore('settings').get('current'))
           )
           for (const target of migrated)
@@ -261,10 +262,12 @@ const pageHandlers = {
     await refreshPeer(await connection(z.uuid().parse(message.connectionId)))
   },
   async 'collection-settings'(message: Payload) {
-    const updated = SettingsSchema.omit({ renewPeerLease: true }).parse(message.settings)
-    await coordinate(async () =>
-      setSettings({ ...updated, renewPeerLease: (await settings()).renewPeerLease })
-    )
+    const patch = z.record(z.string(), z.unknown()).parse(message.settings)
+    await coordinate(async () => {
+      const current = await settings()
+      const { profileId, renewPeerLease } = current
+      await setSettings({ ...current, ...patch, profileId, renewPeerLease })
+    })
     await syncAutomaticScripts()
     void wakeWork()
   },

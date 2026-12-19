@@ -197,9 +197,19 @@ test('optional telemetry does not delay opening a business page', async ({ page 
   }
 })
 
+async function requireRegistrationUpdate() {
+  const response = await fetch(`${postgrestUrl}peers?id=eq.00000000-0000-4000-8000-000000000001`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config_schema: {} }),
+  })
+  expect(response.status).toBe(204)
+}
+
 test('existing Peer pages open before registration finishes and report a background failure', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -325,6 +335,7 @@ test('a pending initial lease does not block pages or admit the browser worker',
 test('reset invalidates pending registration before it can renew or start the worker', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -378,6 +389,7 @@ test('reset invalidates pending registration before it can renew or start the wo
 test('switching connections cannot renew a pending old registration against either database', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   const alternateUrl = 'https://startup-cutover.invalid/'
   const alternateSecret = 'isolated-cutover-key-at-least-32-bytes'
   let release!: () => void
@@ -611,6 +623,7 @@ test('zero participation persists, stays idle, and a custom interval resumes lea
 test('disabling while registration is pending prevents its later lease or worker', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -1287,7 +1300,14 @@ test('Web Peer publishes its app identity and preserves a user name', async ({ p
       body: JSON.stringify({ name: 'My browser Peer' }),
     })
     expect(renamed.status).toBe(204)
+    let patches = 0
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && request.url().includes('/peers?')) patches++
+    })
+    const renewed = page.waitForRequest('**/rpc/renew_peer_lease')
     await page.reload()
+    await renewed
+    expect(patches).toBe(0)
     await expect
       .poll(async () => {
         const response = await fetch(`${endpoint}&select=name,application_version`, {
@@ -1907,6 +1927,61 @@ test('semantic search opens existing content and preserves its mode', async ({ p
       { method: 'DELETE', headers }
     )
   }
+})
+
+test('startup reads saved connections even when local storage is full', async ({ page }) => {
+  const id = crypto.randomUUID()
+  const config = {
+    INKCRE_PEER_ID: crypto.randomUUID(),
+    peer_readiness_timeout_seconds: 47,
+    future: true,
+  }
+  const raw = JSON.stringify({
+    INKCRE_PEER_ID: 'obsolete',
+    activeConnectionId: id,
+    connections: [{ id, name: 'Work', config }],
+  })
+  await page.addInitScript((value) => {
+    localStorage.setItem('inkcre_app_config', value)
+    const writeSession = sessionStorage.setItem.bind(sessionStorage)
+    Storage.prototype.setItem = function (key, data) {
+      if (this === localStorage) throw new DOMException('Full', 'QuotaExceededError')
+      writeSession(key, data)
+    }
+  }, raw)
+  await page.goto('/settings')
+  await expect(page.getByLabel('Device readiness wait timeout (seconds)')).toHaveValue('47')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('inkcre_app_config'))).toBe(raw)
+})
+
+test('startup only persists missing Peer identities and preserves unfamiliar fields', async ({
+  page,
+}) => {
+  const id = crypto.randomUUID()
+  const raw = {
+    future: true,
+    activeConnectionId: id,
+    connections: [{ id, name: 'Work', config: { INKCRE_PEER_ID: '', future: 42 } }],
+  }
+  await page.goto('/settings')
+  await page.evaluate(
+    (value) => localStorage.setItem('inkcre_app_config', JSON.stringify(value)),
+    raw
+  )
+  const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('inkcre_app_config')!))
+  await page.reload()
+  await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+  const saved = await read()
+  expect(saved).toMatchObject({
+    ...raw,
+    connections: [
+      { config: { future: 42, INKCRE_PEER_ID: expect.stringMatching(/^[a-f0-9-]{36}$/) } },
+    ],
+  })
+  await page.reload()
+  await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+  expect(await read()).toEqual(saved)
 })
 
 for (const [kind, raw] of [

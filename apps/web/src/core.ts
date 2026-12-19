@@ -418,8 +418,7 @@ export function shouldLoadPeerConfigAtBootstrap(pathname: string): boolean {
 
 export async function initializeCore(options: { loadPeerConfig?: boolean } = {}): Promise<void> {
   try {
-    await configStore.initializeMeta(localStorageAdapter)
-    await configStore.saveMeta()
+    await configStore.initializeMeta(localStorageAdapter, { persistPeerIds: true })
   } catch (error) {
     // The Settings route can repair local data without starting a Peer.
     if (options.loadPeerConfig !== false) throw error

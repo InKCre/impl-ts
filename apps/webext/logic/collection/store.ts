@@ -22,7 +22,7 @@ export const ConnectionSchema = z.object({
 })
 export type Connection = z.infer<typeof ConnectionSchema>
 export const SettingsSchema = z.object({
-  profileId: z.uuid().default(() => crypto.randomUUID()),
+  profileId: z.uuid(),
   activeConnectionId: z.uuid().nullable().default(null),
   paused: z.boolean().default(false),
   renewPeerLease: z.boolean().default(false),
@@ -116,17 +116,22 @@ export function putLocal<K extends keyof LocalRecords>(
 ) {
   return transaction([store], 'readwrite', (tx) => idbResult(tx.objectStore(store).put(value, id)))
 }
-async function readSettings(tx: IDBTransaction) {
-  return SettingsSchema.parse((await idbResult(tx.objectStore('settings').get('current'))) ?? {})
-}
-export async function settings(): Promise<CollectionSettings> {
-  const current = await readLocal('settings', 'current')
-  if (current) return SettingsSchema.parse(current)
-  return transaction(['settings'], 'readwrite', async (tx) => {
-    const parsed = await readSettings(tx)
-    await idbResult(tx.objectStore('settings').put(parsed, 'current'))
-    return parsed
+export async function initializeSettings(): Promise<void> {
+  await transaction(['settings'], 'readwrite', async (tx) => {
+    const store = tx.objectStore('settings')
+    const saved: unknown = await idbResult(store.get('current'))
+    const settings = SettingsSchema.partial({ profileId: true })
+      .passthrough()
+      .parse(saved ?? {})
+    if (!settings.profileId)
+      await idbResult(store.put({ ...settings, profileId: crypto.randomUUID() }, 'current'))
   })
+}
+async function readSettings(tx: IDBTransaction) {
+  return SettingsSchema.parse(await idbResult(tx.objectStore('settings').get('current')))
+}
+export function settings(): Promise<CollectionSettings> {
+  return transaction(['settings'], 'readonly', readSettings)
 }
 export async function setSettings(value: CollectionSettings): Promise<void> {
   await putLocal('settings', 'current', SettingsSchema.parse(value))

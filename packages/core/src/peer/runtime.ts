@@ -1,3 +1,4 @@
+import equal from 'fast-deep-equal'
 import { z } from 'zod'
 import { signDatabaseToken } from '../auth/sign'
 import { APIError, DatabaseClient } from '../base/client'
@@ -36,6 +37,9 @@ export class WebPeerRuntime {
     this.assertActive()
     if (existing.data) {
       this.preparedPeer = Peer.parse(existing.data)
+      this.registered =
+        this.preparedPeer.application_version === this.identity.applicationVersion &&
+        equal(PeerConfigSchema.toJSONSchema(), this.preparedPeer.config_schema)
       return this.preparedPeer
     }
     const response = await this.database
@@ -69,8 +73,9 @@ export class WebPeerRuntime {
       .single()
     assertSuccess(response, 'register')
     this.assertActive()
+    this.preparedPeer = Peer.parse(response.data)
     this.registered = true
-    return Peer.parse(response.data)
+    return this.preparedPeer
   }
 
   async renew(): Promise<Date> {

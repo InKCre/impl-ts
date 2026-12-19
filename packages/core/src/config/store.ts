@@ -2,7 +2,13 @@ import { defineStore } from 'pinia'
 import { ref, shallowRef } from 'vue'
 import { store } from '../store'
 import type { ConfigAdapterWithWrite } from './types'
-import { MetaConfigSchema, PeerConfigSchema, type MetaConfig, type PeerConfig } from './schema'
+import {
+  MetaConfigSchema,
+  PeerConfigSchema,
+  storedPeerId,
+  type MetaConfig,
+  type PeerConfig,
+} from './schema'
 import {
   ConnectionSettingsSchema,
   readConnectionSettings,
@@ -21,6 +27,30 @@ const unconfiguredAdapter: ConfigAdapterWithWrite = {
   },
 }
 
+// Called only after the stored document has passed schema validation. Keep the
+// original fields, including ones this version of the app does not understand.
+function withMissingPeerIds(
+  stored: Record<string, unknown>,
+  meta: MetaConfig,
+  settings: ConnectionSettings
+) {
+  const entries: { config: Record<string, unknown> }[] | undefined = Array.isArray(
+    stored.connections
+  )
+    ? stored.connections
+    : undefined
+  if ((!entries || settings.activeConnectionId === null) && !storedPeerId(stored)) {
+    stored = { ...stored, INKCRE_PEER_ID: meta.INKCRE_PEER_ID }
+  }
+  if (!entries?.some(({ config }) => !storedPeerId(config))) return stored
+  const connections = entries.map((entry, index) => {
+    if (storedPeerId(entry.config)) return entry
+    const { INKCRE_PEER_ID } = settings.connections[index]!.config
+    return { ...entry, config: { ...entry.config, INKCRE_PEER_ID } }
+  })
+  return { ...stored, connections }
+}
+
 export const useConfigStore = defineStore('inkcre-config', () => {
   const metaAdapter = shallowRef<ConfigAdapterWithWrite>(unconfiguredAdapter)
   const metaConfig = ref<MetaConfig>(MetaConfigSchema.parse({}))
@@ -29,16 +59,25 @@ export const useConfigStore = defineStore('inkcre-config', () => {
   const isLoading = ref(false)
   const error = ref<Error | null>(null)
 
-  async function initializeMeta(adapter: ConfigAdapterWithWrite): Promise<void> {
+  async function initializeMeta(
+    adapter: ConfigAdapterWithWrite,
+    { persistPeerIds = false } = {}
+  ): Promise<void> {
     metaAdapter.value = adapter
     isLoading.value = true
     error.value = null
 
     try {
       const stored = await adapter.read()
-      const settings = readConnectionSettings(stored)
+      const single = 'connections' in stored ? undefined : MetaConfigSchema.parse(stored)
+      const settings = readConnectionSettings(stored, single)
       const active = settings.connections.find((item) => item.id === settings.activeConnectionId)
-      metaConfig.value = active?.config ?? MetaConfigSchema.parse(stored)
+      const meta = active?.config ?? single ?? MetaConfigSchema.parse(stored)
+      if (persistPeerIds) {
+        const initialized = withMissingPeerIds(stored, meta, settings)
+        if (initialized !== stored) await adapter.write(initialized)
+      }
+      metaConfig.value = meta
       connectionSettings.value = settings
     } catch (err) {
       error.value = err as Error

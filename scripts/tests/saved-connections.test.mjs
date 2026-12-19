@@ -65,3 +65,25 @@ void test('an invalid Peer config cannot overwrite the saved connection', async 
   assert.equal(write.mock.callCount(), 0)
   assert.equal(configStore.metaConfig.INKCRE_PEER_ID, current.INKCRE_PEER_ID)
 })
+
+void test('only a missing browser identity is persisted, once, including legacy settings', async (t) => {
+  let saved = { future: 42 }
+  const write = t.mock.fn(async (value) => {
+    saved = value
+  })
+  const adapter = { name: 'browser', read: async () => saved, write }
+  const load = () => configStore.initializeMeta(adapter, { persistPeerIds: true })
+  await load()
+  const id = configStore.metaConfig.INKCRE_PEER_ID
+  assert.deepEqual(saved, { future: 42, INKCRE_PEER_ID: id })
+  await load()
+  assert.equal(configStore.metaConfig.INKCRE_PEER_ID, id)
+
+  saved = { client_id: id, INKCRE_PGREST_URL: 'https://one.example', INKCRE_JWT_SECRET: 'one' }
+  await load()
+  const connection = configStore.connectionSettings.activeConnectionId
+  await load()
+  assert.equal(configStore.connectionSettings.activeConnectionId, connection)
+  assert.equal(configStore.metaConfig.INKCRE_PEER_ID, id)
+  assert.equal(write.mock.callCount(), 1)
+})

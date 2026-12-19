@@ -16,7 +16,7 @@ import { hasSitePermission, syncSiteScript } from '../collection/permissions'
 
 const STORAGE_KEY = 'inkcre-browser-automation-v1'
 const StateSchema = z.object({
-  instance: z.uuid().default(() => crypto.randomUUID()),
+  instance: z.uuid(),
   grants: z.array(z.object({ origin: z.url(), provider: z.uuid() })).default([]),
 })
 export type AutomationState = z.infer<typeof StateSchema>
@@ -47,11 +47,20 @@ const occupiedTabs = new Set<number>()
 const ports = new Map<Port, string>()
 const tabReferences = new Map<string, { tab: BrowserTabRef; port: Port; client: string }>()
 
+let initialized: Promise<void>
+
+async function initializeAutomationState(): Promise<void> {
+  const saved = (await browser.storage.local.get(STORAGE_KEY))[STORAGE_KEY]
+  const state = StateSchema.partial({ instance: true })
+    .passthrough()
+    .parse(saved ?? {})
+  if (!state.instance)
+    await browser.storage.local.set({ [STORAGE_KEY]: { ...state, instance: crypto.randomUUID() } })
+}
+
 export async function automationState(): Promise<AutomationState> {
-  const stored = await browser.storage.local.get(STORAGE_KEY)
-  const state = StateSchema.parse(stored[STORAGE_KEY] ?? {})
-  if (!stored[STORAGE_KEY]) await browser.storage.local.set({ [STORAGE_KEY]: state })
-  return state
+  await initialized
+  return StateSchema.parse((await browser.storage.local.get(STORAGE_KEY))[STORAGE_KEY])
 }
 
 function originOf(value: string): string {
@@ -344,9 +353,10 @@ async function execute(raw: unknown) {
 }
 
 export function initializeBrowserAutomation(): void {
-  void syncAutomationScripts().catch((error) =>
-    console.error('Browser bridge initialization failed:', error)
-  )
+  initialized = initializeAutomationState()
+  void initialized
+    .then(syncAutomationScripts)
+    .catch((error) => console.error('Browser bridge initialization failed:', error))
   browser.runtime.onMessage.addListener((raw: unknown, sender) => {
     if (!raw || typeof raw !== 'object' || !('type' in raw)) return
     if (!String(raw.type).startsWith('browser-automation-')) return

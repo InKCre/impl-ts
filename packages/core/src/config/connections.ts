@@ -32,7 +32,8 @@ export function readConnectionSettings(input: unknown, current?: MetaConfig): Co
   if (!current.INKCRE_PGREST_URL || !current.INKCRE_JWT_SECRET) {
     return { connections: [], activeConnectionId: null }
   }
-  const id = crypto.randomUUID()
+  // A legacy single connection has no separate local id until it is saved.
+  const id = current.INKCRE_PEER_ID
   return {
     activeConnectionId: id,
     connections: [{ id, name: new URL(current.INKCRE_PGREST_URL).host, config: current }],

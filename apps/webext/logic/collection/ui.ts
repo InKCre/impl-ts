@@ -36,10 +36,11 @@ export function useCollectionStatus() {
     status.value = await collectionMessage({ type: 'collection-status' })
   }
   const actions = useAction(refresh)
-  function updateSettings(patch: Partial<CollectionSettings>, message?: string) {
-    const current = status.value
-    if (!current) return
-    const settings = { ...current.config, ...patch }
+  function updateSettings(
+    settings: Partial<Omit<CollectionSettings, 'profileId' | 'renewPeerLease'>>,
+    message?: string
+  ) {
+    if (!status.value) return
     return actions.action(
       () => collectionMessage({ type: 'collection-settings', settings }),
       message
