@@ -1909,6 +1909,28 @@ test('semantic search opens existing content and preserves its mode', async ({ p
   }
 })
 
+for (const [kind, raw] of [
+  ['invalid JSON', '{"connections":'],
+  ['unsupported format', '{"connections":"unsupported"}'],
+] as const) {
+  test(`Settings can recover unreadable local data (${kind})`, async ({ page }) => {
+    await page.goto('/settings')
+    await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+    await page.evaluate((value) => localStorage.setItem('inkcre_app_config', value), raw)
+    await page.goto('/sources')
+    await expect(page.getByRole('alert')).toContainText('Unable to start InKCre')
+    await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+    expect(await page.evaluate(() => localStorage.getItem('inkcre_app_config'))).toBe(raw)
+    await expect(page.getByRole('alert')).toContainText('saved connections')
+    await page.getByRole('button', { name: 'Reset', exact: true }).click()
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('inkcre_app_config')!))
+    expect(saved).toMatchObject({ connections: [], activeConnectionId: null })
+  })
+}
+
 test('an empty browser saves its connection across refresh and reads Peers', async ({
   browser,
 }) => {

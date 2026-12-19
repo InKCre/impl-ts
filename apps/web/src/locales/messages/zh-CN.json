@@ -81,6 +81,7 @@
     "resetConfirmMessage": "确定要重置所有设置为默认值吗？此操作无法撤销。",
     "exportConfig": "导出",
     "importConfig": "导入",
+    "recovery": "无法载入本机保存的连接。原配置仍在本机，保存、导入或重置会替换它。",
     "importError": "无法恢复配置，请检查文件及连接。",
     "peerReadinessTimeout": "设备就绪等待超时（秒）",
     "peerReadinessTimeoutInvalid": "请输入 1 至 300 秒之间的整数。",

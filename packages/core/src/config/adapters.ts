@@ -4,17 +4,8 @@ import { CONFIG_STORAGE_KEY } from './types'
 export const localStorageAdapter: ConfigAdapterWithWrite = {
   name: 'localStorage',
   read: async () => {
-    if (!globalThis.localStorage) return {}
-
-    try {
-      const stored = globalThis.localStorage.getItem(CONFIG_STORAGE_KEY)
-      if (stored) {
-        return JSON.parse(stored)
-      }
-    } catch (error) {
-      console.error('[Config] Failed to load config from localStorage:', error)
-    }
-    return {}
+    const stored = globalThis.localStorage?.getItem(CONFIG_STORAGE_KEY)
+    return stored == null ? {} : JSON.parse(stored)
   },
   write: async (config) => {
     if (!globalThis.localStorage) {
