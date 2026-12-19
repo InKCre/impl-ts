@@ -24,10 +24,11 @@ export const ConnectionSettingsSchema = z
   })
 export type ConnectionSettings = z.infer<typeof ConnectionSettingsSchema>
 
-export function readConnectionSettings(input: unknown, current: MetaConfig): ConnectionSettings {
+export function readConnectionSettings(input: unknown, current?: MetaConfig): ConnectionSettings {
   if (typeof input === 'object' && input !== null && 'connections' in input) {
     return ConnectionSettingsSchema.parse(input)
   }
+  current ??= MetaConfigSchema.parse(input)
   if (!current.INKCRE_PGREST_URL || !current.INKCRE_JWT_SECRET) {
     return { connections: [], activeConnectionId: null }
   }

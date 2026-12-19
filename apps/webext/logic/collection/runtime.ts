@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MetaConfigSchema, readConnectionSettings } from '@inkcre/core'
+import { readConnectionSettings } from '@inkcre/core'
 import { browser, type Browser } from 'wxt/browser'
 import { contentPart, type SubmitMaterial } from './schema'
 import { PageCaptureSchema, type PageCapture } from './capture'
@@ -128,7 +128,7 @@ export async function initializeCollection() {
     try {
       if (stored !== null) {
         const input = typeof stored === 'string' ? JSON.parse(stored) : stored
-        const previous = readConnectionSettings(input, MetaConfigSchema.parse(input))
+        const previous = readConnectionSettings(input)
         const migrated = previous.connections.map(({ id, name, config }) =>
           ConnectionSchema.parse({
             id,

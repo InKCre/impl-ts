@@ -683,6 +683,7 @@ test('named connections migrate atomically and survive reload and cross-page swi
   const second = { id: crypto.randomUUID(), peerId: crypto.randomUUID(), name: '工作' }
   const secret = 'synthetic-migration-secret-not-for-real-use'
   const previous = {
+    INKCRE_PEER_ID: 'stale-single-connection-copy',
     activeConnectionId: second.id,
     connections: [first, second].map((item, index) => ({
       id: item.id,

@@ -36,12 +36,10 @@ export const useConfigStore = defineStore('inkcre-config', () => {
 
     try {
       const stored = await adapter.read()
-      const current = MetaConfigSchema.parse(stored)
-      const settings = readConnectionSettings(stored, current)
+      const settings = readConnectionSettings(stored)
+      const active = settings.connections.find((item) => item.id === settings.activeConnectionId)
+      metaConfig.value = active?.config ?? MetaConfigSchema.parse(stored)
       connectionSettings.value = settings
-      metaConfig.value =
-        settings.connections.find((item) => item.id === settings.activeConnectionId)?.config ??
-        current
     } catch (err) {
       error.value = err as Error
       console.error('[Config] Failed to initialize meta config.')
@@ -112,10 +110,11 @@ export const useConfigStore = defineStore('inkcre-config', () => {
       const WebPeerRuntime = await lazyWebPeerRuntime()
       const connection = await WebPeerRuntime.connect(nextMeta, identity)
       candidateRuntime = connection.runtime
+      const nextPeer = PeerConfigSchema.parse(connection.peer.config)
       await metaAdapter.value.write({ ...nextMeta, ...nextSettings })
       connectionSettings.value = nextSettings
       metaConfig.value = nextMeta
-      peerConfig.value = PeerConfigSchema.parse(connection.peer.config)
+      peerConfig.value = nextPeer
       return candidateRuntime
     } catch (err) {
       candidateRuntime?.stop()
