@@ -1,5 +1,12 @@
 # @inkcre/client-web
 
+## 0.3.7
+
+### Patch Changes
+
+- Updated dependencies [fa18c02]
+  - @inkcre/core@0.4.12
+
 ## 0.3.6
 
 ### Patch Changes
