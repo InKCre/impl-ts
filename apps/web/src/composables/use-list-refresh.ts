@@ -18,5 +18,11 @@ export function useListRefresh<Args extends unknown[]>(load: (...args: Args) => 
     return request.value
   }
 
-  return reactive({ refresh, error, loading: computed(() => !!request.value) })
+  // Reads can share a snapshot. A write needs a read that starts after it.
+  async function refreshAfterChange(...args: Args) {
+    await request.value
+    return refresh(...args)
+  }
+
+  return reactive({ refresh, refreshAfterChange, error, loading: computed(() => !!request.value) })
 }

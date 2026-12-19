@@ -808,6 +808,23 @@ test('disabling participation drains a dispatched claim before saving configurat
   }
 })
 
+// Hold a real response so that a write commits before the old snapshot arrives.
+async function holdSnapshot(page: Page, pattern: RegExp) {
+  const captured = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await page.route(
+    pattern,
+    async (route) => {
+      const response = await route.fetch()
+      captured.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 }
+  )
+  return { captured: captured.promise, release: release.resolve }
+}
+
 test('Registry confirmation selects one Peer and offline enablement preserves other native pins', async ({
   page,
 }) => {
@@ -945,9 +962,17 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     await expect(config.getByRole('textbox', { name: /mailbox/i })).toHaveValue('preserved')
     await config.getByRole('button', { name: 'Save' }).click()
     await expect(config).toBeHidden()
+    const pins = await holdSnapshot(
+      page,
+      /\/extensions\?select=name%2Cinstallations&order=name\.asc$/
+    )
+    await page.locator('.extensions-view__actions').getByRole('button', { name: 'Refresh' }).click()
+    await pins.captured
     const first = card.getByRole('region', { name: 'E2E Peer 1' })
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
+    await expect(first.getByRole('button', { name: 'Change Version' })).toBeEnabled()
+    pins.release()
     expect((await readPins())[peerIds[1]]).toMatchObject({
       distribution: 'python',
       version: '2.0.0',
@@ -986,10 +1011,15 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     await expect(dialog.getByRole('alert')).toBeVisible()
     expect((await readPins())[peerIds[1]]).toMatchObject({ version: '2.0.0' })
     await renew(null)
+    // The cards are usable while the initial online check is still pending.
+    const live = await holdSnapshot(page, /\/peers\?.*lease_expires_at=gt\.now/)
     await page.reload()
+    await live.captured
     await device.getByRole('button', { name: 'Delete device' }).click()
     await page.route('**/extensions?**', (route) => route.abort())
     await dialog.getByRole('button', { name: 'Delete device' }).click()
+    await expect(dialog).toBeHidden()
+    live.release()
     await expect(device).toHaveCount(0)
     await expect.poll(readPins).toEqual({ [browserId]: expect.anything() })
   } finally {

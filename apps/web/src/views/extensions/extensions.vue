@@ -223,7 +223,7 @@ async function installReleaseInDeployment(): Promise<void> {
       distribution: release.distribution,
       sourceRepository: release.sourceRepository ?? (pin?.source_repository ? null : undefined),
     })
-    await extensionList.refresh()
+    await extensionList.refreshAfterChange()
     if (install.value !== pending) return
     toast.success(t('extension.installSuccess'))
     showRepositories.value = false
@@ -234,6 +234,7 @@ async function installReleaseInDeployment(): Promise<void> {
 }
 
 function updateExtension(updated: InstalledExtension): void {
+  if (extensionList.loading) void extensionList.refreshAfterChange()
   const existing = extensions.value.find(({ name }) => name === updated.name)
   extensions.value = existing
     ? extensions.value.map((extension) => (extension.name === updated.name ? updated : extension))
@@ -416,7 +417,7 @@ watch(
           :current-peer-id="currentPeerId"
           :peer-selection-disabled="peerList.loading || !!peerError"
           @updated="updateExtension"
-          @participation-changed="extensionList.refresh"
+          @participation-changed="extensionList.refreshAfterChange"
         />
         <div v-if="extensionError && extensions.length" class="extensions-view__error">
           <p role="alert">{{ t('extension.installedUnavailable') }}</p>

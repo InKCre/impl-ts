@@ -90,7 +90,7 @@ const getPeerStatus = (peer: Peer): 'online' | 'offline' | 'unknown' => {
           :status="getPeerStatus(peer)"
           :current="peer.id === currentPeerId"
           :readiness="readiness.get(peer.id)"
-          @updated="list.refresh"
+          @updated="list.refreshAfterChange"
         />
       </div>
       <div v-if="list.error && peers.length" class="peer-list__error">
