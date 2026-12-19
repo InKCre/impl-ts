@@ -1,5 +1,12 @@
 # @inkcre/ext-caldav
 
+## 0.1.11
+
+### Patch Changes
+
+- Updated dependencies [fa18c02]
+  - @inkcre/core@0.4.12
+
 ## 0.1.10
 
 ### Patch Changes
