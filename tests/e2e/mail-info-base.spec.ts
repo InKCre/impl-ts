@@ -165,6 +165,12 @@ test('Mail is used through the generic InfoBase navigation host', async ({ page 
   expect(await page.evaluate(() => '__mailAcceptanceScriptExecuted' in window)).toBe(false)
   expect(trackerRequests).toEqual([])
 
+  const desktop = page.viewportSize()!
+  await page.setViewportSize({ width: 390, height: 844 })
+  const reader = page.locator('.solved-content-popup')
+  expect(await reader.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.setViewportSize(desktop)
+
   await page.locator('summary', { hasText: 'Inline content' }).click()
   const inlinePart = page.locator('.content-email__part', { hasText: 'architecture-map.png' })
   const delegated = page.waitForRequest(
