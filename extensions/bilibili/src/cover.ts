@@ -6,7 +6,7 @@ import {
   type BrowserPage,
   type DatabaseTokenProvider,
 } from '@inkcre/core'
-import { WritableStorageCatalog } from '@inkcre/core/sdk'
+import { encodeBlockFileContent, WritableStorageCatalog } from '@inkcre/core/sdk'
 import { resolverTypes, safeWebUrl, VideoSchema } from './schema.ts'
 
 const coverRelation = 'extensions.bilibili.cover'
@@ -36,7 +36,7 @@ export async function readCoverBytes(page: Pick<BrowserPage, 'goto'>, url: strin
   if (Number(headers['content-length']) > maxCoverBytes) throw new Error('封面超过 4 MiB。')
   const bytes = await response.content()
   if (bytes.length === 0 || bytes.length > maxCoverBytes) throw new Error('封面为空或超过 4 MiB。')
-  return bytes
+  return { bytes, mediaType }
 }
 
 export class CoverArchive {
@@ -79,15 +79,20 @@ export class CoverArchive {
     const url = coverAddress(VideoSchema.parse(JSON.parse(data.content)).cover_url)
     if (!url) throw new Error('这条记录没有可保存的 B 站封面地址。')
     const { id, storage } = await this.storage.openWriteTarget(targetId)
-    const bytes = await BrowserAccess.withPage(
+    const { bytes, mediaType } = await BrowserAccess.withPage(
       { provider, target: { kind: 'new' }, signal: AbortSignal.timeout(30_000) },
       (page) => readCoverBytes(page, url)
     )
     const existing = await this.find(videoId)
     if (existing !== null) return existing
     const pointer = await storage.createRawContent(bytes)
+    const content = encodeBlockFileContent(pointer, {
+      media_type: mediaType,
+      size: bytes.byteLength,
+      origin: 'inkcre/bilibili',
+    })
     const created = await this.blocks
-      .insert({ resolver: ImageResolver.type, storage: id, content: pointer })
+      .insert({ resolver: ImageResolver.type, storage: id, content })
       .select('id')
       .single()
     if (created.error) {

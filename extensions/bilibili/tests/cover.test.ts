@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { BrowserAccess, DBAPIClient, ImageResolver } from '@inkcre/core'
+import { BrowserAccess, DBAPIClient, decodeBlockFileContent, ImageResolver } from '@inkcre/core'
 import { CoverArchive, coverAddress, readCoverBytes } from '../src/cover.ts'
 import { resolverTypes } from '../src/schema.ts'
 
@@ -128,7 +128,13 @@ void test('save through a pool, then read the image from the actual member when 
   const rawBlock = blocks.find((row) => row.id === id)!
   assert.equal(rawBlock.storage, 3)
   assert.equal(rawBlock.resolver, ImageResolver.type)
-  assert.deepEqual(physical.get(`/vfs/${rawBlock.content}`), png)
+  const stored = decodeBlockFileContent(rawBlock)
+  assert.deepEqual(stored?.fileMetadata, {
+    media_type: 'image/png',
+    size: png.byteLength,
+    origin: 'inkcre/bilibili',
+  })
+  assert.deepEqual(physical.get(`/vfs/${stored?.pointer}`), png)
   assert.equal(navigation.mock.callCount(), 1)
 
   storageRows.shift()

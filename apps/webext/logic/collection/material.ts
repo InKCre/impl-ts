@@ -5,7 +5,7 @@ import {
   type DatabaseTokenProvider,
   type RelationRow,
 } from '@inkcre/core'
-import { WritableStorageCatalog } from '@inkcre/core/sdk'
+import { encodeBlockFileContent, WritableStorageCatalog } from '@inkcre/core/sdk'
 import {
   WEB_RECORD_RESOLVER,
   WEB_MATERIAL_RESOLVER,
@@ -138,7 +138,11 @@ export class WebMaterialClient {
     const target =
       format === 'pdf' ? await this.storages.openWriteTarget(command.storage_id ?? -4) : null
     const content = target
-      ? await target.storage.createRawContent(bytes)
+      ? encodeBlockFileContent(await target.storage.createRawContent(bytes), {
+          media_type: 'application/pdf',
+          size: bytes.byteLength,
+          origin: 'inkcre/webext',
+        })
       : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     const values = { content, storage: target?.id ?? null, resolver: CONTENT_RESOLVERS[format] }
     const saved =
