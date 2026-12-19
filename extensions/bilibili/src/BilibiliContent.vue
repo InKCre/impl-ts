@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { InkButton } from '@inkcre/ui-web'
 import { getInfoBaseRouter, type SolvedContentRendererProps } from '@inkcre/core'
 import BilibiliCover from './BilibiliCover.vue'
+import { recordMetadata } from './record-metadata.ts'
 import { recordTitle, safeWebUrl, videoUrl } from './schema.ts'
 import type { BilibiliResolver, RelatedGroup, SolvedBilibili } from './resolver.ts'
 
@@ -23,16 +24,16 @@ const original = computed(() => {
   return null
 })
 const groups = ref<RelatedGroup[]>([])
-const loading = ref('')
-const error = ref('')
+const loading = ref<RelatedGroup['role'] | null>(null)
+const failedGroup = ref<RelatedGroup['role'] | null>(null)
 let generation = 0
 watch(
   () => props.solvedContent,
   (content) => {
     generation++
     groups.value = content.groups.map((group) => ({ ...group, items: [...group.items] }))
-    error.value = ''
-    loading.value = ''
+    failedGroup.value = null
+    loading.value = null
   },
   { immediate: true }
 )
@@ -41,141 +42,218 @@ async function more(group: RelatedGroup) {
   if (group.nextOffset === null || loading.value) return
   const epoch = generation
   loading.value = group.role
-  error.value = ''
+  failedGroup.value = null
   try {
     const next = await props.resolver.readGroup(group.role, group.nextOffset)
     if (epoch !== generation) return
     group.items.push(...next.items)
     group.nextOffset = next.nextOffset
   } catch {
-    if (epoch === generation) error.value = '无法读取更多已保存条目，请稍后重试。'
+    if (epoch === generation) failedGroup.value = group.role
   } finally {
-    if (epoch === generation) loading.value = ''
+    if (epoch === generation) loading.value = null
   }
 }
 </script>
 
 <template>
   <article class="bilibili-content">
-    <h2>{{ title }}</h2>
-    <p v-if="value.kind === 'folder'" class="bilibili-meta">
-      {{
-        value.record.is_private === undefined
-          ? '可见性未知'
-          : value.record.is_private
-            ? '私密收藏夹'
-            : '公开收藏夹'
-      }}
-      <span v-if="value.record.reported_count !== undefined">
-        · 来源最近报告 {{ value.record.reported_count }} 条</span
-      >
-    </p>
-    <p v-if="value.kind === 'video'" class="bilibili-meta">
-      {{ value.record.bvid || `av${value.record.aid}` }}
-      <span v-if="value.record.duration_seconds !== undefined">
-        · {{ value.record.duration_seconds }} 秒</span
-      >
-    </p>
-    <p v-if="value.kind === 'membership'" class="bilibili-meta">
-      {{
-        value.record.availability === 'unavailable'
-          ? '来源显示此收藏条目已失效，保留已知资料。'
-          : '已保存的收藏条目'
-      }}
-    </p>
-    <p v-if="description !== undefined" class="bilibili-description">
-      {{ description || '简介为空' }}
-    </p>
-    <a
-      v-if="original && safeWebUrl(original)"
-      :href="original"
-      target="_blank"
-      rel="noopener noreferrer"
-      >在 B 站打开</a
+    <header class="bilibili-heading">
+      <h2>{{ title }}</h2>
+      <p class="bilibili-meta bilibili-meta-line">
+        <span v-for="fact in recordMetadata(value)" :key="fact">{{ fact }}</span>
+      </p>
+    </header>
+    <p
+      v-if="value.kind === 'membership' && value.record.availability === 'unavailable'"
+      class="bilibili-notice"
     >
-    <BilibiliCover
-      v-if="value.kind === 'video'"
-      :video-id="resolver.block.id"
-      :cover-url="value.record.cover_url"
-    />
+      来源显示此收藏条目已失效，已保存的资料仍可查看。
+    </p>
+    <p v-if="description" class="bilibili-description">{{ description }}</p>
+    <div v-if="original && safeWebUrl(original)" class="bilibili-actions">
+      <a :href="original" target="_blank" rel="noopener noreferrer">在 B 站打开</a>
+      <BilibiliCover
+        v-if="value.kind === 'video'"
+        :video-id="resolver.block.id"
+        :cover-url="value.record.cover_url"
+      />
+    </div>
     <section v-for="group in groups" :key="group.role" class="bilibili-related">
       <h3>{{ group.title }}</h3>
-      <ul v-if="group.items.length">
+      <ul v-if="group.items.length" role="list">
         <li
           v-for="item in group.items"
           :key="`${item.blockId}:${item.membership?.observed_at || ''}`"
         >
-          <InkButton
-            :text="recordTitle(item)"
-            size="sm"
+          <button
+            class="bilibili-related-row"
+            type="button"
             @click="router.push({ name: 'solved-content', block: item.blockId })"
-          />
-          <span v-if="item.membership?.availability === 'unavailable'" class="bilibili-meta"
-            >来源条目已失效</span
           >
-          <p v-if="item.kind === 'video' && item.record.description" class="bilibili-description">
-            {{ item.record.description }}
-          </p>
-          <p v-if="item.membership?.favored_at" class="bilibili-meta">
-            收藏于 {{ new Date(item.membership.favored_at).toLocaleString() }}
-          </p>
+            <span class="bilibili-related-text">
+              <strong>{{ recordTitle(item) }}</strong>
+              <span v-if="item.membership?.availability === 'unavailable'" class="bilibili-meta">
+                来源条目已失效
+              </span>
+              <span
+                v-if="item.kind === 'video' && item.record.description"
+                class="bilibili-row-description"
+              >
+                {{ item.record.description }}
+              </span>
+              <span v-if="item.membership?.favored_at" class="bilibili-meta">
+                收藏于
+                <time :datetime="item.membership.favored_at">
+                  {{ new Date(item.membership.favored_at).toLocaleString() }}
+                </time>
+              </span>
+            </span>
+            <span class="bilibili-row-arrow" aria-hidden="true">→</span>
+          </button>
         </li>
       </ul>
       <p v-else class="bilibili-meta">尚无已保存资料。</p>
-      <InkButton
-        v-if="group.nextOffset !== null"
-        text="读取更多"
-        :is-loading="loading === group.role"
-        :disabled="!!loading"
-        @click="more(group)"
-      />
+      <div v-if="group.nextOffset !== null" class="bilibili-pagination">
+        <InkButton
+          text="读取更多"
+          :aria-label="`读取更多 · ${group.title}`"
+          :is-loading="loading === group.role"
+          :disabled="loading !== null"
+          @click="more(group)"
+        />
+        <p v-if="failedGroup === group.role" role="alert">无法读取更多已保存条目，请稍后重试。</p>
+      </div>
     </section>
-    <p v-if="error" role="alert">{{ error }}</p>
   </article>
 </template>
 
 <style scoped>
 .bilibili-content {
   display: grid;
-  gap: 0.75rem;
+  gap: var(--sys-space-md);
   min-width: 0;
+  color: var(--sys-color-text-base);
+  overflow-wrap: anywhere;
 }
-.bilibili-content h2,
-.bilibili-content h3,
-.bilibili-content p {
+
+.bilibili-heading,
+.bilibili-related,
+.bilibili-pagination {
+  display: grid;
+  gap: var(--sys-space-xs);
+}
+
+h2,
+h3,
+p {
   margin: 0;
 }
-.bilibili-content h2 {
-  font-size: 1.35rem;
-  overflow-wrap: anywhere;
+
+h2 {
+  font-size: var(--sys-font-title-lg-font-size, 1.375rem);
+  font-weight: var(--sys-font-title-lg-font-weight, 600);
+  line-height: var(--sys-font-title-lg-line-height, 1.4);
 }
-.bilibili-content h3 {
-  font-size: 1rem;
+
+h3 {
+  font-size: var(--sys-font-label-lg-font-size, 1rem);
 }
-.bilibili-meta {
-  opacity: 0.65;
-  font-size: 0.875rem;
+
+.bilibili-meta,
+.bilibili-row-description,
+.bilibili-row-arrow {
+  color: var(--sys-color-text-subtle);
+  font-size: var(--sys-font-body-sm-font-size, 0.875rem);
 }
+
+.bilibili-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sys-space-xs) var(--sys-space-md);
+}
+
 .bilibili-description {
+  max-width: 70ch;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
   line-height: 1.65;
 }
-.bilibili-related {
-  display: grid;
-  gap: 0.5rem;
-  padding-top: 0.75rem;
+
+.bilibili-notice {
+  padding: var(--sys-space-sm) var(--sys-space-md);
+  border-inline-start: 2px solid var(--sys-color-border-strong);
+  background: var(--sys-color-surface-subtle);
 }
-.bilibili-related ul {
+
+.bilibili-actions {
   display: grid;
-  gap: 1rem;
+  justify-items: start;
+  gap: var(--sys-space-sm);
+  min-width: 0;
+}
+
+a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+.bilibili-related {
+  border-top: 1px solid var(--sys-color-border-subtle);
+  padding-top: var(--sys-space-md);
+}
+
+.bilibili-related ul {
   padding: 0;
   margin: 0;
   list-style: none;
 }
-.bilibili-related li {
+
+.bilibili-related li + li {
+  border-top: 1px solid var(--sys-color-border-subtle);
+}
+
+.bilibili-related-row {
   display: grid;
-  gap: 0.3rem;
-  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sys-space-md);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sys-space-sm);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.bilibili-related-row:hover {
+  background: var(--sys-color-surface-subtle);
+}
+
+:is(a, button):focus-visible {
+  outline: 2px solid var(--sys-color-border-strong);
+  outline-offset: 2px;
+}
+
+.bilibili-related-text {
+  display: grid;
+  gap: var(--sys-space-xs);
+}
+
+.bilibili-row-description {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.bilibili-pagination {
+  justify-items: start;
 }
 </style>

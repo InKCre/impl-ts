@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useMailLabels } from '../labels'
 import MimePartItem from './MimePartItem.vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
 
 import type { MailMimePartResolver } from '../../resolver'
 import type { SolvedMimePart } from '../../schema'
 
+const tr = useMailLabels()
 const props = defineProps<SolvedContentRendererProps<SolvedMimePart, MailMimePartResolver>>()
 const content = ref(props.solvedContent)
 const loading = ref(false)
@@ -51,7 +53,7 @@ async function materialize(): Promise<void> {
       @download="materialize"
     />
     <details v-if="details.length">
-      <summary>File details</summary>
+      <summary>{{ tr('File details', '文件详情') }}</summary>
       <dl>
         <template v-for="[key, value] in details" :key="key"
           ><dt>{{ key.replace(/_/g, ' ') }}</dt>

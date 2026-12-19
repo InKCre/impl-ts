@@ -353,6 +353,26 @@
     "status": "状态"
   },
   "infoBase": {
+    "fileReader": {
+      "open": "在新标签页打开",
+      "download": "下载",
+      "textTruncated": "预览显示文件开头的内容。",
+      "noPreview": "此文件无法预览。",
+      "readFailed": "无法显示此内容。",
+      "fileTooLarge": "此文件超出阅读大小限制。",
+      "pdfLocked": "此 PDF 需要密码。",
+      "pageLabel": "第 {current} 页，共 {total} 页",
+      "chapterLabel": "第 {current} 章，共 {total} 章",
+      "archiveEntries": "{count} 个条目",
+      "archiveEmpty": "此压缩包为空。",
+      "archiveSearch": "按路径筛选",
+      "archiveNoMatches": "没有匹配的条目。",
+      "archiveName": "路径",
+      "archiveSize": "大小",
+      "encrypted": "已加密",
+      "audio": "音频",
+      "file": "文件"
+    },
     "relationLoadFailed": "无法读取此关联。",
     "view": {
       "label": "信息库视图",
@@ -427,11 +447,53 @@
         "outcome-unknown": "处理方可能已经完成。再次执行前，请先刷新并检查信息图。"
       }
     },
+    "webReader": {
+      "searching": "正在查找 Web 阅读器…",
+      "enabling": "正在启用阅读器…",
+      "unknown": {
+        "title": "阅读器不可用",
+        "description": "无法识别 {resolver} 对应的 Web 扩展。"
+      },
+      "disconnected": {
+        "title": "阅读器不可用",
+        "description": "连接当前浏览器后可查找扩展。"
+      },
+      "lookupFailed": {
+        "title": "无法查询阅读器",
+        "description": "可以重新查询扩展来源。"
+      },
+      "unregistered": {
+        "title": "当前版本无法读取此条目",
+        "description": "扩展已启用，未提供 {resolver} 对应的阅读器。"
+      },
+      "unavailable": {
+        "title": "未找到兼容的 Web 正式版",
+        "description": "可用来源中暂无兼容此浏览器的正式版。"
+      },
+      "install": {
+        "title": "此条目需要 Web 阅读器",
+        "description": "在当前浏览器安装并启用扩展后即可尝试读取。"
+      },
+      "enable": {
+        "title": "已安装 Web 阅读器",
+        "description": "在当前浏览器启用扩展后即可尝试读取。"
+      },
+      "retry": {
+        "title": "Web 阅读器加载失败",
+        "description": "可以在当前浏览器重新加载已选版本。"
+      },
+      "action": {
+        "install": "安装并启用",
+        "upgrade": "升级并启用",
+        "enable": "启用阅读器",
+        "retry": "重试启用",
+        "search": "重试查找"
+      }
+    },
     "solvedContent": {
       "title": "内容",
       "loadingExtension": "正在加载扩展…",
       "loadingContent": "正在读取内容…",
-      "unavailable": "此内容所需的解析器（{resolver}）不可用。请检查对应扩展是否已启用并成功加载。",
       "missing": "条目 #{block} 已不存在。",
       "related": {
         "origin": "打开出处",
