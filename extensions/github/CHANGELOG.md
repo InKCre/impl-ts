@@ -1,5 +1,12 @@
 # @inkcre/ext-github
 
+## 0.1.12
+
+### Patch Changes
+
+- Updated dependencies [955bede]
+  - @inkcre/core@0.4.11
+
 ## 0.1.11
 
 ### Patch Changes
