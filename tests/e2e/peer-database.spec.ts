@@ -773,19 +773,19 @@ test('disabling participation drains a dispatched claim before saving configurat
     })
     expect(stoppedBeforeClaimReturned).toBe(false)
     await openSettings(page)
-    await page.getByLabel('Lease renewal and job check interval (seconds; 0 disables)').fill('0')
+    const readConfig = () => page.evaluate(() => localStorage.getItem('inkcre_app_config')!)
+    const before = await readConfig()
+    const interval = page.getByLabel('Lease renewal and job check interval (seconds; 0 disables)')
+    await expect(interval).toHaveValue('30')
+    await interval.fill('0')
     await page.getByRole('button', { name: 'Save and use connection', exact: true }).click()
     await expect(
       page.getByRole('button', { name: 'Save and use connection', exact: true })
     ).toBeDisabled()
-    expect(
-      await page.evaluate(
-        () =>
-          JSON.parse(localStorage.getItem('inkcre_app_config')!).peer_lease_renew_interval_seconds
-      )
-    ).toBe(30)
+    expect(await readConfig()).toBe(before)
     release()
     await expect(page.getByRole('status').first()).toBeVisible()
+    expect(JSON.parse(await readConfig()).peer_lease_renew_interval_seconds).toBe(0)
     await expect
       .poll(async () => {
         const closed = await fetch(`${postgrestUrl}jobs?id=eq.${id}&select=status`, { headers })
