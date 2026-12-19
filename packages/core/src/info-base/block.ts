@@ -14,6 +14,16 @@ export type HydrationOptions = {
   refresh?: boolean
 }
 
+const BlockFileMetadataZ = z.strictObject({
+  filename: z.string().nullish(),
+  media_type: z.string().nullish(),
+  size: z.number().int().nonnegative().nullish(),
+  created_at: z.iso.datetime({ offset: true, local: true }).nullish(),
+  origin: z.string().nullish(),
+})
+
+export type BlockFileMetadata = z.infer<typeof BlockFileMetadataZ>
+
 export class Block extends Z.class({
   id: BlockRefZ,
   created_at: z.coerce
@@ -27,6 +37,7 @@ export class Block extends Z.class({
   storage: z.number().nullable(),
   resolver: z.string(),
   content: z.string(),
+  file_metadata: BlockFileMetadataZ.nullish(),
 }) {
   static dbApi: DBAPIClient<'blocks', Block> = new DBAPIClient<'blocks', Block>('blocks', Block)
 
@@ -122,7 +133,7 @@ export class Block extends Z.class({
 
 export class BlockForm extends Z.class({
   ...Block.shape,
-  id: z.undefined(),
+  id: z.undefined().optional(),
 }) {
   public async create() {
     return Block.parse((await Block.dbApi.insert(this).select()).data?.[0])
