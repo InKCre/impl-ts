@@ -28,6 +28,7 @@ const { t } = useI18n()
 const container = ref<HTMLElement | null>(null)
 const layoutRequest = ref(0)
 const newNodeIds = new Set<string>()
+// Keep Vue Flow's transient dimensions out of scene snapshots. Only persist user moves.
 const dragStartPositions = new Map<string, BlockNode['position']>()
 let autoFit = true
 let replaceLayout = false
@@ -253,14 +254,16 @@ function onNodeDrag(_event: NodeDragEvent): void {
 }
 
 function onNodeDragStop(event: NodeDragEvent): void {
+  let moved = false
   for (const node of event.nodes) {
     const start = dragStartPositions.get(node.id)
     if (start && (start.x !== node.position.x || start.y !== node.position.y)) {
       positionCache.set(node.id, { ...node.position })
+      moved = true
     }
     dragStartPositions.delete(node.id)
   }
-  routeEdges()
+  if (moved) layoutRequest.value++
 }
 
 watch(
@@ -417,7 +420,7 @@ function closeSidePanel(): void {
 
     <VueFlow
       v-else
-      v-model:nodes="nodes"
+      :nodes="nodes"
       v-model:edges="edges"
       class="graph-view__flow"
       :min-zoom="0.05"
