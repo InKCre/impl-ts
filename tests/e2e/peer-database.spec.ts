@@ -953,6 +953,32 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       },
     ])
     expect((await readPins())[peerIds[1]]).toMatchObject({ version: '2.0.0', enabled: false })
+
+    // An offline Peer can renew while its delete dialog is open.
+    const peerEndpoint = `${postgrestUrl}peers?id=eq.${peerIds[1]}`
+    const renew = async (lease_expires_at: string | null) => {
+      const result = await fetch(peerEndpoint, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ lease_expires_at }),
+      })
+      expect(result.status).toBe(204)
+    }
+    await page.goto('/peers')
+    const device = page.locator('.peer-card', { hasText: 'E2E Peer 2' })
+    await device.getByRole('button', { name: 'Delete device' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Delete device' })
+    await renew(new Date(Date.now() + 60_000).toISOString())
+    await dialog.getByRole('button', { name: 'Delete device' }).click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    expect((await readPins())[peerIds[1]]).toMatchObject({ version: '2.0.0' })
+    await renew(null)
+    await page.reload()
+    await device.getByRole('button', { name: 'Delete device' }).click()
+    await page.route('**/extensions?**', (route) => route.abort())
+    await dialog.getByRole('button', { name: 'Delete device' }).click()
+    await expect(device).toHaveCount(0)
+    await expect.poll(readPins).toEqual({ [browserId]: expect.anything() })
   } finally {
     await patchInstallation(headers, extensionName, browserId, null, { enabled: false })
     await fetch(`${postgrestUrl}peers?id=in.(${peerIds.join(',')})`, { method: 'DELETE', headers })
@@ -1485,6 +1511,17 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await peer.getByRole('button', { name: 'Edit Config' }).click()
     await dialog.getByRole('tab', { name: 'JSON' }).click()
     await expect(editor).toContainText('2')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+    await peer.getByRole('button', { name: 'UI migration config' }).click()
+    const title = page.locator('.peer-card__title input')
+    await title.fill('Renamed device')
+    const rename = page.waitForRequest(
+      (request) => request.method() === 'PATCH' && request.url() === endpoint
+    )
+    await title.press('Enter')
+    expect((await rename).postDataJSON()).toEqual({ name: 'Renamed device' })
+    await expect(page.getByRole('button', { name: 'Renamed device' })).toBeVisible()
   } finally {
     await page.unroute('**/peers?**')
     await page.unroute(endpoint)
@@ -2132,6 +2169,7 @@ test('Source titles and edited configuration survive navigation and refresh', as
   })
   expect(createdType.status).toBe(201)
   let sourceId: number | undefined
+  let releaseJobs: (() => void) | undefined
   try {
     const created = await fetch(`${postgrestUrl}sources`, {
       method: 'POST',
@@ -2172,7 +2210,47 @@ test('Source titles and edited configuration survive navigation and refresh', as
     await expect(page.getByLabel('Nickname', { exact: true })).toHaveValue(savedName)
     await page.getByRole('tab', { name: 'JSON', exact: true }).click()
     await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
+
+    const endpoint = `${postgrestUrl}sources?id=eq.${sourceId}`
+    await page.route('**/sources_types?**', (route) => route.abort())
+    const jobsPending = new Promise<void>((resolve) => (releaseJobs = resolve))
+    await page.route('**/jobs?**', async (route) => {
+      await jobsPending
+      await route.continue()
+    })
+    await page.reload()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await expect(page.getByLabel('Nickname', { exact: true })).toHaveValue(savedName)
+    const advanced = await fetch(endpoint, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ state: { cursor: 9 }, config: { limit: 55 } }),
+    })
+    expect(advanced.status).toBe(204)
+    await expect(page.getByLabel('Nickname', { exact: true })).toBeEditable()
+    await page.getByLabel('Nickname', { exact: true }).fill(initialName)
+    await expect(save).toBeEnabled()
+    const patch = page.waitForRequest(
+      (request) =>
+        request.method() === 'PATCH' && request.url().startsWith(postgrestUrl + 'sources?')
+    )
+    await save.click()
+    expect((await patch).postDataJSON()).toEqual({ nickname: initialName })
+    await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
+    const [renamed] = await (await fetch(endpoint, { headers })).json()
+    expect(renamed).toMatchObject({
+      nickname: initialName,
+      state: { cursor: 9 },
+      config: { limit: 55 },
+    })
+    await expect(page.locator('.cm-content')).toContainText('55')
+    await page.locator('.cm-content').fill('{"limit":88}')
+    await expect(save).toBeDisabled()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('link', { name: 'Back to Sources', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/sources#source-${sourceId}$`))
   } finally {
+    releaseJobs?.()
     if (sourceId !== undefined) {
       const removedSource = await fetch(`${postgrestUrl}sources?id=eq.${sourceId}`, {
         method: 'DELETE',

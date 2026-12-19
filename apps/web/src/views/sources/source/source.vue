@@ -84,9 +84,7 @@ const pending = shallowRef<Change | null>(null)
 const activeCron = computed(() =>
   pending.value && 'cron' in pending.value ? pending.value.cron : null
 )
-const blocked = computed(
-  () => sourceLoading.value || jobsLoading.value || cronsLoading.value || !!pending.value
-)
+const blocked = computed(() => sourceLoading.value || !!pending.value)
 const creator = useJobCreator({
   sourceId,
   jobs,
@@ -130,17 +128,17 @@ const tabs = computed(() => tabIds.map((value) => ({ value, label: t(`source.tab
 
 function canLeave(): boolean {
   const dirty = (draft.value && editor.value?.isDirty) || creator.dirty
-  return !busy.value && (!dirty || window.confirm(t('source.discardChanges')))
+  return !pending.value && !creator.saving && (!dirty || window.confirm(t('source.discardChanges')))
 }
 onBeforeRouteLeave(canLeave)
 onBeforeRouteUpdate((to) => to.params.id === route.params.id || canLeave())
 
 async function onSaveSource() {
-  if (busy.value || !draft.value || !editor.value?.canSave) return
+  if (busy.value || !source.value || !editor.value?.canSave) return
   pending.value = { kind: 'save' }
   sourceFeedback.value = null
   try {
-    source.value = await Source.parse({ ...draft.value, config: editor.value.readConfig() }).save()
+    source.value = await source.value.update(editor.value.readChanges())
     sourceFeedback.value = 'saved'
   } catch {
     sourceFeedback.value = 'failed'
@@ -321,9 +319,7 @@ async function onDeleteSource() {
                   theme="primary"
                   native-type="submit"
                   :is-loading="pending?.kind === 'save'"
-                  :disabled="
-                    !editor?.canSave || !editor?.isDirty || (busy && pending?.kind !== 'save')
-                  "
+                  :disabled="!editor?.canSave || (busy && pending?.kind !== 'save')"
                 />
               </div>
             </SourceForm>
@@ -336,7 +332,7 @@ async function onDeleteSource() {
                 :text="t('source.addSchedule')"
                 theme="subtle"
                 size="sm"
-                :disabled="busy"
+                :disabled="busy || cronsLoading"
                 @click="creator.open('schedule')"
               />
             </div>
@@ -396,7 +392,7 @@ async function onDeleteSource() {
                 :text="t('source.newJob')"
                 theme="subtle"
                 size="sm"
-                :disabled="busy || !source.type"
+                :disabled="busy || jobsLoading || !source.type"
                 @click="creator.open('job')"
               />
             </div>

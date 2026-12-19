@@ -6,10 +6,8 @@ import { toast } from '@/components/toast/toast'
 import ConfigDialog from '@/components/schemaConfigEditor/configDialog.vue'
 import {
   configStore,
-  ExtensionParticipationModel,
-  Peer,
+  type Peer,
   PeerConfigSchema,
-  PeerManager,
   type PeerReadinessObservation,
 } from '@inkcre/core'
 import { currentWebPeer } from '@/core'
@@ -48,7 +46,7 @@ const saveError = ref('')
 const savePeer = async () => {
   saveError.value = ''
   try {
-    await props.peer.save()
+    await props.peer.saveName()
     if (props.current) currentWebPeer.value = { id: props.peer.id, name: props.peer.name }
     emit('updated')
     toast.success(t('peer.saveSuccess'))
@@ -60,10 +58,10 @@ const savePeer = async () => {
 }
 
 async function saveConfig(config: Record<string, unknown>) {
-  const updated = Peer.parse({ ...props.peer, config })
-  await updated.saveConfig()
-  props.peer.config = updated.config
-  if (props.current) configStore.peerConfig = PeerConfigSchema.parse(updated.config)
+  const localConfig = props.current && PeerConfigSchema.parse(config)
+  await props.peer.saveConfig(config)
+  props.peer.config = config
+  if (localConfig) configStore.peerConfig = localConfig
   emit('updated')
 }
 
@@ -72,18 +70,11 @@ const onConfirmDelete = async () => {
   deleting.value = true
   deleteError.value = ''
   try {
-    const live = await PeerManager.listLive()
-    if (live.some((peer) => peer.id === props.peer.id)) {
+    if (!(await props.peer.deleteIfOffline())) {
       deleteError.value = t('peer.deleteOnline')
       emit('updated')
       return
     }
-    const extensions = await ExtensionParticipationModel.list(props.peer.id)
-    for (const extension of extensions) {
-      if (extension.enabled) await extension.setEnabled(false)
-      await (await ExtensionParticipationModel.get(props.peer.id, extension.name))?.remove()
-    }
-    await props.peer.delete()
     deleteOpen.value = false
     emit('updated')
     toast.success(t('peer.deleteSuccess'))
@@ -209,7 +200,7 @@ const formatCapability = (cap: unknown): string => {
         <code class="peer-card__delete-id">{{ peer.id }}</code>
       </div>
       <p>{{ t('peer.deleteConfirm') }}</p>
-      <p v-if="status === 'online'" class="peer-card__delete-warning">
+      <p v-if="status === 'online' && !deleteError" class="peer-card__delete-warning">
         {{ t('peer.deleteOnline') }}
       </p>
       <p v-if="deleteError" role="alert" class="text-feedback-error">{{ deleteError }}</p>

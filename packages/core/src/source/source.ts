@@ -39,6 +39,12 @@ export class Source extends Z.class({
     return Source.dbApi.first(await Source.dbApi.upsert(this).select().throwOnError())
   }
 
+  async update(changes: Partial<Pick<Source, 'nickname' | 'type' | 'config'>>): Promise<Source> {
+    let query = Source.dbApi.update(changes).eq('id', this.id)
+    if ('config' in changes) query = query.eq('type', this.type)
+    return Source.dbApi.first(await query.select().throwOnError())
+  }
+
   async delete(): Promise<void> {
     await Source.dbApi.from().delete().eq('id', this.id).throwOnError()
   }

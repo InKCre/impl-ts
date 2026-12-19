@@ -99,7 +99,7 @@ function openConfig() {
           @click="picker.openVersion(peer)"
         />
         <InkButton
-          v-if="pin?.distribution"
+          v-if="pin && (canDisable || pin.distribution)"
           :text="t(canDisable ? 'extension.disableSelected' : 'extension.enableSelected')"
           size="sm"
           :is-loading="runtime.busyPeer === peer.id || (restoring && pin.enabled)"

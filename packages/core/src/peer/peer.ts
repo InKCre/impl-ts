@@ -58,8 +58,24 @@ export class Peer extends Z.class({
       .throwOnError()
   }
 
-  async saveConfig(): Promise<void> {
-    await Peer.dbApi.update({ config: this.config }).eq('id', this.id).throwOnError()
+  async saveName(): Promise<void> {
+    await Peer.dbApi.update({ name: this.name }).eq('id', this.id).throwOnError()
+  }
+
+  async saveConfig(config = this.config): Promise<void> {
+    await Peer.dbApi.update({ config }).eq('id', this.id).throwOnError()
+  }
+
+  async deleteIfOffline(): Promise<boolean> {
+    // PostgreSQL removes this Peer's installations in the same transaction.
+    const { data } = await Peer.dbApi
+      .from()
+      .delete()
+      .eq('id', this.id)
+      .or('lease_expires_at.is.null,lease_expires_at.lte.now')
+      .select('id')
+      .throwOnError()
+    return data.length > 0
   }
 
   async delete(): Promise<void> {

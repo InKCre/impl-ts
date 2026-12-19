@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useAsyncState } from '@vueuse/core'
 import { InkInput, InkDropdown, InkForm, InkButton, InkLoading } from '@inkcre/ui-web'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
-import { SourceType, type Source, type SourceForm } from '@inkcre/core'
+import { SourceType, Source, type SourceForm } from '@inkcre/core'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ disabled?: boolean; modelValue: Source | SourceForm }>()
@@ -45,24 +45,32 @@ watch(
   },
   { flush: 'sync' }
 )
-const isDirty = computed(
-  () =>
-    props.modelValue.nickname !== initial.value.nickname ||
-    props.modelValue.type !== initial.value.type ||
-    configJson.value !== initial.value.config
-)
-const canSave = computed(
-  () =>
+const typeChanged = computed(() => props.modelValue.type !== initial.value.type)
+const configChanged = computed(() => typeChanged.value || configJson.value !== initial.value.config)
+const nicknameChanged = computed(() => props.modelValue.nickname !== initial.value.nickname)
+const isDirty = computed(() => nicknameChanged.value || configChanged.value)
+const canSave = computed(() => {
+  if ('id' in props.modelValue && !configChanged.value) return nicknameChanged.value
+  return (
     !typesLoading.value &&
     !typesError.value &&
-    Boolean(currentSourceType.value) &&
+    !!currentSourceType.value &&
     validated.value === configJson.value
-)
+  )
+})
 function readConfig(): unknown {
   if (!canSave.value) throw new Error(t('common.invalidConfig'))
   return JSON.parse(configJson.value)
 }
-defineExpose({ canSave, isDirty, readConfig, sourceTypes })
+function readChanges() {
+  const { nickname, type } = props.modelValue
+  return {
+    ...(nicknameChanged.value && { nickname }),
+    ...(typeChanged.value && { type }),
+    ...(configChanged.value && { config: Source.shape.config.parse(readConfig()) }),
+  }
+}
+defineExpose({ canSave, isDirty, readChanges, readConfig })
 </script>
 
 <template>
