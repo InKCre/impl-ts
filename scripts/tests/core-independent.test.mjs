@@ -82,7 +82,12 @@ void test('packed SDK works without UI, source aliases, startup or selected App 
       const client = new DatabaseClient('blocks', undefined, connection)
       const response = await client.from().select()
       const blocks: RelationRow<'blocks'>[] | null = response.data
-      void blocks
+      const fileMetadata = blocks?.[0]?.file_metadata
+      await client.from().insert({
+        resolver: 'core.file.v1',
+        content: 'pointer',
+        file_metadata: fileMetadata,
+      })
     `
     )
     execFileSync(

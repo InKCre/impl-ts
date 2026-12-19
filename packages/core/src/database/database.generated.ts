@@ -222,6 +222,7 @@ export type Database = {
         Row: {
           content: string
           created_at: string | null
+          file_metadata: Json | null
           id: number
           resolver: string
           storage: number | null
@@ -230,6 +231,7 @@ export type Database = {
         Insert: {
           content: string
           created_at?: string | null
+          file_metadata?: Json | null
           id?: number
           resolver: string
           storage?: number | null
@@ -238,6 +240,7 @@ export type Database = {
         Update: {
           content?: string
           created_at?: string | null
+          file_metadata?: Json | null
           id?: number
           resolver?: string
           storage?: number | null
