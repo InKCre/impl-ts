@@ -77,17 +77,19 @@ void test('packed SDK works without UI, source aliases, startup or selected App 
     await writeFile(
       path.join(directory, 'consumer.mts'),
       `
-      import { DatabaseClient, type DatabaseConnection, type RelationRow } from '@inkcre/core/sdk'
+      import { DatabaseClient, encodeBlockFileContent, getBlockStoragePointer, type BlockFileMetadata, type DatabaseConnection, type RelationRow } from '@inkcre/core/sdk'
       const connection: DatabaseConnection = { baseUrl: 'https://example.test', tokenProvider: async () => 'unused' }
       const client = new DatabaseClient('blocks', undefined, connection)
       const response = await client.from().select()
       const blocks: RelationRow<'blocks'>[] | null = response.data
-      const fileMetadata = blocks?.[0]?.file_metadata
-      await client.from().insert({
-        resolver: 'core.file.v1',
-        content: 'pointer',
-        file_metadata: fileMetadata,
-      })
+      const fileMetadata: BlockFileMetadata = { filename: 'attachment' }
+      const block = blocks?.[0]
+      if (block?.storage != null)
+        await client.from().insert({
+          resolver: 'core.file.v1',
+          storage: block.storage,
+          content: encodeBlockFileContent(getBlockStoragePointer(block), fileMetadata),
+        })
     `
     )
     execFileSync(

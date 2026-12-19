@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Z } from 'zod-class'
 import { DBAPIClient } from '../base/db-api'
 import { makeNumberProp, makeObjectProp } from '../utils/vue-props'
+import { decodeBlockFileContent, type BlockFileMetadata } from './file-content'
 import { Storage } from './storages/base'
 
 export type BlockRef = number
@@ -13,16 +14,6 @@ export type HydratedBlockContent = string | Uint8Array
 export type HydrationOptions = {
   refresh?: boolean
 }
-
-const BlockFileMetadataZ = z.strictObject({
-  filename: z.string().nullish(),
-  media_type: z.string().nullish(),
-  size: z.number().int().nonnegative().nullish(),
-  created_at: z.iso.datetime({ offset: true, local: true }).nullish(),
-  origin: z.string().nullish(),
-})
-
-export type BlockFileMetadata = z.infer<typeof BlockFileMetadataZ>
 
 export class Block extends Z.class({
   id: BlockRefZ,
@@ -37,7 +28,6 @@ export class Block extends Z.class({
   storage: z.number().nullable(),
   resolver: z.string(),
   content: z.string(),
-  file_metadata: BlockFileMetadataZ.nullish(),
 }) {
   static dbApi: DBAPIClient<'blocks', Block> = new DBAPIClient<'blocks', Block>('blocks', Block)
 
@@ -89,6 +79,10 @@ export class Block extends Z.class({
         await this.dbApi.from().select().order('updated_at', { ascending: false }).limit(limit)
       ).data?.map((item) => Block.parse(item)) ?? []
     )
+  }
+
+  get fileMetadata(): BlockFileMetadata | undefined {
+    return decodeBlockFileContent(this)?.fileMetadata
   }
 
   public async update(): Promise<Block> {

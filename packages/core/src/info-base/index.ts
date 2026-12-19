@@ -1,4 +1,10 @@
 export * from './block'
+export {
+  decodeBlockFileContent,
+  encodeBlockFileContent,
+  getBlockStoragePointer,
+  type BlockFileMetadata,
+} from './file-content'
 export * from './relation'
 export * from './router'
 
