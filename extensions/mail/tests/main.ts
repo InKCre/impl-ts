@@ -18,7 +18,7 @@ import {
 import '@inkcre/ui-web/styles'
 import MailExtension from '../src'
 
-await MailExtension.initialize()
+await MailExtension.initialize?.()
 import BodyRenderer from '../src/components/contentNewsletterBody.vue'
 import BodyPreview from '../src/components/contentNewsletterPreview.vue'
 
@@ -206,7 +206,7 @@ Block.dbApi.from = (() => ({
       error: null,
     }),
   }),
-})) as typeof Block.dbApi.from
+})) as unknown as typeof Block.dbApi.from
 
 const manageType = JobType.parse({
   id: 'extensions.mail.manage_mailing_list.v1',
@@ -291,7 +291,7 @@ Relation.dbApi.from = (() => {
       resolve({ data: rows, count: rows.length + Number(ordinary === 'truncated'), error: null }),
   }
   return query
-}) as typeof Relation.dbApi.from
+}) as unknown as typeof Relation.dbApi.from
 
 if (new URLSearchParams(location.search).has('recall')) {
   const ids =
@@ -358,14 +358,10 @@ watch(
   async (route) => {
     if (route.name !== 'solved-content') return
     const target = blocks.get(route.block)!
-    const resolver = new (Resolver.getClass(target.resolver))(target)
+    const ResolverClass = Resolver.getClass(target.resolver)
+    const resolver = new ResolverClass(target)
     const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
-    const renderer = (
-      resolver.constructor as {
-        solvedContentRenderer: Parameters<typeof markRaw>[0]
-      }
-    ).solvedContentRenderer
-    view.value = h(renderer, { resolver, solvedContent, block: target })
+    view.value = h(ResolverClass.solvedContentRenderer, { resolver, solvedContent, block: target })
   },
   { immediate: true }
 )
