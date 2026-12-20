@@ -33,7 +33,7 @@ const account = shallowRef<User | null>(null)
 const folders = shallowRef<Folder[]>([])
 const selectedFolders = ref<string[]>([])
 const maxPages = ref('10')
-const latestJob = shallowRef<Job | null>(null)
+const trackedJob = shallowRef<Job | null>(null)
 type Write = { kind: 'save' | 'submit' } | { kind: 'cancel'; job: number }
 const readFailures = {
   refresh: '无法读取采集源，请检查信息库连接后刷新。',
@@ -88,7 +88,7 @@ const dirty = computed(
     scopeKey(saved.value) !== scopeKey(draftConfig.value.data) ||
     nickname.value !== (current.value?.nickname ?? '')
 )
-const activeJob = computed(() => !!latestJob.value && !latestJob.value.isTerminal)
+const activeJob = computed(() => !!trackedJob.value && !trackedJob.value.isTerminal)
 const eligibilityIssue = computed(() => {
   if (!current.value) return ''
   if (!saved.value) return '此采集源的配置不完整，请重新确认账号和收藏夹。'
@@ -110,7 +110,7 @@ watch(sourceRef, () => {
   }
   provider.value = config?.provider ?? ''
   selectedFolders.value = [...(config?.folder_ids ?? [])]
-  latestJob.value = null
+  trackedJob.value = null
   notice.value = ''
   error.value = ''
   void refreshStatus()
@@ -134,11 +134,14 @@ async function refreshStatus() {
   const epoch = generation
   if (!id) return
   try {
-    const [source, jobs] = await Promise.all([Source.get(id), Job.getBySource(id, 1)])
+    const [source, jobs] = await Promise.all([
+      Source.get(id),
+      Job.getBySource(id, 1, { includeActive: true }),
+    ])
     if (!mounted || epoch !== generation) return
     sources.value = sources.value.map((value) => (value.id === id ? source : value))
-    const observed = jobs[0] ?? null
-    latestJob.value = observed
+    const observed = jobs.find((job) => !job.isTerminal) ?? jobs[0] ?? null
+    trackedJob.value = observed
     if (observed?.isTerminal) {
       notice.value = `任务 #${observed.id} 当前为${jobStatus[observed.status]}。`
     } else if (observed?.abort_requested) {
@@ -273,14 +276,14 @@ function collect() {
       900
     )
     if (!mounted) return
-    latestJob.value = job
+    trackedJob.value = job
     notice.value = `采集任务 #${job.id} 已提交。保持此 Web Peer 和所选浏览器运行。`
     schedulePoll()
   })
 }
 
 function requestCancellation() {
-  const target = latestJob.value
+  const target = trackedJob.value
   if (unconfirmed.value || !target || target.isTerminal || target.abort_requested) return
   return run({ kind: 'cancel', job: target.id }, async () => {
     const result = await Job.dbApi
@@ -292,7 +295,7 @@ function requestCancellation() {
       .throwOnError()
     const observed = result.data ? Job.parse(result.data) : await Job.get(target.id)
     if (!mounted) return
-    if (latestJob.value?.id === target.id) latestJob.value = observed
+    if (trackedJob.value?.id === target.id) trackedJob.value = observed
     notice.value = observed.isTerminal
       ? `任务 #${observed.id} 当前为${jobStatus[observed.status]}。`
       : `任务 #${observed.id} 的取消请求已记录，等待任务实际结束。`
@@ -447,9 +450,9 @@ onUnmounted(() => {
         />
         <InkButton
           v-if="activeJob"
-          :text="latestJob?.abort_requested ? '已请求取消' : '请求取消'"
+          :text="trackedJob?.abort_requested ? '已请求取消' : '请求取消'"
           :is-loading="busy === 'cancel'"
-          :disabled="writeBlocked || !!latestJob?.abort_requested"
+          :disabled="writeBlocked || !!trackedJob?.abort_requested"
           @click="requestCancellation"
         />
         <InkButton
@@ -460,12 +463,12 @@ onUnmounted(() => {
           @click="openSaved"
         />
       </div>
-      <p v-if="latestJob">
-        任务 #{{ latestJob.id }} · {{ jobStatus[latestJob.status] || latestJob.status }}
+      <p v-if="trackedJob">
+        任务 #{{ trackedJob.id }} · {{ jobStatus[trackedJob.status] || trackedJob.status }}
       </p>
       <p v-if="eligibilityIssue">{{ eligibilityIssue }}</p>
-      <p v-if="latestJob && typeof latestJob.state.error === 'string'" role="alert">
-        {{ latestJob.state.error }}
+      <p v-if="trackedJob && typeof trackedJob.state.error === 'string'" role="alert">
+        {{ trackedJob.state.error }}
       </p>
       <p v-if="progress">
         {{

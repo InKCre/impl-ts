@@ -14,7 +14,7 @@ type Draft =
 const defaultSchedule = '0 * * * *'
 
 export function useJobCreator(options: {
-  sourceId: Ref<number>
+  sourceId: number
   jobs: Ref<Job[]>
   crons: Ref<Cron[]>
   blocked: Ref<boolean>
@@ -53,7 +53,7 @@ export function useJobCreator(options: {
     if (!form || !canSubmit.value) return
     saving.value = true
     error.value = ''
-    const source = options.sourceId.value
+    const source = options.sourceId
     let job: Job | undefined
     try {
       if (form.kind === 'job') {

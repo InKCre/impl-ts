@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useAsyncState } from '@vueuse/core'
-import {
-  RouterLink,
-  onBeforeRouteLeave,
-  onBeforeRouteUpdate,
-  useRoute,
-  useRouter,
-} from 'vue-router'
+import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   InkLoading,
@@ -24,42 +18,32 @@ import SourceForm from '@/components/source/sourceForm/sourceForm.vue'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
 import JobCard from '@/components/job/JobCard/JobCard.vue'
 import { humanizeCron } from '@/utils/cron'
-import { Cron, Job, Source } from '@inkcre/core'
+import { Cron, Source } from '@inkcre/core'
+import { useSourceJobs } from '@/composables/use-source-jobs'
 import { usePageObjectTitle } from '@/composables/use-page-object-title'
 import { useJobCreator } from './use-job-creator'
 
 type CronChange = { kind: 'run' | 'unschedule'; cron: Cron }
 type Change = { kind: 'save' | 'delete' } | CronChange
 
-const route = useRoute()
+const { sourceId } = defineProps<{ sourceId: number }>()
 const router = useRouter()
 const { t } = useI18n()
-const sourceId = computed(() => Number(route.params.id))
-
-function useSourceQuery<T>(read: () => Promise<T>, initial: T) {
-  const query = useAsyncState(read, initial, { onError: () => undefined })
-  watch(sourceId, () => void query.executeImmediate())
-  return query
-}
+const readOptions = { onError: () => undefined }
 
 const {
   state: source,
   isLoading: sourceLoading,
   error: sourceLoadError,
   executeImmediate: loadSource,
-} = useSourceQuery(() => Source.get(sourceId.value), null)
-const {
-  state: jobs,
-  isLoading: jobsLoading,
-  error: jobsError,
-  executeImmediate: loadJobs,
-} = useSourceQuery(() => Job.getBySource(sourceId.value), [])
+} = useAsyncState(() => Source.get(sourceId), null, readOptions)
+const { jobs, lastJob, runningJob, jobsLoading, jobsError, loadJobs } = useSourceJobs(sourceId)
 const {
   state: crons,
   isLoading: cronsLoading,
   error: cronsError,
   executeImmediate: loadCrons,
-} = useSourceQuery(() => Cron.getBySource(sourceId.value), [])
+} = useAsyncState(() => Cron.getBySource(sourceId), [], readOptions)
 const draft = ref<Source | null>(null)
 const sourceFeedback = ref<'saved' | 'failed' | null>(null)
 watch(source, (value) => {
@@ -68,15 +52,9 @@ watch(source, (value) => {
 })
 const deleteOpen = ref(false)
 const deleteError = ref('')
-const lastJob = computed(() => jobs.value[0])
-const runningJob = computed(() => jobs.value.find((job) => !job.isTerminal))
 const enabledCronCount = computed(() => crons.value.filter((cron) => cron.enabled).length)
 
-usePageObjectTitle(
-  computed(() =>
-    source.value?.id === sourceId.value ? source.value.nickname || undefined : undefined
-  )
-)
+usePageObjectTitle(computed(() => source.value?.nickname || undefined))
 
 const editor = useTemplateRef('editor')
 
@@ -131,7 +109,7 @@ function canLeave(): boolean {
   return !pending.value && !creator.saving && (!dirty || window.confirm(t('source.discardChanges')))
 }
 onBeforeRouteLeave(canLeave)
-onBeforeRouteUpdate((to) => to.params.id === route.params.id || canLeave())
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || canLeave())
 
 async function onSaveSource() {
   if (busy.value || !source.value || !editor.value?.canSave) return

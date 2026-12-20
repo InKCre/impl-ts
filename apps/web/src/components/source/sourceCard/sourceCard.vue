@@ -1,24 +1,21 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
-import { Job, JobManager, type Source } from '@inkcre/core'
-import { useAsyncState } from '@vueuse/core'
+import { JobManager, type Source } from '@inkcre/core'
+import { useSourceJobs } from '@/composables/use-source-jobs'
 
 const props = defineProps<{ source: Source }>()
 const { t } = useI18n()
 const router = useRouter()
-const {
-  state: jobs,
-  isLoading,
-  error: jobsError,
-  execute: loadJobs,
-} = useAsyncState(() => Job.getBySource(props.source.id), [], {
-  onError: () => undefined,
-})
-const openJob = computed(() => jobs.value.find((job) => !job.isTerminal))
-const lastJob = computed(() => jobs.value[0])
+const { jobs, lastJob, runningJob, jobsLoading, jobsError, loadJobs } = useSourceJobs(
+  props.source.id
+)
+watch(
+  () => props.source,
+  () => void loadJobs()
+)
 
 const running = ref(false)
 const runError = ref('')
@@ -61,14 +58,18 @@ async function onRunNow() {
       </div>
     </div>
     <div class="source-card__operations">
-      <span v-if="isLoading" role="status" class="source-card__loading">{{
+      <span v-if="jobsLoading" role="status" class="source-card__loading">{{
         t('source.jobsLoading')
       }}</span>
       <template v-else-if="jobsError">
         <span role="alert" class="text-feedback-error">{{ t('source.jobsFailed') }}</span>
         <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadJobs()" />
       </template>
-      <RouterLink v-else-if="openJob" :to="`/jobs/${openJob.id}`" class="source-card__running-link">
+      <RouterLink
+        v-else-if="runningJob"
+        :to="`/jobs/${runningJob.id}`"
+        class="source-card__running-link"
+      >
         <span class="source-card__status-dot source-card__status-dot--running" />
         {{ t('source.checkOpenJob') }}
       </RouterLink>

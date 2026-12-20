@@ -2278,34 +2278,121 @@ test('Job preserves readable errors and logs and distinguishes failed and missin
   }
 })
 
-test('Source titles and edited configuration survive navigation and refresh', async ({ page }) => {
-  const authorization = `Bearer ${await token()}`
-  const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
-  const type = `e2e.title.${crypto.randomUUID()}`
-  const initialName = 'Title history source'
-  const savedName = 'Renamed title history source'
+async function createSourceType() {
+  const headers = { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }
+  const type = `e2e.source.${crypto.randomUUID()}`
   const createdType = await fetch(`${postgrestUrl}sources_types`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
       id: type,
-      description: 'Source title regression',
+      description: 'Source refresh regression',
       config_schema: { type: 'object', properties: { limit: { type: 'integer' } } },
       collect_config_schema: { type: 'object', properties: {} },
     }),
   })
   expect(createdType.status).toBe(201)
-  let sourceId: number | undefined
+  async function cleanup() {
+    const removedSource = await fetch(`${postgrestUrl}sources?type=eq.${type}`, {
+      method: 'DELETE',
+      headers,
+    })
+    expect(removedSource.status).toBe(204)
+    const removedType = await fetch(`${postgrestUrl}sources_types?id=eq.${type}`, {
+      method: 'DELETE',
+      headers,
+    })
+    expect(removedType.status).toBe(204)
+  }
+  return { headers, type, cleanup }
+}
+
+test('Source creation survives a late list response and refresh updates collection status', async ({
+  page,
+}) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const snapshot = await holdSnapshot(page, /\/sources\?select=\*$/)
+  let jobs: { id: number; status: string }[] = []
+  try {
+    await page.goto('/sources')
+    await snapshot.captured
+    await page.getByRole('button', { name: 'Create source' }).click()
+    await page.getByLabel('Nickname', { exact: true }).fill(type)
+    await page.getByRole('combobox', { name: 'Type' }).click()
+    await page.getByRole('option', { name: type, exact: true }).click()
+    const saved = page.waitForResponse(
+      (res) => res.request().method() === 'POST' && res.url().startsWith(postgrestUrl + 'sources?')
+    )
+    await page.locator('.create-source').getByRole('button', { name: 'Create source' }).click()
+    const { id } = await (await saved).json()
+    const card = page.locator(`#source-${id}`)
+    await expect(card).toBeVisible()
+    snapshot.release()
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
+    await expect(refresh).toBeEnabled()
+    await expect(card.getByRole('button', { name: 'Collect now' })).toBeVisible()
+    // An active collection can outlive the entire recent history page.
+    const created = await fetch(`${postgrestUrl}jobs`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify(
+        Array.from({ length: 21 }, (_, index) => {
+          const at = new Date(Date.now() - (21 - index) * 1000).toISOString()
+          return {
+            type: 'core.source.collect.v1',
+            parameters: { source: id },
+            status: index ? 'finished' : 'running',
+            created_at: at,
+            started_at: at,
+            closed_at: index ? at : null,
+            timeout_seconds: 3600,
+          }
+        })
+      ),
+    })
+    expect(created.status).toBe(201)
+    jobs = await created.json()
+    const active = jobs.find((job) => job.status === 'running')!
+    await refresh.click()
+    const link = card.getByRole('link', { name: 'View active collection' })
+    await expect(link).toHaveAttribute('href', `/jobs/${active.id}`)
+    await card.getByRole('link', { name: type, exact: true }).click()
+    await expect(page.locator('.source-view__running-job a')).toHaveAttribute(
+      'href',
+      `/jobs/${active.id}`
+    )
+    await expect(page.locator('.source-view__last-job-link')).toHaveAttribute(
+      'href',
+      `/jobs/${jobs.at(-1)!.id}`
+    )
+  } finally {
+    snapshot.release()
+    if (jobs.length)
+      await fetch(`${postgrestUrl}jobs?id=in.(${jobs.map(({ id }) => id).join(',')})`, {
+        method: 'DELETE',
+        headers,
+      })
+    await cleanup()
+  }
+})
+
+test('Source titles and edited configuration survive navigation and refresh', async ({ page }) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const initialName = 'Title history source'
+  const savedName = 'Renamed title history source'
+  const otherName = 'Other history source'
   let releaseJobs: (() => void) | undefined
   try {
     const created = await fetch(`${postgrestUrl}sources`, {
       method: 'POST',
       headers: { ...headers, Prefer: 'return=representation' },
-      body: JSON.stringify({ type, nickname: initialName, config: {} }),
+      body: JSON.stringify(
+        [initialName, otherName].map((nickname) => ({ type, nickname, config: {} }))
+      ),
     })
     expect(created.status).toBe(201)
     const [source] = await created.json()
-    sourceId = source.id
+    const sourceId = source.id
     await page.goto('/sources')
     await expect(page).toHaveTitle('Sources - InKCre')
     await page.getByRole('link', { name: initialName, exact: true }).click()
@@ -2328,9 +2415,24 @@ test('Source titles and edited configuration survive navigation and refresh', as
     await page.getByRole('link', { name: 'Back to Sources', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/sources#source-${sourceId}$`))
     await expect(page).toHaveTitle('Sources - InKCre')
-    await page.goBack()
+    await page.getByRole('link', { name: otherName }).click()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    const confirm = page.getByRole('dialog', { name: 'Delete Source' })
+    await expect(confirm).toBeVisible()
+    await page.evaluate(() => history.go(-2))
     await expect(page).toHaveURL(new RegExp(`/sources/${sourceId}$`))
     await expect(page).toHaveTitle(`${savedName} - Sources - InKCre`)
+    await expect(confirm).toBeHidden()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    const nickname = page.getByLabel('Nickname', { exact: true })
+    await nickname.fill('Unsaved')
+    const discard = page.waitForEvent('dialog')
+    await page.evaluate(() => history.go(2))
+    await (await discard).dismiss()
+    await expect(page).toHaveURL(new RegExp(`/sources/${sourceId}$`))
+    await expect(nickname).toHaveValue('Unsaved')
+    await nickname.fill(savedName)
     await page.reload()
     await expect(page).toHaveTitle(`${savedName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
@@ -2378,18 +2480,7 @@ test('Source titles and edited configuration survive navigation and refresh', as
     await expect(page).toHaveURL(new RegExp(`/sources#source-${sourceId}$`))
   } finally {
     releaseJobs?.()
-    if (sourceId !== undefined) {
-      const removedSource = await fetch(`${postgrestUrl}sources?id=eq.${sourceId}`, {
-        method: 'DELETE',
-        headers,
-      })
-      expect(removedSource.status).toBe(204)
-    }
-    const removedType = await fetch(`${postgrestUrl}sources_types?id=eq.${type}`, {
-      method: 'DELETE',
-      headers,
-    })
-    expect(removedType.status).toBe(204)
+    await cleanup()
   }
 })
 

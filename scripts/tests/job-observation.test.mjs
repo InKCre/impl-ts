@@ -9,7 +9,7 @@ import { defaultObservationWindow } from '../../apps/web/src/components/obsrv/Ob
 import { useJobCreator } from '../../apps/web/src/views/sources/source/use-job-creator.ts'
 
 const appRequire = createRequire(new URL('../../apps/web/package.json', import.meta.url))
-const { computed, createSSRApp, ref } = await import(pathToFileURL(appRequire.resolve('vue')))
+const { createSSRApp, ref } = await import(pathToFileURL(appRequire.resolve('vue')))
 const { createI18n } = await import(pathToFileURL(appRequire.resolve('vue-i18n')))
 const { renderToString } = await import(pathToFileURL(appRequire.resolve('vue/server-renderer')))
 const messages = JSON.parse(
@@ -161,7 +161,7 @@ void test('submission closes the saved draft and another Peer can read it when d
   const app = createSSRApp({
     setup() {
       form = useJobCreator({
-        sourceId: computed(() => 4),
+        sourceId: 4,
         jobs,
         crons: ref([]),
         blocked: ref(false),

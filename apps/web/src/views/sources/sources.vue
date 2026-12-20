@@ -30,7 +30,8 @@ const {
   },
 })
 async function onCreateSource(source: Source) {
-  sources.value = [source, ...sources.value]
+  sources.value = [source, ...sources.value.filter(({ id }) => id !== source.id)]
+  if (isLoading.value) void refetchSources()
   await nextTick()
   document.getElementById(`source-${source.id}`)?.scrollIntoView({ block: 'nearest' })
 }

@@ -76,6 +76,8 @@ const router = createRouter({
     {
       path: '/sources/:id',
       name: 'Source',
+      // A draft or confirmation must never move to a different source.
+      props: ({ params }) => ({ key: params.id, sourceId: Number(params.id) }),
       component: () => import('@/views/sources/source/source.vue'),
       meta: { titleKey: 'sidePanel.sources' },
     },
