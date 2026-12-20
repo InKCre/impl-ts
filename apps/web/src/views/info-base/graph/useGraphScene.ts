@@ -1,6 +1,7 @@
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Block,
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
@@ -238,10 +239,10 @@ export function useGraphScene(layout: Layout) {
       if (!address) return
 
       if (address.type === 'random') {
-        const block = await GraphNavigationRetrievalManager.getRandomBlock()
+        const focal_block = await Block.getRandomId()
         if (current !== epoch.value) return
-        if (!block) return clearScene('empty')
-        await infoBaseRouter.push({ name: 'overview', focal_block: block.id })
+        if (focal_block === null) return clearScene('empty')
+        await infoBaseRouter.push({ name: 'overview', focal_block })
         return
       }
 

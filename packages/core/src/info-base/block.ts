@@ -57,20 +57,33 @@ export class Block extends Z.class({
   }
 
   static async getRandom(): Promise<Block | null> {
-    const { count } = await this.dbApi
-      .from()
-      .select('*', { count: 'exact', head: true })
-      .throwOnError()
+    const row = await this.randomRow('*')
+    return row ? Block.parse(row) : null
+  }
+
+  static async getRandomId(): Promise<BlockRef | null> {
+    const row = await this.randomRow('id')
+    return row ? BlockRefZ.parse(row.id) : null
+  }
+
+  static async count(ids?: BlockRef[]): Promise<number | null> {
+    let query = this.dbApi.from().select('id', { count: 'exact', head: true })
+    if (ids) query = query.in('id', ids)
+    return (await query.throwOnError()).count
+  }
+
+  private static async randomRow(columns: '*' | 'id') {
+    const count = await this.count()
     if (!count) return null
     const offset = Math.floor(Math.random() * count)
     const { data } = await this.dbApi
       .from()
-      .select()
+      .select(columns)
       .order('id', { ascending: true })
       .range(offset, offset)
       .maybeSingle()
       .throwOnError()
-    return data ? Block.parse(data) : null
+    return data
   }
 
   static async getRecent(limit: number = 10): Promise<Block[]> {

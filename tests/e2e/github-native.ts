@@ -239,6 +239,7 @@ export function registerGitHubNativeTests(): void {
           } else await route.continue()
         })
       }
+      blockReads.length = 0
       await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
       if (!registryOrigin) {
         await expect.poll(() => remoteEntryPending).toBe(true)
@@ -262,6 +263,8 @@ export function registerGitHubNativeTests(): void {
           .getByRole('button', { name: `Explore entry #${user}`, exact: true })
           .locator('.github-content--compact')
       ).toContainText('Fixture Reader')
+      expect(blockReads).not.toContain(`eq.${list}`)
+      expect(blockReads.filter((filter) => filter.startsWith(`in.(${list},`))).toHaveLength(1)
       if (!registryOrigin) {
         expect(siblingPending).toBe(true)
         sibling.resolve()

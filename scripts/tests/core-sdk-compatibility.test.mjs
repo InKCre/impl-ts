@@ -219,13 +219,27 @@ void test('refresh replaces a PDF object URL and disposal releases the last one'
   assert.equal(resolveObjectURL(next.objectUrl), undefined)
 })
 
+void test('neighborhood pagination retains the cursor when an endpoint is missing', async (t) => {
+  const rows = [4, 3, 2].map((id) => Relation.parse({ id, from_: 1, to_: id, content: 'link' }))
+  const page = t.mock.method(Relation, 'getEndpointPage', async () => rows)
+  t.mock.method(Block, 'getMany', async () =>
+    [1, 4].map((id) => Block.parse({ id, resolver: TextResolver.type, storage: null, content: '' }))
+  )
+  const result = await graph.getBlockNeighborhood(1, { limit: 2 })
+  assert.equal(page.mock.callCount(), 1)
+  assert.deepEqual(result.graph.relations, [rows[0]])
+  assert.equal(result.next_cursor, 3)
+  assert.equal(await graph.getBlockNeighborhood(3), null)
+})
+
 void test('reverse traversal retains path order and counts both search frontiers', async (t) => {
   const edges = [
     [1, 2],
     [2, 3],
     [4, 3],
   ].map(([from_, to_], id) => Relation.parse({ id: id + 1, from_, to_, content: 'link' }))
-  t.mock.method(Block, 'getMany', async (ids) =>
+  t.mock.method(Block, 'count', async (ids) => ids.filter((id) => id <= 4).length)
+  const reads = t.mock.method(Block, 'getMany', async (ids) =>
     ids.map((id) => Block.parse({ id, resolver: TextResolver.type, storage: null, content: '' }))
   )
   t.mock.method(Relation, 'getEndpointPage', async ({ endpoint, blockIds }) =>
@@ -235,6 +249,12 @@ void test('reverse traversal retains path order and counts both search frontiers
   const result = await reverse({ maxExploredBlocks: 4 })
   assert.deepEqual(result.block_path, [3, 2, 1])
   assert.deepEqual(result.relation_path, [2, 1])
+  assert.deepEqual(
+    reads.mock.calls.map(({ arguments: [ids] }) => ids),
+    [[3, 2, 1]]
+  )
+  assert.equal((await graph.findPath(3, 5, { maxHops: 0 })).status, 'not_found')
+  assert.equal((await graph.findPath(3, 3, { maxHops: 0 })).status, 'found')
   assert.equal((await reverse({ maxExploredBlocks: 3 })).status, 'limit_reached')
   assert.equal((await reverse({ maxHops: 1 })).status, 'limit_reached')
   assert.equal((await graph.findPath(3, 1, { direction: 'out' })).status, 'not_found')

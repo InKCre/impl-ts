@@ -4,6 +4,7 @@ import { DBAPIClient } from '../base/db-api'
 import { BlockRefZ, type BlockRef } from './block'
 import { makeNumberProp, makeObjectProp } from '../utils/vue-props'
 
+type Endpoint = 'from_' | 'to_' | 'both'
 export type RelationRef = number
 export const makeRelationProp = (value?: Relation) => makeObjectProp(value)
 export const makeRelationRefProp = (value?: RelationRef) => makeNumberProp(value)
@@ -42,17 +43,14 @@ export class Relation extends Z.class({
 
   static async getEndpointPage(options: {
     blockIds: Iterable<BlockRef>
-    endpoint: 'from_' | 'to_'
+    endpoint: Endpoint
     contents?: Iterable<string>
     cursor?: RelationRef
     limit: number
   }): Promise<Relation[]> {
     const blockIds = [...new Set(options.blockIds)]
     if (blockIds.length === 0 || options.limit <= 0) return []
-    let query = this.dbApi
-      .from()
-      .select()
-      .in(options.endpoint, blockIds)
+    let query = this.forBlocks(blockIds, options.endpoint)
       .order('id', { ascending: false })
       .limit(options.limit)
     const contents = [...new Set(options.contents)]
@@ -67,7 +65,7 @@ export class Relation extends Z.class({
    * @param blockId - The block ID to find relations for
    */
   static async getByBlock(blockId: BlockRef): Promise<Relation[]> {
-    const { data } = await this.forBlock(blockId).throwOnError()
+    const { data } = await this.forBlocks([blockId]).throwOnError()
     return data.map((item) => Relation.parse(item))
   }
 
@@ -77,12 +75,15 @@ export class Relation extends Z.class({
    * @param pattern - The content pattern to match (prefix match)
    */
   static async getByPattern(blockId: BlockRef, pattern: string): Promise<Relation[]> {
-    const { data } = await this.forBlock(blockId).like('content', `${pattern}%`).throwOnError()
+    const { data } = await this.forBlocks([blockId]).like('content', `${pattern}%`).throwOnError()
     return data.map((item) => Relation.parse(item))
   }
 
-  private static forBlock(blockId: BlockRef) {
-    return this.dbApi.from().select().or(`from_.eq.${blockId},to_.eq.${blockId}`)
+  private static forBlocks(ids: BlockRef[], endpoint: Endpoint = 'both') {
+    const query = this.dbApi.from().select()
+    if (endpoint !== 'both') return query.in(endpoint, ids)
+    const filter = `in.(${ids.join(',')})`
+    return query.or(`from_.${filter},to_.${filter}`)
   }
 
   public async update(): Promise<Relation> {

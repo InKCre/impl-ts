@@ -56,16 +56,6 @@ const endpoints = {
 } as const
 const opposite = { out: 'in', in: 'out', both: 'both' } as const
 
-async function edges(
-  direction: GraphDirection,
-  options: Omit<Parameters<typeof Relation.getEndpointPage>[0], 'endpoint'>
-) {
-  const pages = await Promise.all(
-    endpoints[direction].map((endpoint) => Relation.getEndpointPage({ ...options, endpoint }))
-  )
-  return [...new Map(pages.flat().map((edge) => [edge.id, edge])).values()]
-}
-
 type Visit = { depth: number; parent?: { block: BlockRef; edge: Relation } }
 
 function searchFrom(start: BlockRef, direction: GraphDirection) {
@@ -89,16 +79,22 @@ async function advance(side: Search, other: Search, contents: string[], maxHops:
   // Finish the entire level before checking the shared budget or choosing a path.
   for (let offset = 0; offset < frontier.length; offset += FRONTIER_QUERY_SIZE) {
     const blockIds = new Set(frontier.slice(offset, offset + FRONTIER_QUERY_SIZE))
-    const relations = await edges(side.direction, {
-      blockIds,
-      contents,
-      limit: MAX_MAX_EXPLORED_BLOCKS,
-    })
-    for (const edge of relations) {
-      for (const endpoint of endpoints[side.direction]) {
+    const pages = await Promise.all(
+      endpoints[side.direction].map(async (endpoint) => ({
+        endpoint,
+        edges: await Relation.getEndpointPage({
+          blockIds,
+          endpoint,
+          contents,
+          limit: MAX_MAX_EXPLORED_BLOCKS,
+        }),
+      }))
+    )
+    for (const { endpoint, edges } of pages) {
+      for (const edge of edges) {
         const block = edge[endpoint]
         const next = endpoint === 'from_' ? edge.to_ : edge.from_
-        if (!blockIds.has(block) || side.visits.has(next)) continue
+        if (side.visits.has(next)) continue
         side.visits.set(next, { depth: side.level, parent: { block, edge } })
         side.frontier.push(next)
         const seen = other.visits.get(next)
@@ -143,20 +139,20 @@ export class GraphNavigationRetrievalManager {
     if (limit < 1 || limit > MAX_NEIGHBORHOOD_LIMIT) {
       throw new RangeError(`limit must be between 1 and ${MAX_NEIGHBORHOOD_LIMIT}`)
     }
-    const focal = await Block.find(focalBlock)
-    if (!focal) return null
-    const page = await edges(direction, {
+    const page = await Relation.getEndpointPage({
+      endpoint: direction === 'both' ? 'both' : endpoints[direction][0],
       blockIds: [focalBlock],
-      contents: [...new Set(options.contents)],
+      contents: options.contents,
       cursor: options.cursor,
       limit: limit + 1,
     })
-    const visiblePage = page.sort((a, b) => b.id - a.id).slice(0, limit)
+    const visiblePage = page.slice(0, limit)
     const blocks = await Block.getMany([
       focalBlock,
       ...visiblePage.flatMap((relation) => [relation.from_, relation.to_]),
     ])
     const blockIds = new Set(blocks.map((block) => block.id))
+    if (!blockIds.has(focalBlock)) return null
     const relations = visiblePage.filter(
       (relation) => blockIds.has(relation.from_) && blockIds.has(relation.to_)
     )
@@ -200,11 +196,9 @@ export class GraphNavigationRetrievalManager {
     if (maxExplored < 1 || maxExplored > MAX_MAX_EXPLORED_BLOCKS) {
       throw new RangeError(`maxExploredBlocks must be between 1 and ${MAX_MAX_EXPLORED_BLOCKS}`)
     }
-    const initial = await Block.getMany([fromBlock, toBlock])
-    if (initial.length !== (fromBlock === toBlock ? 1 : 2)) {
-      return { status: 'not_found' }
-    }
     if (fromBlock === toBlock) {
+      const initial = await Block.getMany([fromBlock])
+      if (!initial.length) return { status: 'not_found' }
       return PathFoundSchema.parse({
         status: 'found',
         graph: { blocks: initial, relations: [] },
@@ -213,6 +207,7 @@ export class GraphNavigationRetrievalManager {
       })
     }
 
+    if ((await Block.count([fromBlock, toBlock])) !== 2) return { status: 'not_found' }
     const forward = searchFrom(fromBlock, direction)
     const backward = searchFrom(toBlock, opposite[direction])
     while (forward.frontier.length && backward.frontier.length) {
