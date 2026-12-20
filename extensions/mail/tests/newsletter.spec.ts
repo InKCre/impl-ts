@@ -9,7 +9,7 @@ test('previews solve just the first sender and preferred body, never archives or
   await expect(card).toContainText('2@example.org')
   await expect(card).toContainText('Two useful articles')
   await expect(page.locator('body')).toHaveAttribute('data-reads', '70,62,10,13,11,12')
-  await expect(page.locator('body')).toHaveAttribute('data-resolvers', '3')
+  await expect(page.locator('body')).toHaveAttribute('data-resolvers', '0')
 
   for (const [query, label] of [
     ['preview=1', 'Research Weekly'],
@@ -22,6 +22,34 @@ test('previews solve just the first sender and preferred body, never archives or
     await expect(body).toHaveAttribute('data-reads', '')
     await expect(body).not.toHaveAttribute('data-pages')
   }
+})
+
+test('one attachment read serves both the inline image and the link until the email closes', async ({
+  page,
+}) => {
+  await page.goto('/?embedded')
+  await page.getByText('Inline content', { exact: false }).click()
+  await page.getByRole('button', { name: 'Download', exact: true }).click()
+  const link = page.getByRole('link', { name: 'Open', exact: true })
+  await expect(link).toHaveAttribute('href', /^blob:/)
+  const url = (await link.getAttribute('href'))!
+  await page.getByRole('button', { name: '查看原文' }).first().click()
+  const logo = page.frameLocator('iframe[title="Email HTML body"]').getByAltText('logo')
+  await expect(logo).toHaveAttribute('src', url)
+  await expect(page.locator('body')).toHaveAttribute('data-image-reads', '1')
+  const readable = () =>
+    page.evaluate(
+      async (href) =>
+        fetch(href).then(
+          (response) => response.ok,
+          () => false
+        ),
+      url
+    )
+  expect(await readable()).toBe(true)
+  await page.getByRole('button', { name: 'Research Weekly · 查看各期' }).click()
+  await expect(page.getByRole('heading', { name: 'Research Weekly' })).toBeVisible()
+  expect(await readable()).toBe(false)
 })
 
 test('reading, original content and publication archive preserve meaningful differences', async ({

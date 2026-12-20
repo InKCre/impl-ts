@@ -6,6 +6,8 @@ import {
   Resolver,
   TextResolver,
   HtmlResolver,
+  ImageResolver,
+  PeerManager,
   Job,
   JobManager,
   JobType,
@@ -141,7 +143,34 @@ if (headers) {
   }
 }
 const embedded = new URLSearchParams(location.search).has('embedded')
-if (embedded) block(77, 'extensions.mail.mime_part.v1', JSON.stringify({ media_type: 'image/png' }))
+if (embedded) {
+  block(77, 'extensions.mail.mime_part.v1', JSON.stringify({ media_type: 'image/png' }))
+  blocks.get(11)!.content += '<img alt="logo" src="cid:logo">'
+  let reads = 0
+  class Logo extends ImageResolver {
+    static override previewRenderer = markRaw(BodyPreview)
+    static override solvedContentRenderer = markRaw(BodyRenderer)
+    override async getRawContent() {
+      document.body.dataset.imageReads = String(++reads)
+      return Uint8Array.from(
+        atob(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL0kAAAAASUVORK5CYII='
+        ),
+        (c) => c.charCodeAt(0)
+      )
+    }
+  }
+  Resolver.register(Logo.type, Logo)
+  PeerManager.delegate = async (capability) => {
+    if (capability !== 'extensions.mail.mime_part.materialize.v1') throw new Error(capability)
+    const image = { id: 78, resolver: Logo.type, content: 'logo', storage: null }
+    blocks.set(image.id, Block.parse(image))
+    relations.push(
+      Relation.parse({ id: relations.length + 1, from_: 77, to_: image.id, content: 'content' })
+    )
+    return { status: 200, body: image }
+  }
+}
 const flags = new URLSearchParams(location.search).has('flags')
 const partialFlags = new URLSearchParams(location.search).get('flags') === 'partial'
 if (flags) {
@@ -439,11 +468,12 @@ setInfoBaseRouter({
 const view = shallowRef<ReturnType<typeof h>>()
 watch(
   current,
-  async (route) => {
+  async (route, _, onCleanup) => {
     if (route.name !== 'solved-content') return
     const target = blocks.get(route.block)!
     const Reader = Resolver.getClass(target.resolver)
-    const resolver = preview ? await ResolverCache.getResolver(target) : new Reader(target)
+    const resolver = new Reader(target)
+    onCleanup(() => void resolver.dispose())
     const solvedContent = preview
       ? await resolver.getPreviewContent!()
       : await resolver.getSolvedContent({ materializeMissing: false })

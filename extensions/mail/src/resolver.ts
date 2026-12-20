@@ -5,7 +5,6 @@ import {
   PeerProtocolResponseSchema,
   Relation,
   Resolver,
-  ResolverCache,
   type LexicalRecallMatch,
   type LexicalRetrievalMatch,
   type ProjectionOptions,
@@ -58,17 +57,42 @@ import {
 
 export const MAIL_MIME_PART_MATERIALIZE_CAPABILITY = 'extensions.mail.mime_part.materialize.v1'
 
-async function solveBlock<Content>(
-  block: Block,
+async function solveBlock<T>(
+  reader: Resolver<unknown, T>,
   options: ProjectionOptions
-): Promise<SolvedBlock<Content>> {
-  const resolver = await ResolverCache.getResolver(block)
+): Promise<SolvedBlock<T>> {
   return {
-    block,
-    solvedContent: (await resolver.getSolvedContent({
-      ...options,
-      materializeMissing: false,
-    })) as Content,
+    block: reader.block,
+    solvedContent: await reader.getSolvedContent({ ...options, materializeMissing: false }),
+  }
+}
+
+// An email owns its MIME parts. An individual part owns the reader for its file.
+// Keep the previous view usable until a refresh succeeds.
+abstract class AttachmentOwner<T> extends Resolver<string, T> {
+  private attachments: Resolver[] | null = []
+
+  protected abstract read(options: ProjectionOptions, attachments: Resolver[]): Promise<T>
+
+  protected async _getSolvedContent(options: ProjectionOptions): Promise<T> {
+    const next: Resolver[] = []
+    let release = next
+    try {
+      const result = await this.read(options, next)
+      if (this.attachments) {
+        release = this.attachments
+        this.attachments = next
+      }
+      return result
+    } finally {
+      await Promise.all(release.map((reader) => reader.dispose()))
+    }
+  }
+
+  override async dispose() {
+    const readers = this.attachments ?? []
+    this.attachments = null
+    await Promise.all(readers.map((reader) => reader.dispose()))
   }
 }
 
@@ -197,7 +221,7 @@ async function emailRecallTarget(
   }
 }
 
-export class EmailResolver extends Resolver<string, SolvedEmail> {
+export class EmailResolver extends AttachmentOwner<SolvedEmail> {
   static readonly type = 'extensions.mail.email.v1'
   static readonly previewRenderer = markRaw(ContentEmailPreview)
   static readonly solvedContentRenderer = markRaw(ContentEmail)
@@ -272,12 +296,20 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     }
     const message: EmailPreview = { root, bodies: [], participants: [] }
     for (const { block, relation } of selected) {
-      message.bodies.push({ ...(await solveBlock<string>(block, options)), relation })
+      const Reader = Resolver.getClass(block.resolver)
+      const reader = new Reader(block)
+      try {
+        const { solvedContent } = await solveBlock(reader, options)
+        if (typeof solvedContent !== 'string') throw new TypeError('邮件正文不是文本')
+        message.bodies.push({ block, solvedContent, relation })
+      } finally {
+        await reader.dispose()
+      }
     }
     for (const { block, relation } of addresses) {
       message.participants.push({
         relation,
-        address: await solveBlock<CanonicalEmailAddress>(block, options),
+        address: await solveBlock(new EmailAddressResolver(block), options),
       })
     }
     return { message, details, blocks }
@@ -287,7 +319,7 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     return (await this.readMessage(options, 'preview')).message
   }
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
+  protected async read(options: ProjectionOptions, attachments: Resolver[]): Promise<SolvedEmail> {
     const { message, details, blocks } = await this.readMessage(options, 'full')
     const result: SolvedEmail = {
       ...message,
@@ -305,10 +337,9 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     for (const { edge: relation, block: related, data } of details) {
       if (relation.from_ === this.block.id) {
         if (data && related.resolver === MailMimePartResolver.type) {
-          result.mimeParts.push({
-            ...(await solveBlock<SolvedMimePart>(related, options)),
-            relation: data,
-          })
+          const part = new MailMimePartResolver(related)
+          attachments.push(part)
+          result.mimeParts.push({ ...(await solveBlock(part, options)), relation: data })
         } else if (related.resolver === EmailResolver.type) {
           if (relation.content.startsWith('parent:')) result.parents.push(emailRecord(related))
           if (relation.content.startsWith('reference:'))
@@ -328,10 +359,10 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       } else if (contains.success && related.resolver === MailboxResolver.type) {
         result.mailboxes.push({
           relation: contains.data,
-          mailbox: await solveBlock<CanonicalMailbox>(related, options),
+          mailbox: await solveBlock(new MailboxResolver(related), options),
         })
       } else if (relation.content === 'tags' && related.resolver === MailFlagResolver.type) {
-        result.flags.push({ flag: await solveBlock<CanonicalMailFlag>(related, options) })
+        result.flags.push({ flag: await solveBlock(new MailFlagResolver(related), options) })
       }
     }
 
@@ -368,8 +399,7 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     if (block.resolver !== MailMimePartResolver.type) {
       throw new TypeError(`Block ${blockRef} is not a Mail MIME part`)
     }
-    const resolver = await ResolverCache.getResolver<MailMimePartResolver>(block)
-    await resolver.getSolvedContent({ refresh: true, materializeMissing: true })
+    await new MailMimePartResolver(block).readPart({ refresh: true, materializeMissing: true })
     return this.getSolvedContent({ refresh: true, materializeMissing: false })
   }
 
@@ -495,7 +525,7 @@ export class MailFlagResolver extends JsonMailResolver<CanonicalMailFlag> {
   readonly schema = CanonicalMailFlagSchema
 }
 
-export class MailMimePartResolver extends Resolver<string, SolvedMimePart> {
+export class MailMimePartResolver extends AttachmentOwner<SolvedMimePart> {
   static readonly type = 'extensions.mail.mime_part.v1'
   static readonly previewRenderer = markRaw(ContentMimePartPreview)
   static readonly solvedContentRenderer = markRaw(ContentMimePart)
@@ -504,19 +534,27 @@ export class MailMimePartResolver extends Resolver<string, SolvedMimePart> {
     return { root: CanonicalMimePartSchema.parse(parseJson(await this.getRawContent(options))) }
   }
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedMimePart> {
+  protected async read(
+    options: ProjectionOptions,
+    attachments: Resolver[]
+  ): Promise<SolvedMimePart> {
+    const { root, child } = await this.readPart(options)
+    if (!child) return { root, content: null }
+    const Reader = Resolver.getClass(child.resolver)
+    const reader = new Reader(child)
+    attachments.push(reader)
+    return { root, content: await solveBlock(reader, options) }
+  }
+
+  async readPart(options: ProjectionOptions) {
     const { root } = await this.getPreviewContent(options)
     const relations = await this.getRelations({
       refresh: options.refresh,
       includeIn: false,
-      includeOut: true,
     })
-    const contentRelation = relations.find((relation) => relation.content === 'content')
-    if (contentRelation) {
-      const child = await Block.find(contentRelation.to_)
-      if (child) return { root, content: await solveBlock(child, options) }
-    }
-    if (!options.materializeMissing) return { root, content: null }
+    const link = relations.find((relation) => relation.content === 'content')
+    const child = link ? await Block.find(link.to_) : null
+    if (child || !options.materializeMissing) return { root, child }
 
     const delegated = await PeerManager.delegate(MAIL_MIME_PART_MATERIALIZE_CAPABILITY, {
       body: { block: this.block.id },
@@ -525,8 +563,7 @@ export class MailMimePartResolver extends Resolver<string, SolvedMimePart> {
     if (response.status !== 200 || !Object.prototype.hasOwnProperty.call(response, 'body')) {
       throw new Error(`Mail materialization Peer returned HTTP ${response.status}`)
     }
-    const child = Block.parse(response.body)
-    return { root, content: await solveBlock(child, options) }
+    return { root, child: Block.parse(response.body) }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {

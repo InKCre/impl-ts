@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ResolverCache, type Block } from '@inkcre/core'
+import type { Block } from '@inkcre/core'
 import { InkButton } from '@inkcre/ui-web'
 import { HTML_BODIES, NEWSLETTER_HTML, NEWSLETTER_TEXT } from '../newsletter'
 import { isolateMailHtml } from '../mailHtml'
@@ -12,22 +12,17 @@ const props = defineProps<{
   content: string
   embedded?: SolvedEmail['embedded']
 }>()
-const original = ref<string | null>(null)
-const showOriginal = ref(false)
-const loading = ref(false)
-const error = ref('')
 const newsletter = computed(() => [NEWSLETTER_HTML, NEWSLETTER_TEXT].includes(props.block.resolver))
+const original = ref(false)
 watch(
   () => props.block.id,
   () => {
-    original.value = null
-    showOriginal.value = false
-    error.value = ''
+    original.value = false
   }
 )
-const content = computed(() =>
-  showOriginal.value ? (original.value ?? props.content) : props.content
-)
+// Only inline bodies contain text. A stored block's content is a storage pointer.
+const showOriginal = computed(() => original.value && props.block.storage === null)
+const content = computed(() => (showOriginal.value ? props.block.content : props.content))
 const html = computed(() => {
   if (!HTML_BODIES.has(props.block.resolver)) return ''
   const cidUrls = new Map<string, string>()
@@ -44,43 +39,14 @@ const html = computed(() => {
   }
   return isolateMailHtml(content.value, cidUrls, newsletter.value && !showOriginal.value)
 })
-
-async function toggleOriginal(): Promise<void> {
-  if (showOriginal.value) {
-    showOriginal.value = false
-    return
-  }
-  loading.value = true
-  error.value = ''
-  const blockId = props.block.id
-  try {
-    const resolver = await ResolverCache.getResolver(props.block)
-    const raw = await resolver.getRawContent()
-    if (typeof raw !== 'string') throw new TypeError('邮件正文不是文本')
-    if (props.block.id === blockId) {
-      original.value = raw
-      showOriginal.value = true
-    }
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : String(cause)
-  } finally {
-    loading.value = false
-  }
-}
 </script>
 
 <template>
   <section class="mail-body">
-    <InkButton
-      v-if="newsletter"
-      class="mail-body__original"
-      :is-loading="loading"
-      :disabled="loading"
-      @click="toggleOriginal"
-    >
+    <InkButton v-if="newsletter" class="mail-body__original" @click="original = !original">
       {{ showOriginal ? '阅读视图' : '查看原文' }}
     </InkButton>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <p v-if="original && !showOriginal" role="alert">邮件正文不是文本</p>
     <NewsletterReader
       v-if="newsletter && HTML_BODIES.has(block.resolver) && !showOriginal"
       :key="block.id"
