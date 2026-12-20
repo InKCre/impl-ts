@@ -1,6 +1,6 @@
 {
   "name": "@inkcre/webext",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "description": "InKCre's Web extension",
   "type": "module",

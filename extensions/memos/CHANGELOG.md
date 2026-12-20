@@ -1,5 +1,12 @@
 # @inkcre/ext-memos
 
+## 0.3.14
+
+### Patch Changes
+
+- Updated dependencies [d0593bd]
+  - @inkcre/core@0.4.13
+
 ## 0.3.13
 
 ### Patch Changes
