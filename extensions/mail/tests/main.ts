@@ -6,6 +6,9 @@ import {
   Resolver,
   TextResolver,
   HtmlResolver,
+  Job,
+  JobManager,
+  JobType,
   setInfoBaseRouter,
   presentLexicalMatches,
   presentRecallGroups,
@@ -15,7 +18,7 @@ import {
 import '@inkcre/ui-web/styles'
 import MailExtension from '../src'
 
-await MailExtension.initialize()
+await MailExtension.initialize?.()
 import BodyRenderer from '../src/components/contentNewsletterBody.vue'
 import BodyPreview from '../src/components/contentNewsletterPreview.vue'
 
@@ -45,6 +48,8 @@ const raw = `<div style="display:none">Preview noise</div>
 <table aria-label="Measurements" width="180"><tr><th colspan="2">Measurements</th></tr><tr><td rowspan="2">Median</td><td>42</td></tr><tr><td>43</td></tr></table>
 </td></tr></table>`
 const blocks = new Map<number, Block>()
+const settings = new URLSearchParams(location.search).get('settings')
+const listMode = new URLSearchParams(location.search).get('list-mode')
 function block(id: number, resolver: string, content: string): Block {
   const result = Block.parse({
     id,
@@ -62,6 +67,7 @@ block(
   JSON.stringify({
     list_id: 'weekly.example.org',
     name: 'Research Weekly',
+    ...(listMode ? { display_name: 'Reader Notes', as_newsletter: listMode !== 'plain' } : {}),
   })
 )
 for (const id of [2, 3, 4]) {
@@ -237,7 +243,67 @@ Block.dbApi.from = (() => ({
       error: null,
     }),
   }),
-})) as typeof Block.dbApi.from
+})) as unknown as typeof Block.dbApi.from
+
+const manageType = JobType.parse({
+  id: 'extensions.mail.manage_mailing_list.v1',
+  description: 'Manage a mailing list',
+  parameters_schema: {},
+  default_timeout_seconds: 60,
+})
+JobType.getAll = async () => (settings ? [manageType] : [])
+if (settings) {
+  let submitted: Job | undefined
+  let observed = false
+  JobManager.create = async (type, parameters) => {
+    if (type !== manageType.id) throw new Error(`Unexpected job type ${type}`)
+    submitted = Job.parse({
+      id: (submitted?.id ?? 0) + 1,
+      type,
+      parameters,
+      abort_requested: false,
+      timeout_seconds: 60,
+      status: 'pending',
+      created_at: new Date(),
+      started_at: null,
+      closed_at: null,
+    })
+    observed = false
+    document.body.dataset.mailSettingsRequest = JSON.stringify(parameters)
+    return submitted
+  }
+  Job.get = async (id) => {
+    if (!submitted || id !== submitted.id) throw new Error(`Unexpected job ID ${id}`)
+    if (!observed) {
+      observed = true
+      return submitted
+    }
+    if (!submitted.isTerminal) {
+      const { block: listRef, display_name, as_newsletter } = submitted.parameters
+      if (listRef !== 1) throw new Error(`Unexpected block ID ${String(listRef)}`)
+      if (settings !== 'failed') {
+        for (const id of [1, 5]) {
+          const list = blocks.get(id)!
+          list.content = JSON.stringify({
+            ...JSON.parse(list.content),
+            display_name,
+            as_newsletter,
+          })
+        }
+        const [html, text] = as_newsletter
+          ? ['extensions.mail.newsletter_html.v1', 'extensions.mail.newsletter_text.v1']
+          : ['core.html.v1', 'core.text.v1']
+        for (const id of [10, 11, 12, 13]) {
+          blocks.get(id)!.resolver = id === 11 ? html! : text!
+        }
+      }
+      submitted.status = settings === 'failed' ? 'failed' : 'finished'
+      submitted.closed_at = new Date()
+    }
+    return submitted
+  }
+}
+
 Relation.getByBlock = async (id) => {
   if (id === 11 || id === 15) throw new Error('Unexpected per-body relation read')
   if (id === 30) throw new Error('Email lexical projection read its neighbors')
@@ -253,7 +319,9 @@ Relation.getEndpointPage = async ({ blockIds, endpoint, contents, cursor, limit 
     : relations
         .filter(
           (row) =>
-            ids.has(row[endpoint]) &&
+            (endpoint === 'both'
+              ? ids.has(row.from_) || ids.has(row.to_)
+              : ids.has(row[endpoint])) &&
             (!allowed.size || allowed.has(row.content)) &&
             (cursor === undefined || row.id < cursor)
         )
@@ -285,7 +353,7 @@ Relation.dbApi.from = (() => {
       }),
   }
   return query
-}) as typeof Relation.dbApi.from
+}) as unknown as typeof Relation.dbApi.from
 
 if (recallMode !== null) {
   const ids =
@@ -374,7 +442,8 @@ watch(
   async (route) => {
     if (route.name !== 'solved-content') return
     const target = blocks.get(route.block)!
-    const resolver = await ResolverCache.getResolver(target)
+    const Reader = Resolver.getClass(target.resolver)
+    const resolver = preview ? await ResolverCache.getResolver(target) : new Reader(target)
     const solvedContent = preview
       ? await resolver.getPreviewContent!()
       : await resolver.getSolvedContent({ materializeMissing: false })
@@ -390,8 +459,7 @@ watch(
     ) {
       document.body.dataset.embedded = JSON.stringify(solvedContent.embedded)
     }
-    const reader = Resolver.getClass(target.resolver)
-    const renderer = preview ? reader.previewRenderer : reader.solvedContentRenderer
+    const renderer = preview ? Reader.previewRenderer : Reader.solvedContentRenderer
     view.value = h(renderer, { resolver, solvedContent, block: target })
   },
   { immediate: true }

@@ -11,11 +11,12 @@ test('previews solve just the first sender and preferred body, never archives or
   await expect(page.locator('body')).toHaveAttribute('data-reads', '70,62,10,13,11,12')
   await expect(page.locator('body')).toHaveAttribute('data-resolvers', '3')
 
-  for (const [id, label] of [
-    [1, 'Research Weekly'],
-    [77, 'image/png'],
+  for (const [query, label] of [
+    ['preview=1', 'Research Weekly'],
+    ['preview=1&list-mode=plain', 'Reader Notes'],
+    ['preview=77&embedded', 'image/png'],
   ] as const) {
-    await page.goto('/?embedded&preview=' + id)
+    await page.goto('/?' + query)
     const body = page.locator('body')
     await expect(body).toContainText(label)
     await expect(body).toHaveAttribute('data-reads', '')
@@ -96,6 +97,71 @@ test('publication archive uses full-width rows and keyboard-accessible secondary
   await issue.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('heading', { name: 'Weekly research' })).toBeVisible()
+})
+
+test('mailing list management saves the display name and reading mode together and can restore both', async ({
+  page,
+}) => {
+  await page.goto('/?archive&settings=enabled')
+  await page.getByText('刊物信息', { exact: true }).click()
+  await page.getByRole('textbox', { name: '显示名' }).fill('  Reader Notes  ')
+  await expect(page.getByRole('checkbox', { name: '按刊物阅读' })).toHaveAccessibleDescription(
+    '阅读方式适用于该列表的历史和新邮件。订阅由邮件服务管理。'
+  )
+  await page.getByRole('checkbox', { name: '按刊物阅读' }).uncheck()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-mail-settings-request',
+    JSON.stringify({ block: 1, display_name: 'Reader Notes', as_newsletter: false })
+  )
+  await expect(page.getByRole('status')).toHaveText('等待保存（任务 #1）')
+  await expect(page.getByRole('heading', { name: 'Research Weekly' })).toBeVisible()
+  await expect(page.getByRole('status')).toHaveText('设置已保存。')
+
+  const archive = page.getByRole('article', { name: '邮件列表' })
+  await expect(archive.getByRole('heading', { name: 'Reader Notes' })).toBeVisible()
+  await expect(archive.getByText('Research Weekly', { exact: true })).toBeVisible()
+  await expect(archive.getByText('weekly.example.org', { exact: true })).toBeVisible()
+  await expect(archive.getByText('2 封', { exact: true })).toBeVisible()
+  await archive.getByRole('button', { name: 'Weekly research', exact: true }).first().click()
+  await expect(page.getByRole('navigation', { name: '所属刊物' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Newsletter 阅读' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Reader Notes · 查看列表' }).click()
+  await page.getByText('列表信息', { exact: true }).click()
+  await page.getByRole('button', { name: '恢复原名' }).click()
+  await page.getByRole('checkbox', { name: '按刊物阅读' }).check()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator('body')).toHaveAttribute(
+    'data-mail-settings-request',
+    JSON.stringify({ block: 1, display_name: null, as_newsletter: true })
+  )
+  await expect(
+    page
+      .getByRole('article', { name: '刊物归档' })
+      .getByRole('heading', { name: 'Research Weekly' })
+  ).toBeVisible()
+  await expect(page.getByRole('status')).toHaveText('设置已保存。')
+})
+
+test('older deployments keep the archive and list information readable', async ({ page }) => {
+  await page.goto('/?archive')
+  await page.getByText('刊物信息', { exact: true }).click()
+  await expect(page.getByText('当前部署尚未启用邮件列表管理。')).toBeVisible()
+  await expect(page.getByText('weekly.example.org', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('status')).toHaveCount(0)
+})
+
+test('a failed management job does not replace the persisted archive settings', async ({
+  page,
+}) => {
+  await page.goto('/?archive&settings=failed')
+  await page.getByText('刊物信息', { exact: true }).click()
+  await page.getByRole('textbox', { name: '显示名' }).fill('Reader Notes')
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('任务 #1 未能保存设置，可重试。')
+  await expect(page.getByRole('heading', { name: 'Research Weekly' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
 })
 
 test('publication archive keeps long titles and unknown dates readable in a narrow container', async ({
@@ -380,4 +446,27 @@ test('Peer targets keep the preferred excerpt, batch publication names and prese
     },
     { id: 16, label: 'Shared', readable: false, evidence: [{ id: 16 }] },
   ])
+})
+
+test('search summaries use the current display name only for lists read as publications', async ({
+  page,
+}) => {
+  for (const mode of ['renamed', 'plain']) {
+    await page.goto(`/?recall&targets&list-mode=${mode}`)
+    const result = page.locator('#recall-result')
+    await expect(result).toHaveAttribute('data-relation-reads', '1')
+    const groups = JSON.parse((await result.textContent())!)
+    const authored = await page.evaluate(() =>
+      new Date('2026-10-20T00:00:00Z').toLocaleDateString()
+    )
+    expect(groups[0]).toMatchObject({
+      id: 2,
+      label: 'Weekly research',
+      description: mode === 'plain' ? authored : `Reader Notes · ${authored}`,
+      evidence: [
+        { id: 10, unchanged: true },
+        { id: 11, unchanged: true },
+      ],
+    })
+  }
 })
