@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./bootstrap": "./src/bootstrap.ts",
-    "./Layout": "./src/components/Layout.vue"
+    "./Layout": "./src/components/Layout.vue",
+    "./AttachmentPreview": "./src/components/AttachmentPreview.vue",
+    "./AttachmentReader": "./src/components/AttachmentReader.vue"
   },
   "scripts": {
     "type-check": "vue-tsc --noEmit"

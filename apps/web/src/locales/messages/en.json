@@ -353,6 +353,26 @@
     "status": "Status"
   },
   "infoBase": {
+    "fileReader": {
+      "open": "Open in new tab",
+      "download": "Download",
+      "textTruncated": "This preview shows the beginning of the file.",
+      "noPreview": "This file cannot be previewed.",
+      "readFailed": "This content could not be displayed.",
+      "fileTooLarge": "This file exceeds the reading limit.",
+      "pdfLocked": "This PDF requires a password.",
+      "pageLabel": "Page {current} of {total}",
+      "chapterLabel": "Chapter {current} of {total}",
+      "archiveEntries": "{count} entry | {count} entries",
+      "archiveEmpty": "This archive is empty.",
+      "archiveSearch": "Filter by path",
+      "archiveNoMatches": "No matching entries.",
+      "archiveName": "Path",
+      "archiveSize": "Size",
+      "encrypted": "Encrypted",
+      "audio": "Audio",
+      "file": "File"
+    },
     "relationLoadFailed": "Unable to load this relation.",
     "view": {
       "label": "Info Base view",
@@ -427,11 +447,54 @@
         "outcome-unknown": "The provider may have already completed it. Refresh and inspect the graph before trying again."
       }
     },
+    "webReader": {
+      "affected": "{count} entry without a preview | {count} entries without previews",
+      "searching": "Looking for a Web reader…",
+      "enabling": "Enabling reader…",
+      "unknown": {
+        "title": "Reader unavailable",
+        "description": "No Web extension could be identified for {resolver}."
+      },
+      "disconnected": {
+        "title": "Reader unavailable",
+        "description": "Connect this browser to look for an extension."
+      },
+      "lookupFailed": {
+        "title": "Reader lookup failed",
+        "description": "Try searching the extension sources again."
+      },
+      "unregistered": {
+        "title": "This version cannot read the entry",
+        "description": "The extension is enabled and has no reader for {resolver}."
+      },
+      "unavailable": {
+        "title": "No compatible stable Web release found",
+        "description": "The available sources have no stable release compatible with this browser."
+      },
+      "install": {
+        "title": "This entry needs a Web reader",
+        "description": "Install and enable the extension in this browser to read the entry."
+      },
+      "enable": {
+        "title": "The Web reader is installed",
+        "description": "Enable the extension in this browser to read the entry."
+      },
+      "retry": {
+        "title": "The Web reader did not load",
+        "description": "Try loading the selected version again in this browser."
+      },
+      "action": {
+        "install": "Install and enable",
+        "upgrade": "Update and enable",
+        "enable": "Enable reader",
+        "retry": "Retry enabling",
+        "search": "Try again"
+      }
+    },
     "solvedContent": {
       "title": "Content",
       "loadingExtension": "Loading extension…",
       "loadingContent": "Reading content…",
-      "unavailable": "The {resolver} resolver is unavailable. Check that its extension is enabled and loaded.",
       "missing": "Entry #{block} no longer exists.",
       "related": {
         "origin": "Open source",

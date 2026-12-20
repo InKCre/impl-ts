@@ -73,6 +73,24 @@ const workspaces = [
     requiredScripts: ['build', 'dev', 'type-check'],
     builder: 'vite',
   },
+  {
+    path: 'extensions/learn-english',
+    name: '@inkcre/ext-learn-english',
+    requiredScripts: ['build', 'dev', 'type-check'],
+    builder: 'vite',
+  },
+  {
+    path: 'extensions/rss',
+    name: '@inkcre/ext-rss',
+    requiredScripts: ['build', 'dev', 'type-check'],
+    builder: 'vite',
+  },
+  {
+    path: 'extensions/telegram',
+    name: '@inkcre/ext-telegram',
+    requiredScripts: ['build', 'dev', 'type-check'],
+    builder: 'vite',
+  },
 ]
 
 const bannedDirectTooling = [
