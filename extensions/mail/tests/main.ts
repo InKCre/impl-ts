@@ -333,10 +333,15 @@ if (settings) {
   }
 }
 
-Relation.getByBlock = async (id) => {
+Relation.getByBlock = async (id, endpoint) => {
   if (id === 11 || id === 15) throw new Error('Unexpected per-body relation read')
   if (id === 30) throw new Error('Email lexical projection read its neighbors')
-  return archive === 'empty' ? [] : relations.filter((item) => item.from_ === id || item.to_ === id)
+  if (archive === 'empty') return []
+  return relations.filter((item) =>
+    endpoint === 'from_' || endpoint === 'to_'
+      ? item[endpoint] === id
+      : item.from_ === id || item.to_ === id
+  )
 }
 let pages = 0
 Relation.getEndpointPage = async ({ blockIds, endpoint, contents, cursor, limit }) => {

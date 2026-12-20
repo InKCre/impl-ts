@@ -31,6 +31,40 @@ const relationFields = { from_: 7, to_: 9, content: 'body' }
 const block = Block.parse({ id: 7, ...blockFields })
 const relation = Relation.parse({ id: 3, ...relationFields })
 
+void test('directional relation queries never stand in for the complete graph', async (t) => {
+  const resolver = new SourceResolver(block)
+  const incoming = Relation.parse({ id: 4, from_: 2, to_: 7, content: 'reply' })
+  const reads = []
+  let allow = true
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input)
+    if (url.pathname !== '/relations') return Response.json([])
+    const { from_, to_, or } = Object.fromEntries(url.searchParams)
+    reads.push([from_, to_, or])
+    if (!allow) return denied()
+    return Response.json(from_ ? [relation] : to_ ? [incoming] : [relation, incoming])
+  })
+  assert.deepEqual(await resolver.getRelations({ includeIn: false, includeOut: false }), [])
+  assert.deepEqual(await resolver.getRelations({ includeIn: false }), [relation])
+  assert.deepEqual(await resolver.getRelations(), [relation, incoming])
+  assert.deepEqual(await resolver.getRelations({ includeOut: false }), [incoming])
+  allow = false
+  const refreshIn = { includeOut: false, refresh: true }
+  await assert.rejects(resolver.getRelations(refreshIn), /permission denied/)
+  assert.deepEqual(await resolver.getRelations(), [relation, incoming])
+  allow = true
+  assert.deepEqual(await resolver.getRelations(refreshIn), [incoming])
+  assert.deepEqual(await resolver.getRelations(), [relation, incoming])
+  const both = [undefined, undefined, '(from_.in.(7),to_.in.(7))']
+  assert.deepEqual(reads, [
+    ['in.(7)', undefined, undefined],
+    both,
+    [undefined, 'in.(7)', undefined],
+    [undefined, 'in.(7)', undefined],
+    both,
+  ])
+})
+
 void test('a failed relation lookup is not cached and a failed refresh preserves the last good result', async (t) => {
   const resolver = new SourceResolver(block)
   let allow = false

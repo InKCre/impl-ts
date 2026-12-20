@@ -60,12 +60,9 @@ export class Relation extends Z.class({
     return data.map((item) => Relation.parse(item))
   }
 
-  /**
-   * Get all relations for a block (where block is from_ or to_).
-   * @param blockId - The block ID to find relations for
-   */
-  static async getByBlock(blockId: BlockRef): Promise<Relation[]> {
-    const { data } = await this.forBlocks([blockId]).throwOnError()
+  /** Read a block's relations at one endpoint or in both directions. */
+  static async getByBlock(blockId: BlockRef, endpoint: Endpoint = 'both'): Promise<Relation[]> {
+    const { data } = await this.forBlocks([blockId], endpoint).throwOnError()
     return data.map((item) => Relation.parse(item))
   }
 

@@ -151,15 +151,19 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
   ): Promise<Relation[]> {
     const { refresh = false, includeIn = true, includeOut = true } = options
 
-    if (this._relations === null || refresh) {
-      const { Relation } = await import('../relation')
-      this._relations = await Relation.getByBlock(this.block.id)
+    if (!includeIn && !includeOut) return []
+    const endpoint = includeIn && includeOut ? 'both' : includeOut ? 'from_' : 'to_'
+    if (!refresh && this._relations) {
+      return endpoint === 'both'
+        ? this._relations
+        : this._relations.filter((relation) => relation[endpoint] === this.block.id)
     }
-    if (includeIn && includeOut) return this._relations
-    return this._relations.filter(
-      (rel) =>
-        (includeIn && rel.to_ === this.block.id) || (includeOut && rel.from_ === this.block.id)
-    )
+
+    const { Relation } = await import('../relation')
+    const relations = await Relation.getByBlock(this.block.id, endpoint)
+    if (endpoint === 'both') this._relations = relations
+    else if (refresh) this._relations = null
+    return relations
   }
 
   async getRawContent(options: Pick<ProjectionOptions, 'refresh'> = {}): Promise<RawContentT> {
