@@ -139,7 +139,6 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
   })
   declare protected _solvedContent: SolvedContentT
   private _hasSolvedContent = false
-  private pendingRead?: Promise<SolvedContentT>
 
   constructor(block: Block, relations?: Relation[]) {
     this.block = block
@@ -152,18 +151,13 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     const { refresh = false, includeIn = true, includeOut = true } = options
 
     if (!includeIn && !includeOut) return []
-    const endpoint = includeIn && includeOut ? 'both' : includeOut ? 'from_' : 'to_'
-    if (!refresh && this._relations) {
-      return endpoint === 'both'
-        ? this._relations
-        : this._relations.filter((relation) => relation[endpoint] === this.block.id)
+    if (this._relations === null || refresh) {
+      const { Relation } = await import('../relation')
+      this._relations = await Relation.getByBlock(this.block.id)
     }
-
-    const { Relation } = await import('../relation')
-    const relations = await Relation.getByBlock(this.block.id, endpoint)
-    if (endpoint === 'both') this._relations = relations
-    else if (refresh) this._relations = null
-    return relations
+    if (includeIn && includeOut) return this._relations
+    const endpoint = includeIn ? 'to_' : 'from_'
+    return this._relations.filter((relation) => relation[endpoint] === this.block.id)
   }
 
   async getRawContent(options: Pick<ProjectionOptions, 'refresh'> = {}): Promise<RawContentT> {
@@ -179,19 +173,12 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     if (this._hasSolvedContent && !options.refresh) {
       return this._solvedContent
     }
-    // Several previews can reference the same body. Never join a refresh, a request
-    // to fetch missing content, or a lexical projection to a normal read.
-    const readOnly =
-      !options.refresh && !options.materializeMissing && options.context !== 'lexical'
     if (this.solvedContentState.value.status === 'loading') {
-      if (readOnly && this.pendingRead) return this.pendingRead
       throw new Error('Content is already loading')
     }
     try {
       this.solvedContentState.value = { status: 'loading', error: null }
-      const content = this._getSolvedContent(options)
-      if (readOnly) this.pendingRead = content
-      this._solvedContent = await content
+      this._solvedContent = await this._getSolvedContent(options)
       this._hasSolvedContent = true
       this.solvedContentState.value = { status: 'success', error: null }
       return this._solvedContent
@@ -201,8 +188,6 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
         error: error instanceof Error ? error : new Error(String(error)),
       }
       throw error
-    } finally {
-      this.pendingRead = undefined
     }
   }
 

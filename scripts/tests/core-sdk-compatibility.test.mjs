@@ -210,30 +210,6 @@ void test('recall keeps the original match and leaves mounted previews alone', a
   assert.equal(group.matches[0], match)
 })
 
-void test('previews share an in-flight body read, including failures, but never a refresh or materialization', async (t) => {
-  const body = Block.parse({ id: 3, resolver: TextResolver.type, storage: null, content: 'body' })
-  const read = t.mock.method(body, 'getHydratedContent')
-  const resolver = new TextResolver(body)
-  const preview = () => resolver.getSolvedContent({ materializeMissing: false })
-  const failure = new Error('body unavailable')
-  read.mock.mockImplementationOnce(async () => {
-    throw failure
-  })
-  await Promise.all([assert.rejects(preview(), failure), assert.rejects(preview(), failure)])
-  assert.equal(read.mock.callCount(), 1)
-  assert.equal(resolver.solvedContentState.value.status, 'error')
-  const retry = preview()
-  const conflict = /already loading/
-  await Promise.all([
-    assert.rejects(resolver.getSolvedContent({ refresh: true }), conflict),
-    assert.rejects(resolver.getSolvedContent({ materializeMissing: true }), conflict),
-    assert.rejects(resolver.getSolvedContent({ context: 'lexical' }), conflict),
-    Promise.all([retry, preview()]).then((values) => assert.deepEqual(values, ['body', 'body'])),
-  ])
-  assert.equal(read.mock.callCount(), 2)
-  assert.equal(resolver.solvedContentState.value.status, 'success')
-})
-
 void test('file previews use stored sizes including zero, without reading storage', async (t) => {
   const block = Block.parse({
     id: 42,
