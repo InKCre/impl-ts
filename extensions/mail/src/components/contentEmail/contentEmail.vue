@@ -5,7 +5,7 @@ import { getInfoBaseRouter, type SolvedContentRendererProps } from '@inkcre/core
 
 import type { EmailResolver } from '../../resolver'
 import MimePartItem from '../contentMimePart/MimePartItem.vue'
-import type { SolvedEmail } from '../../schema'
+import { mailingListName, type SolvedEmail } from '../../schema'
 import { readingBodies } from '../../newsletter'
 import MailBody from '../MailBody.vue'
 
@@ -81,6 +81,11 @@ const unscopedFlags = computed(() =>
 )
 
 const bodies = computed(() => readingBodies(email.value.bodies))
+const mailingListLabel = computed(() =>
+  email.value.mailingLists.every((item) => item.solvedContent.as_newsletter)
+    ? '所属刊物'
+    : '所属邮件列表'
+)
 
 async function materialize(block: number): Promise<void> {
   if (materializing.value.has(block)) return
@@ -149,13 +154,14 @@ function navigate(block: number): void {
         </dl>
       </details>
     </header>
-    <nav v-if="email.mailingLists.length" aria-label="所属刊物">
+    <nav v-if="email.mailingLists.length" :aria-label="mailingListLabel">
       <InkButton
         v-for="publication in email.mailingLists"
         :key="publication.block.id"
         @click="router.push({ name: 'solved-content', block: publication.block.id })"
       >
-        {{ publication.solvedContent.name || publication.solvedContent.list_id }} · 查看各期
+        {{ mailingListName(publication.solvedContent) }} ·
+        {{ publication.solvedContent.as_newsletter ? '查看各期' : '查看列表' }}
       </InkButton>
     </nav>
     <MailBody

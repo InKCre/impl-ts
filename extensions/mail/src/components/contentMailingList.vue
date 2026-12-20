@@ -1,11 +1,22 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { getInfoBaseRouter, type SolvedContentRendererProps } from '@inkcre/core'
 import { InkButton, InkPlaceholder } from '@inkcre/ui-web'
-import type { SolvedMailingList } from '../schema'
+import { mailingListName, type SolvedMailingList } from '../schema'
+import MailingListSettings from './MailingListSettings.vue'
 
 const props = defineProps<SolvedContentRendererProps<SolvedMailingList>>()
 const router = getInfoBaseRouter()
+const root = ref(props.solvedContent.root)
+const showSettings = ref(false)
+const archiveLabel = computed(() => (root.value.as_newsletter ? '刊物归档' : '邮件列表'))
+watch(
+  () => props.solvedContent.root,
+  (value) => {
+    root.value = value
+  }
+)
+
 const issues = computed(() => {
   const groups = new Map<string, SolvedMailingList['emails']>()
   const emails = [...props.solvedContent.emails].sort(
@@ -28,19 +39,23 @@ const issues = computed(() => {
 function open(block: number): void {
   void router.push({ name: 'solved-content', block })
 }
+
+function openedInfo(event: Event): void {
+  if ((event.currentTarget as HTMLDetailsElement).open) showSettings.value = true
+}
 </script>
 
 <template>
-  <article class="mailing-list" aria-label="刊物归档">
+  <article class="mailing-list" :aria-label="archiveLabel">
     <header class="mailing-list__header">
       <div>
-        <p class="mailing-list__eyebrow">刊物归档</p>
-        <h2>{{ solvedContent.root.name || solvedContent.root.list_id }}</h2>
+        <p class="mailing-list__eyebrow">{{ archiveLabel }}</p>
+        <h2>{{ mailingListName(root) }}</h2>
       </div>
-      <p class="mailing-list__count">{{ issues.length }} 期</p>
+      <p class="mailing-list__count">{{ issues.length }} {{ root.as_newsletter ? '期' : '封' }}</p>
     </header>
     <InkPlaceholder v-if="!issues.length" title="暂无已归档邮件" />
-    <ol v-else class="mailing-list__issues" aria-label="各期邮件">
+    <ol v-else class="mailing-list__issues" :aria-label="root.as_newsletter ? '各期邮件' : '邮件'">
       <li v-for="{ email, copies } in issues" :key="email.block.id" class="mailing-list__issue">
         <button
           type="button"
@@ -84,12 +99,23 @@ function open(block: number): void {
         </details>
       </li>
     </ol>
-    <details class="mailing-list__identity">
-      <summary>刊物信息</summary>
+    <details class="mailing-list__identity" @toggle="openedInfo">
+      <summary>{{ root.as_newsletter ? '刊物信息' : '列表信息' }}</summary>
       <dl>
-        <dt>刊物标识</dt>
-        <dd>{{ solvedContent.root.list_id }}</dd>
+        <dt>列表标识</dt>
+        <dd>{{ root.list_id }}</dd>
+        <template v-if="root.name">
+          <dt>原名</dt>
+          <dd>{{ root.name }}</dd>
+        </template>
       </dl>
+      <MailingListSettings
+        v-if="showSettings"
+        :key="resolver.block.id"
+        :block="resolver.block.id"
+        :list="root"
+        @updated="root = $event"
+      />
     </details>
   </article>
 </template>
