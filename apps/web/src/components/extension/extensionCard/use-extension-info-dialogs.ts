@@ -1,10 +1,10 @@
 import { computed, ref } from 'vue'
-import { useAsyncState } from '@vueuse/core'
-import { getExtensionRegistryOrigin } from '@/core'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { extensionsQuery } from '@/queries/extensions'
+import { captureExtensionHost, getExtensionRegistryOrigin } from '@/core'
 import { useI18n } from 'vue-i18n'
 import {
-  ExtensionModel,
-  type ExtensionParticipation,
+  type ExtensionInstallation,
   type Peer,
   getGitHubExtensionDocumentation,
   getGitHubExtensionRelease,
@@ -18,31 +18,43 @@ import type { ExtensionCardData, useExtensionPeerRuntime } from './use-extension
 export function useExtensionInfoDialogs(options: {
   data: ExtensionCardData
   runtime: ReturnType<typeof useExtensionPeerRuntime>
-  onUpdated: (extension: ExtensionCardData['extension']) => void
 }) {
   const { t } = useI18n()
-  const { data, runtime, onUpdated } = options
+  const { data, runtime } = options
+  const client = useQueryClient()
 
   const docsOpen = ref(false)
   const docsPeerName = ref('')
+  const selected = ref<ExtensionInstallation>()
   const {
-    state: documentation,
-    isLoading: docsLoading,
+    data: documentation,
+    isFetching: docsLoading,
     error: docsError,
-    executeImmediate: loadDocumentation,
-  } = useAsyncState(readDocumentation, [], { immediate: false, onError: () => undefined })
+  } = useQuery(() => {
+    const pin = selected.value
+    return {
+      queryKey: [
+        'extension-docs',
+        data.extension.name,
+        pin?.version,
+        pin?.distribution,
+        pin?.source_repository,
+      ],
+      queryFn: pin && docsOpen.value ? () => readDocumentation(pin) : skipToken,
+    }
+  })
 
-  function openDocumentation(peer: Peer, pin: ExtensionParticipation): void {
+  function openDocumentation(peer: Peer, pin: ExtensionInstallation): void {
     docsPeerName.value = `${peer.name} · ${runtime.distributionLabel(pin.distribution)} ${pin.version}`
     docsOpen.value = true
-    void loadDocumentation(pin)
+    selected.value = pin
   }
 
   async function readDocumentation({
     distribution,
     source_repository,
     version,
-  }: ExtensionParticipation): Promise<ExtensionDocumentationLink[]> {
+  }: ExtensionInstallation): Promise<ExtensionDocumentationLink[]> {
     if (distribution !== 'python' && distribution !== 'module_federation')
       throw new Error(t('extension.managedByPeer'))
     const name = data.extension.name
@@ -64,15 +76,15 @@ export function useExtensionInfoDialogs(options: {
 
   const schemaPeerId = ref('')
   const schemaOptions = computed(() =>
-    data.participations
-      .filter((row) => row.config_schema && row.distribution)
-      .map((row) => ({
-        label: `${data.peers.find((peer) => peer.id === row.peer_id)?.name ?? row.peer_id} · ${runtime.distributionLabel(row.distribution)} ${row.version}`,
-        value: row.peer_id,
+    Object.entries(data.installations)
+      .filter(([, row]) => row.config_schema && row.distribution)
+      .map(([id, row]) => ({
+        label: `${data.peers.find((peer) => peer.id === id)?.name ?? id} · ${runtime.distributionLabel(row.distribution)} ${row.version}`,
+        value: id,
       }))
   )
   const configSchema = computed(
-    () => runtime.pins.get(schemaPeerId.value)?.config_schema ?? undefined
+    () => data.installations[schemaPeerId.value]?.config_schema ?? undefined
   )
   function selectDefaultSchema() {
     schemaPeerId.value = schemaOptions.value.some((option) => option.value === data.currentPeerId)
@@ -81,18 +93,20 @@ export function useExtensionInfoDialogs(options: {
   }
 
   async function saveConfig(config: Record<string, unknown>) {
-    const shared = await ExtensionModel.get(data.extension.name)
-    if (!shared) throw new Error('Extension no longer exists.')
-    onUpdated(await shared.updateConfig(config))
+    const { isCurrent } = captureExtensionHost()
+    const extension = await data.extension.updateConfig(config)
+    if (!isCurrent()) return
+    if (client.isFetching(extensionsQuery)) void client.invalidateQueries(extensionsQuery)
+    client.setQueryData(extensionsQuery.queryKey, (rows) =>
+      rows?.map((row) => (row.extension.name === extension.name ? { ...row, extension } : row))
+    )
   }
 
   return {
-    documentation,
+    documentation: computed(() => documentation.value ?? []),
     docsOpen,
     docsLoading,
-    docsError: computed(() =>
-      docsError.value instanceof Error ? docsError.value.message : docsError.value
-    ),
+    docsError: computed(() => docsError.value?.message),
     docsPeerName,
     openDocumentation,
     schemaPeerId,

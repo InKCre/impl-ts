@@ -960,18 +960,29 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     await config.getByRole('combobox', { name: 'Configuration form' }).click()
     await page.getByRole('option', { name: 'E2E Peer 1 · Python 1.0.0' }).click()
     await expect(config.getByRole('textbox', { name: /mailbox/i })).toHaveValue('preserved')
+    const configRequests: string[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (
+        url.pathname.endsWith('/extensions') &&
+        url.searchParams.get('select') === 'name,nickname,config'
+      )
+        configRequests.push(request.method())
+    })
     await config.getByRole('button', { name: 'Save' }).click()
     await expect(config).toBeHidden()
+    expect(configRequests).toEqual(['PATCH'])
     const pins = await holdSnapshot(
       page,
-      /\/extensions\?select=name%2Cinstallations&order=name\.asc$/
+      /\/extensions\?select=name%2Cnickname%2Cconfig%2Cinstallations&order=name\.asc$/
     )
     await page.locator('.extensions-view__actions').getByRole('button', { name: 'Refresh' }).click()
     await pins.captured
     const first = card.getByRole('region', { name: 'E2E Peer 1' })
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
-    await expect(first.getByRole('button', { name: 'Change Version' })).toBeEnabled()
+    // The new installation must be visible before the old snapshot is released.
+    await expect(first.getByRole('button', { name: 'Disable', exact: true })).toBeEnabled()
     pins.release()
     expect((await readPins())[peerIds[1]]).toMatchObject({
       distribution: 'python',

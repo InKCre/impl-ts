@@ -1,23 +1,30 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useListRefresh } from '@/composables/use-list-refresh'
+import { computed, reactive, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
+import { githubReleasesQuery } from '@/queries/extensions'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { InkButton, InkDropdown, InkForm, InkInput } from '@inkcre/ui-web'
-import {
-  listGitHubExtensionReleases,
-  searchGitHubExtensionRepositories,
-  type GitHubExtensionRelease,
-} from '@inkcre/core'
+import { searchGitHubExtensionRepositories } from '@inkcre/core'
 
 const { t } = useI18n()
 const router = useRouter()
 const repositoryUrl = ref('')
-const repositories = ref<string[]>([])
-const repositoryOptions = computed(() =>
-  repositories.value.map((value) => ({ value, label: value.replace('https://github.com/', '') }))
+const search = reactive(
+  useQuery({
+    queryKey: ['github-repositories'],
+    queryFn: () => searchGitHubExtensionRepositories(),
+    enabled: false,
+    gcTime: 0,
+  })
 )
-const releases = ref<GitHubExtensionRelease[]>([])
+const submitted = ref<string>()
+const catalog = reactive(useQuery(() => githubReleasesQuery(submitted.value)))
+const browse = computed(() => (submitted.value === undefined ? search : catalog))
+const repositoryOptions = computed(() =>
+  (search.data ?? []).map((value) => ({ value, label: value.replace('https://github.com/', '') }))
+)
+const releases = computed(() => catalog.data ?? [])
 const extensionName = ref('')
 const releaseId = ref('')
 const extensionOptions = computed(() =>
@@ -34,22 +41,12 @@ const releaseOptions = computed(() =>
     value: release.tag,
   }))
 )
-const message = ref('')
-const browse = useListRefresh(async (repository?: string) => {
-  releases.value = []
-  extensionName.value = ''
-  releaseId.value = ''
-  message.value = ''
-  if (repository === undefined) {
-    repositories.value = []
-    repositories.value = await searchGitHubExtensionRepositories()
-    if (!repositories.value.length) message.value = t('extension.noRepositories')
-    return
-  }
-  releases.value = await listGitHubExtensionReleases(repository)
-  chooseExtension(extensionOptions.value[0]?.value ?? '')
-  if (!releases.value.length) message.value = t('extension.noRepositoryReleases')
-})
+watch(releases, () => chooseExtension(extensionOptions.value[0]?.value ?? ''))
+
+function searchRepositories() {
+  submitted.value = undefined
+  void search.refetch()
+}
 
 function chooseExtension(name: string | number): void {
   extensionName.value = String(name)
@@ -59,9 +56,10 @@ function chooseExtension(name: string | number): void {
   releaseId.value = preferred?.tag ?? ''
 }
 
-async function chooseRepository(value: string | number): Promise<void> {
+function chooseRepository(value: string | number) {
   repositoryUrl.value = String(value)
-  await browse.refresh(repositoryUrl.value)
+  if (submitted.value === repositoryUrl.value) void catalog.refetch()
+  else submitted.value = repositoryUrl.value
 }
 
 function continueToInstall(): void {
@@ -81,38 +79,40 @@ function continueToInstall(): void {
 
 <template>
   <h2>{{ t('extension.browseRepositories') }}</h2>
-  <InkForm layout="col" @submit="browse.refresh(repositoryUrl)">
+  <InkForm layout="col" @submit="chooseRepository(repositoryUrl)">
     <InkInput
       v-model="repositoryUrl"
       :label="t('extension.repositoryUrl')"
       placeholder="https://github.com/owner/repository"
-      :disabled="browse.loading"
+      :disabled="browse.isFetching"
     />
     <div class="repository-browser__actions">
       <InkButton
         native-type="submit"
         :text="t('extension.loadReleases')"
-        :disabled="browse.loading || !repositoryUrl.trim()"
+        :disabled="browse.isFetching || !repositoryUrl.trim()"
       />
       <InkButton
         :text="t('extension.searchRepositories')"
-        :disabled="browse.loading"
-        @click="browse.refresh()"
+        :disabled="browse.isFetching"
+        @click="searchRepositories"
       />
     </div>
   </InkForm>
-  <p v-if="browse.loading" role="status">{{ t('common.loading') }}</p>
-  <p v-if="browse.error" role="alert">{{ browse.error }}</p>
-  <p v-if="message" role="status">{{ message }}</p>
+  <p v-if="browse.isFetching" role="status">{{ t('common.loading') }}</p>
+  <p v-else-if="browse.error" role="alert">{{ browse.error.message }}</p>
+  <p v-else-if="browse.data?.length === 0" role="status">
+    {{ t(submitted === undefined ? 'extension.noRepositories' : 'extension.noRepositoryReleases') }}
+  </p>
   <InkDropdown
     v-if="repositoryOptions.length"
     :model-value="repositoryUrl"
     :label="t('extension.repository')"
     :options="repositoryOptions"
-    :disabled="browse.loading"
+    :disabled="browse.isFetching"
     @update:model-value="chooseRepository"
   />
-  <template v-if="extensionOptions.length">
+  <template v-if="catalog.isSuccess && !catalog.isFetching && extensionOptions.length">
     <InkDropdown
       :model-value="extensionName"
       :label="t('extension.title')"

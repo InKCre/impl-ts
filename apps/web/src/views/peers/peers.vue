@@ -1,39 +1,17 @@
 <script setup lang="ts">
-import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkSkeleton, InkPlaceholder } from '@inkcre/ui-web'
 import { RouterLink } from 'vue-router'
-import { currentWebPeer, hasConnectedConfig as connected } from '@/core'
-import { useListRefresh } from '@/composables/use-list-refresh'
-import {
-  configStore,
-  Peer,
-  PeerManager,
-  probePeerReadiness,
-  type PeerReadinessObservation,
-} from '@inkcre/core'
+import { hasConnectedConfig as connected } from '@/core'
+import { usePeers } from '@/queries/peers'
+import type { Peer } from '@inkcre/core'
 import PeerCard from '@/components/peer/peerCard/peerCard.vue'
 
 const { t } = useI18n()
-const peers = ref<Peer[]>([])
-const livePeers = ref(new Set<string>())
-const readiness = ref(new Map<string, PeerReadinessObservation>())
-const currentPeerId = configStore.metaConfig.INKCRE_PEER_ID
-const list = useListRefresh(async () => {
-  const all = await Peer.list()
-  peers.value = all
-  const self = all.find((peer) => peer.id === currentPeerId)
-  if (self && currentPeerId === configStore.metaConfig.INKCRE_PEER_ID)
-    currentWebPeer.value = { id: self.id, name: self.name }
-  readiness.value = new Map(
-    await Promise.all(all.map(async (peer) => [peer.id, await probePeerReadiness(peer)] as const))
-  )
-  livePeers.value = new Set((await PeerManager.listLive()).map((peer) => peer.id))
-})
-if (connected.value) void list.refresh()
+const list = usePeers()
 
 const getPeerStatus = (peer: Peer): 'online' | 'offline' | 'unknown' => {
-  if (peer.id === currentPeerId || livePeers.value.has(peer.id)) return 'online'
+  if (peer.id === list.currentPeerId || list.livePeerIds.has(peer.id)) return 'online'
   return peer.lease_expires_at === null ? 'unknown' : 'offline'
 }
 </script>
@@ -58,7 +36,7 @@ const getPeerStatus = (peer: Peer): 'online' | 'offline' | 'unknown' => {
         >
       </InkPlaceholder>
       <div
-        v-else-if="list.loading && peers.length === 0"
+        v-else-if="list.loading && list.peers.length === 0"
         class="peer-list__list"
         role="status"
         :aria-label="t('common.loading')"
@@ -68,7 +46,7 @@ const getPeerStatus = (peer: Peer): 'online' | 'offline' | 'unknown' => {
         </div>
       </div>
       <InkPlaceholder
-        v-else-if="list.error && peers.length === 0"
+        v-else-if="list.error && list.peers.length === 0"
         state="error"
         :title="t('peer.listFailed')"
         :description="t('peer.errorDescription')"
@@ -81,19 +59,19 @@ const getPeerStatus = (peer: Peer): 'online' | 'offline' | 'unknown' => {
           </details>
         </template>
       </InkPlaceholder>
-      <InkPlaceholder v-else-if="peers.length === 0" :title="t('peer.empty')" />
+      <InkPlaceholder v-else-if="list.peers.length === 0" :title="t('peer.empty')" />
       <div v-else class="peer-list__list">
         <PeerCard
-          v-for="peer in peers"
+          v-for="peer in list.peers"
           :key="peer.id"
           :peer="peer"
           :status="getPeerStatus(peer)"
-          :current="peer.id === currentPeerId"
-          :readiness="readiness.get(peer.id)"
-          @updated="list.refreshAfterChange"
+          :current="peer.id === list.currentPeerId"
+          @updated="list.update"
+          @refresh="list.refresh"
         />
       </div>
-      <div v-if="list.error && peers.length" class="peer-list__error">
+      <div v-if="list.error && list.peers.length" class="peer-list__error">
         <p role="alert">{{ t('peer.listFailed') }}</p>
         <details>
           <summary>{{ t('common.details') }}</summary>

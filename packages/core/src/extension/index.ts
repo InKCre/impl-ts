@@ -5,6 +5,7 @@ export {
   ExtensionRuntimeStatusSchema,
   type NativeDistribution,
   type ExtensionParticipation,
+  type ExtensionInstallation,
   type ExtensionRuntimeStatus,
   ExtensionNameSchema,
   ExtensionVersionSchema,

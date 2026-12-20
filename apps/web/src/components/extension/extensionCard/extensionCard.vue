@@ -8,24 +8,11 @@ import { useExtensionInfoDialogs } from './use-extension-info-dialogs'
 import ConfigDialog from '@/components/schemaConfigEditor/configDialog.vue'
 
 const props = defineProps<ExtensionCardData & { peerSelectionDisabled?: boolean }>()
-const emit = defineEmits<{
-  updated: [extension: ExtensionCardData['extension']]
-  participationChanged: []
-}>()
 const { t } = useI18n()
 
-const runtime = useExtensionPeerRuntime({
-  data: props,
-  onParticipationChanged: () => emit('participationChanged'),
-})
+const runtime = useExtensionPeerRuntime(props)
 const picker = reactive(useExtensionVersionDialog({ data: props, runtime }))
-const info = reactive(
-  useExtensionInfoDialogs({
-    data: props,
-    runtime,
-    onUpdated: (extension) => emit('updated', extension),
-  })
-)
+const info = reactive(useExtensionInfoDialogs({ data: props, runtime }))
 const configDialog = useTemplateRef('configDialog')
 function openConfig() {
   info.selectDefaultSchema()
@@ -59,7 +46,7 @@ function openConfig() {
     </header>
     <h3 class="extension-card__hint">{{ t('extension.usedOnPeers') }}</h3>
     <section
-      v-for="{ peer, pin, status, canDisable, error, restoring, unavailable } in runtime.rows"
+      v-for="{ peer, pin, status, canDisable, error, restoring } in runtime.rows"
       :key="peer.id"
       class="extension-card__peer-row"
       :aria-label="peer.name"
@@ -75,7 +62,7 @@ function openConfig() {
           }}
         </p>
         <p v-if="pin" class="extension-card__hint">{{ runtime.statusText(pin, status) }}</p>
-        <p v-else-if="unavailable" class="extension-card__hint">
+        <p v-else-if="picker.unavailable(peer)" class="extension-card__hint">
           {{ t('extension.unavailableOnPeer') }}
         </p>
         <p v-if="error" role="alert" class="extension-card__error">
@@ -89,13 +76,18 @@ function openConfig() {
             t(
               pin
                 ? 'extension.changeVersion'
-                : unavailable
+                : picker.unavailable(peer)
                   ? 'extension.unavailableOnPeer'
                   : 'extension.install'
             )
           "
           size="sm"
-          :disabled="!!runtime.busyPeer || peerSelectionDisabled || restoring || unavailable"
+          :disabled="
+            !!runtime.busyPeer ||
+            peerSelectionDisabled ||
+            restoring ||
+            (!pin && picker.unavailable(peer))
+          "
           @click="picker.openVersion(peer)"
         />
         <InkButton
@@ -155,9 +147,9 @@ function openConfig() {
       v-model="picker.versionOpen"
       :title="
         t(
-          picker.selectedPeer && runtime.pins.has(picker.selectedPeer.id)
+          picker.selectedPeer && installations[picker.selectedPeer.id]
             ? 'extension.changeVersionTitle'
-            : picker.selectedPeer && runtime.noPublishedDistributionForPeer(picker.selectedPeer)
+            : picker.selectedPeer && picker.unavailable(picker.selectedPeer)
               ? 'extension.unavailableOnPeer'
               : 'extension.install'
         )
@@ -172,7 +164,6 @@ function openConfig() {
         :label="t('extension.distribution')"
         :options="picker.distributionOptions"
         :disabled="picker.versionLoading || !!runtime.busyPeer"
-        @change="picker.loadVersions"
       />
       <p v-else class="extension-card__hint">
         {{ t('extension.distribution') }}: {{ runtime.distributionLabel(picker.distributionModel) }}
@@ -192,12 +183,7 @@ function openConfig() {
         :disabled="!!runtime.busyPeer"
         required
       />
-      <p
-        v-if="
-          !picker.versionLoading && runtime.publishedFormats[picker.distributionModel] === false
-        "
-        class="extension-card__hint"
-      >
+      <p v-if="!picker.versionLoading && picker.missing" class="extension-card__hint">
         {{
           t('extension.noPublishedDistribution', {
             distribution: runtime.distributionLabel(picker.distributionModel),
@@ -208,22 +194,22 @@ function openConfig() {
         v-if="
           !picker.versionLoading &&
           !picker.versionOptions.length &&
-          runtime.knownPublishedFormats.length
+          picker.knownPublishedFormats.length
         "
         class="extension-card__hint"
       >
         {{ t('extension.publishedDistributions') }}:
-        {{ runtime.knownPublishedFormats.map(runtime.distributionLabel).join(', ') }}
+        {{ picker.knownPublishedFormats.map(runtime.distributionLabel).join(', ') }}
       </p>
       <p v-if="picker.versionError" role="alert" class="extension-card__error">
         {{ picker.versionError }}
       </p>
       <p
-        v-if="picker.selectedPeer && runtime.errors[picker.selectedPeer.id]"
+        v-if="picker.selectedPeer && runtime.errorFor(picker.selectedPeer.id)"
         role="alert"
         class="extension-card__error"
       >
-        {{ runtime.errors[picker.selectedPeer.id] }}
+        {{ runtime.errorFor(picker.selectedPeer.id) }}
       </p>
       <template #footer
         ><InkButton

@@ -1,88 +1,77 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue'
+import { useMutation, useQuery } from '@tanstack/vue-query'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkDialog, InkInput } from '@inkcre/ui-web'
 import { toast } from '@/components/toast/toast'
 import ConfigDialog from '@/components/schemaConfigEditor/configDialog.vue'
-import {
-  configStore,
-  type Peer,
-  PeerConfigSchema,
-  type PeerReadinessObservation,
-} from '@inkcre/core'
-import { currentWebPeer } from '@/core'
+import { configStore, type Peer, PeerConfigSchema, probePeerReadiness } from '@inkcre/core'
 
 const props = defineProps<{
   peer: Peer
   current: boolean
-  readiness?: PeerReadinessObservation
   status: 'online' | 'offline' | 'unknown'
 }>()
-const emit = defineEmits<{ updated: [] }>()
+const emit = defineEmits<{
+  updated: [id: string, fields: Pick<Peer, 'name'> | Pick<Peer, 'config'>]
+  refresh: []
+}>()
 const { t } = useI18n()
 
 const configDialog = useTemplateRef('configDialog')
 const deleteOpen = ref(false)
-const deleting = ref(false)
-const deleteError = ref('')
 const capabilitiesOpen = ref(false)
 const showRawCapabilities = ref(false)
 
+const { data: readiness } = useQuery(() => ({
+  queryKey: ['peers', 'readiness', props.peer.id, props.peer.config.http_public_base_url],
+  queryFn: () => probePeerReadiness(props.peer),
+}))
+
 const hasIssues = computed(() => {
-  const readiness = props.readiness
-  if (!readiness || readiness.status === 'unavailable') return false
-  return Object.values(readiness.diagnostics.database).some(
+  const result = readiness.value
+  if (!result || result.status === 'unavailable') return false
+  return Object.values(result.diagnostics.database).some(
     (c) => typeof c === 'object' && (c.status === 'error' || c.problems?.length)
   )
 })
 
-function openDelete() {
-  deleteError.value = ''
-  deleteOpen.value = true
-}
-
-const saveError = ref('')
-
-const savePeer = async () => {
-  saveError.value = ''
-  try {
-    await props.peer.saveName()
-    if (props.current) currentWebPeer.value = { id: props.peer.id, name: props.peer.name }
-    emit('updated')
+const { mutate: savePeer, error: saveError } = useMutation({
+  mutationFn: (name: string) => props.peer.saveName(name),
+  onSuccess(_, name) {
+    emit('updated', props.peer.id, { name })
     toast.success(t('peer.saveSuccess'))
-  } catch (error) {
-    console.error('Failed to update Peer:', error)
-    saveError.value = error instanceof Error ? error.message : t('common.saveFailed')
-    toast.error(t('common.saveFailed'))
-  }
-}
+  },
+  onError: () => toast.error(t('common.saveFailed')),
+})
 
 async function saveConfig(config: Record<string, unknown>) {
   const localConfig = props.current && PeerConfigSchema.parse(config)
   await props.peer.saveConfig(config)
-  props.peer.config = config
   if (localConfig) configStore.peerConfig = localConfig
-  emit('updated')
+  emit('updated', props.peer.id, { config })
 }
 
-const onConfirmDelete = async () => {
-  if (deleting.value || props.current) return
-  deleting.value = true
-  deleteError.value = ''
-  try {
-    if (!(await props.peer.deleteIfOffline())) {
-      deleteError.value = t('peer.deleteOnline')
-      emit('updated')
-      return
-    }
+const {
+  mutate: remove,
+  isPending: deleting,
+  error: deleteError,
+  reset,
+} = useMutation({
+  async mutationFn() {
+    const removed = await props.peer.deleteIfOffline()
+    emit('refresh')
+    if (!removed) throw new Error(t('peer.deleteOnline'))
+  },
+  onSuccess() {
     deleteOpen.value = false
-    emit('updated')
     toast.success(t('peer.deleteSuccess'))
-  } catch (error) {
-    deleteError.value = error instanceof Error ? error.message : t('peer.deleteFailed')
-  } finally {
-    deleting.value = false
-  }
+  },
+})
+
+function openDelete() {
+  reset()
+  deleteOpen.value = true
 }
 
 const statusKeys = {
@@ -105,7 +94,7 @@ const formatCapability = (cap: unknown): string => {
     <header class="entity-card__header">
       <div class="entity-card__title-group">
         <h3 class="entity-card__title peer-card__title">
-          <InkInput v-model="peer.name" type="inline" @confirm="savePeer" />
+          <InkInput :model-value="peer.name" type="inline" @confirm="savePeer($event)" />
         </h3>
         <span :class="['peer-card__status-badge', `peer-card__status--${status}`]">
           {{ t(statusKeys[status]) }}
@@ -142,7 +131,7 @@ const formatCapability = (cap: unknown): string => {
     </div>
 
     <p v-if="saveError" role="alert" class="peer-card__save-error text-feedback-error">
-      {{ saveError }}
+      {{ saveError.message || t('common.saveFailed') }}
     </p>
 
     <div v-if="hasIssues" class="peer-card__readiness-warning" role="alert">
@@ -193,7 +182,7 @@ const formatCapability = (cap: unknown): string => {
       :confirm-text="t('peer.delete')"
       :cancel-text="t('common.cancel')"
       :is-loading="deleting"
-      @confirm="onConfirmDelete"
+      @confirm="!deleting && !current && remove()"
     >
       <div class="peer-card__delete-info">
         <p class="peer-card__delete-name">{{ peer.name }}</p>
@@ -203,7 +192,9 @@ const formatCapability = (cap: unknown): string => {
       <p v-if="status === 'online' && !deleteError" class="peer-card__delete-warning">
         {{ t('peer.deleteOnline') }}
       </p>
-      <p v-if="deleteError" role="alert" class="text-feedback-error">{{ deleteError }}</p>
+      <p v-if="deleteError" role="alert" class="text-feedback-error">
+        {{ deleteError.message || t('peer.deleteFailed') }}
+      </p>
     </InkDialog>
   </article>
 </template>

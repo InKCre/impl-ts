@@ -55,8 +55,8 @@ export class Peer extends Z.class({
     return updatePeer(this.id, { name: this.name, labels: this.labels, config: this.config })
   }
 
-  saveName(): Promise<void> {
-    return updatePeer(this.id, { name: this.name })
+  saveName(name = this.name): Promise<void> {
+    return updatePeer(this.id, { name })
   }
 
   saveConfig(config = this.config): Promise<void> {

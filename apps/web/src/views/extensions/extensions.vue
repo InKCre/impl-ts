@@ -1,28 +1,17 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { errorMessage } from '@/utils/format'
 import { z } from 'zod'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkSkeleton, InkPlaceholder, InkDropdown } from '@inkcre/ui-web'
 import { toast } from '@/components/toast/toast'
-import { useListRefresh } from '@/composables/use-list-refresh'
+import { usePeers } from '@/queries/peers'
+import { extensionsQuery, runtimeQuery } from '@/queries/extensions'
 import { usePageObjectTitle } from '@/composables/use-page-object-title'
-import {
-  configStore,
-  Peer,
-  PeerManager,
-  ExtensionParticipationModel,
-  getGitHubExtensionRelease,
-  type ExtensionParticipation,
-  type InstalledExtension,
-} from '@inkcre/core'
-import type { ReleaseRecord } from '@inkcre/extension-runtime-web'
-import {
-  extensionTarget,
-  observeExtensionPeer,
-  selectExtensionPeerVersion,
-} from '@/extension-peer-control'
+import { Peer, getGitHubExtensionRelease } from '@inkcre/core'
+import { extensionTarget, selectExtensionPeerVersion } from '@/extension-peer-control'
 import extensionCard from '@/components/extension/extensionCard/extensionCard.vue'
 import RepositoryBrowser from './repositoryBrowser.vue'
 import {
@@ -37,13 +26,11 @@ import {
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
-const currentPeerId = configStore.metaConfig.INKCRE_PEER_ID
-const peers = ref<Peer[]>([])
-const livePeerIds = ref<ReadonlySet<string>>(new Set())
-const extensions = ref<InstalledExtension[]>([])
-const participations = ref<ExtensionParticipation[]>([])
-const installPeerId = ref(currentPeerId)
-const browseUrl = ref<string | null>(null)
+const client = useQueryClient()
+const peerList = usePeers()
+const { currentPeerId } = peerList
+const extensionList = reactive(useQuery({ ...extensionsQuery, enabled: connected }))
+const extensions = computed(() => extensionList.data ?? [])
 const showRepositories = ref(false)
 
 function formatErrorMessage(message: string, fallbackKey: string): string {
@@ -67,32 +54,6 @@ const InstallLink = z.object({
   distribution: z.enum(['python', 'module_federation']),
   source_repository: z.string().optional(),
 })
-type InstallRelease = Pick<ReleaseRecord, 'name' | 'nickname' | 'version' | 'distribution'> & {
-  sourceRepository?: string
-}
-type Installation =
-  | { phase: 'loading'; release?: InstallRelease }
-  | { phase: 'failed'; message: string }
-  | { phase: 'ready' | 'installing'; release: InstallRelease; peers: Peer[]; error?: string }
-
-const install = shallowRef<Installation>()
-const installed = (name: string) => extensions.value.some((row) => row.name === name)
-const selectedPeer = computed(() => {
-  const state = install.value
-  if (!state || !('peers' in state)) return undefined
-  return state.peers.find((peer) => peer.id === installPeerId.value)
-})
-usePageObjectTitle(
-  computed(() => {
-    const release = install.value?.phase !== 'failed' && install.value?.release
-    return release ? `${release.nickname || release.name} v${release.version}` : undefined
-  })
-)
-let releaseRequest = 0
-onScopeDispose(() => {
-  releaseRequest++
-  install.value = undefined
-})
 const currentPeerFallback = Peer.parse({
   id: currentPeerId,
   name: t('extension.currentBrowser'),
@@ -101,154 +62,141 @@ const currentPeerFallback = Peer.parse({
   updated_at: new Date(),
 })
 const availablePeers = computed(() =>
-  peers.value.some((peer) => peer.id === currentPeerId)
-    ? peers.value
-    : [currentPeerFallback, ...peers.value]
+  peerList.peers.some((peer) => peer.id === currentPeerId)
+    ? peerList.peers
+    : [currentPeerFallback, ...peerList.peers]
 )
 
 function target(peer: Peer) {
-  return extensionTarget(peer, currentPeerId, livePeerIds.value, getExtensionHost())
+  return extensionTarget(peer, currentPeerId, peerList.livePeerIds, getExtensionHost())
 }
 
-const peerList = useListRefresh(async () => {
-  const [all, live] = await Promise.all([Peer.list(), PeerManager.listLive()])
-  peers.value = all
-  livePeerIds.value = new Set(live.map((peer) => peer.id))
-})
 const peerError = computed(() =>
   formatErrorMessage(peerList.error, 'extension.peerListUnavailable')
 )
-
-const extensionList = useListRefresh(async () => {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const [shared, selections] = await Promise.all([
-        getExtensionHost().list(),
-        ExtensionParticipationModel.list(),
-      ])
-      extensions.value = shared
-      participations.value = selections
-      return
-    } catch (error) {
-      if (attempt >= 3 || !String(error).includes('prepared statement')) throw error
-      await new Promise((resolve) => setTimeout(resolve, 100 * attempt))
-    }
-  }
-})
-const extensionError = computed(() =>
-  formatErrorMessage(extensionList.error, 'extension.errorDescription')
+const extensionError = computed(
+  () =>
+    extensionList.error &&
+    formatErrorMessage(errorMessage(extensionList.error), 'extension.errorDescription')
 )
 
 function refreshAll(): void {
-  void extensionList.refresh()
+  void extensionList.refetch()
   void peerList.refresh()
+  void client.invalidateQueries({ queryKey: ['extension-runtime'] })
 }
 
-const registry = useListRefresh(async () => {
-  const url = new URL(await getExtensionRegistryOrigin())
-  url.searchParams.set('app_origin', window.location.origin)
-  url.searchParams.set('client_origin', window.location.origin)
-  browseUrl.value = url.href
-})
-void registry.refresh()
-
-async function loadInstallRelease(): Promise<void> {
-  const request = ++releaseRequest
-  if (route.query.install === undefined && route.query.version === undefined) {
-    install.value = undefined
-    return
-  }
-  const link = InstallLink.safeParse(route.query)
-  if (!link.success) {
-    install.value = { phase: 'failed', message: t('extension.invalidInstallLink') }
-    return
-  }
-  const { install: name, version, distribution, source_repository: repository } = link.data
-  install.value = { phase: 'loading' }
-  const peersReady = peerList.refresh()
-  try {
-    const result =
-      repository === undefined
-        ? await getExtensionRegistry().getRelease(name, version, true, distribution)
-        : await getGitHubExtensionRelease(repository, name, distribution, version)
-    if (request !== releaseRequest) return
-    const release =
-      'repository' in result
-        ? { ...result, nickname: result.name, sourceRepository: result.repository }
-        : result
-    install.value = { phase: 'loading', release }
-    await peersReady
-    if (request !== releaseRequest) return
-    const supportsWeb = isCompatibleWithCurrentWebSdk(result)
-    const options = await Promise.all(
-      availablePeers.value.map(async (peer) => {
-        if (peer.id === currentPeerId && !supportsWeb) return null
-        try {
-          const status = await observeExtensionPeer(target(peer), name)
-          return status.supported_distributions.includes(distribution) ? peer : null
-        } catch {
-          return null
-        }
-      })
-    )
-    if (request !== releaseRequest) return
-    const peers = options.filter((peer) => peer !== null)
-    install.value = { phase: 'ready', release, peers }
-    if (!selectedPeer.value) installPeerId.value = peers[0]?.id ?? currentPeerId
-  } catch (error) {
-    if (request === releaseRequest)
-      install.value = {
-        phase: 'failed',
-        message: errorMessage(error),
-      }
-  }
-}
-
-async function installReleaseInDeployment(): Promise<void> {
-  const offer = install.value
-  const peer = selectedPeer.value
-  if (offer?.phase !== 'ready' || !peer || !connected.value) return
-  const { release } = offer
-  const pending: Installation = { ...offer, phase: 'installing', error: undefined }
-  install.value = pending
-  try {
-    const pin = participations.value.find(
-      (row) => row.name === release.name && row.peer_id === peer.id
-    )
-    await selectExtensionPeerVersion(target(peer), {
-      name: release.name,
-      nickname: release.nickname,
-      releases: getExtensionRegistry(),
-      version: release.version,
-      distribution: release.distribution,
-      sourceRepository: release.sourceRepository ?? (pin?.source_repository ? null : undefined),
-    })
-    await extensionList.refreshAfterChange()
-    if (install.value !== pending) return
-    toast.success(t('extension.installSuccess'))
-    showRepositories.value = false
-    await router.replace('/extensions')
-  } catch (error) {
-    if (install.value === pending) install.value = { ...offer, error: errorMessage(error) }
-  }
-}
-
-function updateExtension(updated: InstalledExtension): void {
-  if (extensionList.loading) void extensionList.refreshAfterChange()
-  const existing = extensions.value.find(({ name }) => name === updated.name)
-  extensions.value = existing
-    ? extensions.value.map((extension) => (extension.name === updated.name ? updated : extension))
-    : [...extensions.value, updated].sort((left, right) => left.name.localeCompare(right.name))
-}
-
-watch(() => route.query, loadInstallRelease, { immediate: true })
-watch(
-  connected,
-  (ready) => {
-    if (ready) refreshAll()
+const { data: browseUrl, error: registryError } = useQuery({
+  queryKey: ['registry', 'browse'],
+  queryFn: async () => {
+    const url = new URL(await getExtensionRegistryOrigin())
+    url.searchParams.set('app_origin', window.location.origin)
+    url.searchParams.set('client_origin', window.location.origin)
+    return url.href
   },
-  { immediate: true }
+})
+
+const install = computed(
+  () => route.query.install !== undefined || route.query.version !== undefined
 )
+async function loadRelease(link: z.infer<typeof InstallLink>) {
+  const { install: name, version, distribution, source_repository: repository } = link
+  const result =
+    repository === undefined
+      ? await getExtensionRegistry().getRelease(name, version, true, distribution)
+      : await getGitHubExtensionRelease(repository, name, distribution, version)
+  return {
+    name: result.name,
+    nickname: 'repository' in result ? result.name : result.nickname,
+    sourceRepository: 'repository' in result ? result.repository : undefined,
+    version: result.version,
+    distribution: result.distribution,
+    supportsWeb: isCompatibleWithCurrentWebSdk(result),
+  }
+}
+const releaseQuery = reactive(
+  useQuery(() => {
+    const link = InstallLink.safeParse(route.query)
+    return {
+      queryKey: ['install-release', link.data],
+      enabled: install.value,
+      gcTime: 0,
+      queryFn() {
+        if (!link.success) throw new Error(t('extension.invalidInstallLink'))
+        return loadRelease(link.data)
+      },
+    }
+  })
+)
+const release = computed(() => releaseQuery.data)
+usePageObjectTitle(
+  computed(() => {
+    const record = release.value
+    return record ? `${record.nickname || record.name} v${record.version}` : undefined
+  })
+)
+
+const existing = computed(() =>
+  extensions.value.find(({ extension }) => extension.name === release.value?.name)
+)
+type Candidate = { peer: Peer; record: Awaited<ReturnType<typeof loadRelease>> }
+const candidates = computed<Candidate[]>(() => {
+  const record = release.value
+  if (!record || peerList.loading || !connected.value) return []
+  return availablePeers.value
+    .filter((peer) => peer.id !== currentPeerId || record.supportsWeb)
+    .map((peer) => ({ peer, record }))
+})
+const observations = useQueries({
+  queries: computed(() =>
+    candidates.value.map(({ peer, record }) => runtimeQuery(record.name, target(peer)))
+  ),
+})
+const installPeers = computed(() =>
+  candidates.value.filter(({ record }, index) =>
+    observations.value[index]?.data?.supported_distributions.includes(record.distribution)
+  )
+)
+const installPeerId = ref(currentPeerId)
+const selected = computed(
+  () =>
+    installPeers.value.find(({ peer }) => peer.id === installPeerId.value) ?? installPeers.value[0]
+)
+const selection = reactive(
+  useMutation({
+    mutationFn: ({ peer, record }: Candidate) => {
+      const pin = existing.value?.installations[peer.id]
+      return selectExtensionPeerVersion(target(peer), {
+        name: record.name,
+        nickname: record.nickname,
+        releases: getExtensionRegistry(),
+        version: record.version,
+        distribution: record.distribution,
+        sourceRepository: record.sourceRepository ?? (pin?.source_repository ? null : undefined),
+      })
+    },
+    onSettled: () => client.invalidateQueries(extensionsQuery),
+  })
+)
+
+watch(
+  () => route.query,
+  () => {
+    selection.reset()
+    installPeerId.value = currentPeerId
+  }
+)
+
+function installRelease(): void {
+  if (!selected.value || selection.isPending) return
+  selection.mutate(selected.value, {
+    onSuccess() {
+      toast.success(t('extension.installSuccess'))
+      showRepositories.value = false
+      void router.replace('/extensions')
+    },
+  })
+}
 </script>
 
 <template>
@@ -269,14 +217,14 @@ watch(
         v-if="connected && !install"
         :text="t('common.refresh')"
         size="sm"
-        :is-loading="extensionList.loading || peerList.loading"
-        :disabled="extensionList.loading || peerList.loading"
+        :is-loading="extensionList.isFetching || peerList.loading"
+        :disabled="extensionList.isFetching || peerList.loading"
         @click="refreshAll"
       />
     </div>
-    <p v-if="registry.error" role="alert" class="extensions-view__error">
+    <p v-if="registryError" role="alert" class="extensions-view__error">
       {{ t('extension.registryUnavailable') }}:
-      {{ formatErrorMessage(registry.error, 'extension.registryUnavailable') }}
+      {{ formatErrorMessage(errorMessage(registryError), 'extension.registryUnavailable') }}
     </p>
 
     <section v-if="showRepositories && !install" class="extensions-view__install">
@@ -285,7 +233,10 @@ watch(
 
     <section v-if="install" class="extensions-view__install">
       <div
-        v-if="install.phase === 'loading'"
+        v-if="
+          releaseQuery.isLoading ||
+          (release && (peerList.loading || observations.some((query) => query.isFetching)))
+        "
         class="extensions-view__skeleton"
         role="status"
         :aria-label="t('common.loading')"
@@ -295,42 +246,39 @@ watch(
         /><InkSkeleton style="width: 30%" />
       </div>
       <InkPlaceholder
-        v-else-if="install.phase === 'failed'"
+        v-else-if="releaseQuery.error"
         state="error"
         :title="t('extension.releaseUnavailable')"
-        :description="install.message"
+        :description="errorMessage(releaseQuery.error)"
       >
         <template #actions>
-          <InkButton :text="t('common.retry')" @click="loadInstallRelease" />
+          <InkButton :text="t('common.retry')" @click="releaseQuery.refetch()" />
         </template>
       </InkPlaceholder>
-      <template v-else>
-        <h2>{{ install.release.nickname }}</h2>
+      <template v-else-if="release">
+        <h2>{{ release.nickname }}</h2>
         <p class="extensions-view__install-coordinate">
-          {{ install.release.name }} · v{{ install.release.version }}
+          {{ release.name }} · v{{ release.version }}
         </p>
         <p class="extensions-view__install-hosts">
-          {{
-            install.release.distribution === 'python'
-              ? t('extension.hostCore')
-              : t('extension.hostWeb')
-          }}
+          {{ release.distribution === 'python' ? t('extension.hostCore') : t('extension.hostWeb') }}
         </p>
         <a
-          v-if="install.release.sourceRepository"
-          :href="install.release.sourceRepository"
+          v-if="release.sourceRepository"
+          :href="release.sourceRepository"
           target="_blank"
           rel="noopener noreferrer"
         >
-          {{ install.release.sourceRepository.replace('https://github.com/', '') }} ↗
+          {{ release.sourceRepository.replace('https://github.com/', '') }} ↗
         </a>
         <InkDropdown
           v-if="connected"
-          v-model="installPeerId"
+          :model-value="selected?.peer.id"
+          @update:model-value="installPeerId = String($event)"
           :label="t('extension.targetPeer')"
-          :options="install.peers.map((peer) => ({ label: peer.name, value: peer.id }))"
+          :options="installPeers.map(({ peer }) => ({ label: peer.name, value: peer.id }))"
         />
-        <p v-if="connected && !install.peers.length" class="extensions-view__notice">
+        <p v-if="connected && !installPeers.length" class="extensions-view__notice">
           {{ t('extension.noSupportedPeer') }}
         </p>
         <p v-if="!connected" class="extensions-view__notice">
@@ -341,20 +289,20 @@ watch(
           {{ t('extension.installedUnavailable') }}: {{ extensionError }}
         </p>
         <p v-else class="extensions-view__notice">{{ t('extension.installScope') }}</p>
-        <p v-if="install.error" role="alert" class="extensions-view__error">{{ install.error }}</p>
+        <p v-if="selection.error" role="alert" class="extensions-view__error">
+          {{ errorMessage(selection.error) }}
+        </p>
         <div class="extensions-view__install-actions">
           <InkButton
             theme="primary"
             :text="t('extension.install')"
-            :disabled="!connected || extensionList.loading || !!extensionError || !selectedPeer"
-            :is-loading="install.phase === 'installing'"
-            @click="installReleaseInDeployment"
+            :disabled="!connected || extensionList.isFetching || !!extensionError || !selected"
+            :is-loading="selection.isPending"
+            @click="installRelease"
           />
-          <span v-if="install.phase === 'installing'" aria-disabled="true">{{
-            t('common.cancel')
-          }}</span>
+          <span v-if="selection.isPending" aria-disabled="true">{{ t('common.cancel') }}</span>
           <RouterLink v-else to="/extensions">{{
-            installed(install.release.name) ? t('extension.manage') : t('common.cancel')
+            existing ? t('extension.manage') : t('common.cancel')
           }}</RouterLink>
         </div>
       </template>
@@ -380,7 +328,7 @@ watch(
 
       <section class="extensions-view__list">
         <div
-          v-if="extensionList.loading && !extensions.length"
+          v-if="extensionList.isFetching && !extensions.length"
           role="status"
           :aria-label="t('common.loading')"
         >
@@ -395,7 +343,7 @@ watch(
           :description="t('extension.errorDescription')"
         >
           <template #actions>
-            <InkButton :text="t('common.retry')" @click="extensionList.refresh" />
+            <InkButton :text="t('common.retry')" @click="extensionList.refetch()" />
             <details class="extensions-view__error-details">
               <summary>{{ t('common.errorDetails') }}</summary>
               <code>{{ extensionError }}</code>
@@ -403,21 +351,19 @@ watch(
           </template>
         </InkPlaceholder>
         <InkPlaceholder
-          v-else-if="extensions.length === 0 && !extensionList.loading"
+          v-else-if="extensions.length === 0 && !extensionList.isFetching"
           :title="t('extension.noneInstalled')"
           :description="t('extension.noneInstalledDescription')"
         />
         <extensionCard
-          v-for="extension in extensions"
+          v-for="{ extension, installations } in extensions"
           :key="extension.name"
           :extension="extension"
-          :participations="participations.filter((row) => row.name === extension.name)"
+          :installations="installations"
           :peers="availablePeers"
-          :live-peer-ids="livePeerIds"
+          :live-peer-ids="peerList.livePeerIds"
           :current-peer-id="currentPeerId"
           :peer-selection-disabled="peerList.loading || !!peerError"
-          @updated="updateExtension"
-          @participation-changed="extensionList.refreshAfterChange"
         />
         <div v-if="extensionError && extensions.length" class="extensions-view__error">
           <p role="alert">{{ t('extension.installedUnavailable') }}</p>
@@ -425,7 +371,7 @@ watch(
             <summary>{{ t('common.errorDetails') }}</summary>
             {{ extensionError }}
           </details>
-          <InkButton :text="t('common.retry')" size="sm" @click="extensionList.refresh" />
+          <InkButton :text="t('common.retry')" size="sm" @click="extensionList.refetch()" />
         </div>
       </section>
     </template>
