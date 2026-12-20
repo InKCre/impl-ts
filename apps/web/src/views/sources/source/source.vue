@@ -37,11 +37,11 @@ const {
   error: sourceLoadError,
   executeImmediate: loadSource,
 } = useAsyncState(() => Source.get(sourceId), null, readOptions)
-const { jobs, lastJob, runningJob, jobsLoading, jobsError, loadJobs } = useSourceJobs(sourceId)
+const { jobs, lastJob, runningJob, jobsLoading, jobsReady, loadJobs } = useSourceJobs(sourceId)
 const {
   state: crons,
   isLoading: cronsLoading,
-  error: cronsError,
+  isReady: cronsReady,
   executeImmediate: loadCrons,
 } = useAsyncState(() => Cron.getBySource(sourceId), [], readOptions)
 const draft = ref<Source | null>(null)
@@ -192,6 +192,30 @@ async function onDeleteSource() {
           role="tabpanel"
           :aria-labelledby="sourceTabs?.getTabId(activeTab)"
         >
+          <template v-if="!jobsReady && (activeTab === 'overview' || activeTab === 'jobs')">
+            <InkLoading
+              v-if="jobsLoading"
+              variant="spinner"
+              size="xs"
+              :label="t('source.jobsLoading')"
+            />
+            <div v-else class="source-view__feedback">
+              <p role="alert" class="text-feedback-error">{{ t('source.jobsFailed') }}</p>
+              <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadJobs" />
+            </div>
+          </template>
+          <template v-if="!cronsReady && (activeTab === 'overview' || activeTab === 'schedules')">
+            <InkLoading
+              v-if="cronsLoading"
+              variant="spinner"
+              size="xs"
+              :label="t('common.loading')"
+            />
+            <div v-else class="source-view__feedback">
+              <p role="alert" class="text-feedback-error">{{ t('source.schedulesFailed') }}</p>
+              <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadCrons" />
+            </div>
+          </template>
           <div v-if="activeTab === 'overview'" class="source-view__overview-grid">
             <div class="source-view__overview-card">
               <h3>{{ t('source.info') }}</h3>
@@ -221,7 +245,7 @@ async function onDeleteSource() {
               </dl>
             </div>
 
-            <div class="source-view__overview-card">
+            <div v-if="jobsReady" class="source-view__overview-card">
               <h3>{{ t('source.lastRun') }}</h3>
               <div v-if="lastJob" class="source-view__last-job">
                 <div class="source-view__last-job-status">
@@ -241,7 +265,7 @@ async function onDeleteSource() {
               <p v-else class="source-view__no-data">{{ t('source.noJobs') }}</p>
             </div>
 
-            <div class="source-view__overview-card">
+            <div v-if="cronsReady" class="source-view__overview-card">
               <h3>{{ t('source.tab.schedules') }}</h3>
               <div class="source-view__stat-row">
                 <span class="source-view__stat-value">{{ crons.length }}</span>
@@ -257,7 +281,7 @@ async function onDeleteSource() {
               </div>
             </div>
 
-            <div class="source-view__overview-card">
+            <div v-if="jobsReady" class="source-view__overview-card">
               <h3>{{ t('source.tab.jobs') }}</h3>
               <div class="source-view__stat-row">
                 <span class="source-view__stat-value">{{ jobs.length }}</span>
@@ -303,28 +327,21 @@ async function onDeleteSource() {
             </SourceForm>
           </div>
 
-          <div v-if="activeTab === 'schedules'" class="source-view__schedules-section">
+          <div
+            v-if="activeTab === 'schedules' && cronsReady"
+            class="source-view__schedules-section"
+          >
             <div class="source-view__section-header">
               <h2>{{ t('source.schedules') }}</h2>
               <InkButton
                 :text="t('source.addSchedule')"
                 theme="subtle"
                 size="sm"
-                :disabled="busy || cronsLoading"
+                :disabled="busy"
                 @click="creator.open('schedule')"
               />
             </div>
-            <InkLoading
-              v-if="cronsLoading"
-              variant="spinner"
-              size="xs"
-              :label="t('common.loading')"
-            />
-            <div v-else-if="cronsError" class="source-view__feedback">
-              <p role="alert" class="text-feedback-error">{{ t('source.schedulesFailed') }}</p>
-              <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadCrons" />
-            </div>
-            <p v-else-if="!crons.length">{{ t('source.noSchedules') }}</p>
+            <p v-if="!crons.length">{{ t('source.noSchedules') }}</p>
             <div v-else class="source-view__cron-list">
               <div v-for="cron in crons" :key="cron.id" class="source-view__cron-item">
                 <div class="source-view__cron-info">
@@ -363,28 +380,18 @@ async function onDeleteSource() {
             </p>
           </div>
 
-          <div v-if="activeTab === 'jobs'" class="source-view__jobs-section">
+          <div v-if="activeTab === 'jobs' && jobsReady" class="source-view__jobs-section">
             <div class="source-view__section-header">
               <h2>{{ t('source.jobs') }}</h2>
               <InkButton
                 :text="t('source.newJob')"
                 theme="subtle"
                 size="sm"
-                :disabled="busy || jobsLoading || !source.type"
+                :disabled="busy || !source.type"
                 @click="creator.open('job')"
               />
             </div>
-            <InkLoading
-              v-if="jobsLoading"
-              variant="spinner"
-              size="xs"
-              :label="t('source.jobsLoading')"
-            />
-            <div v-else-if="jobsError" class="source-view__feedback">
-              <p role="alert" class="text-feedback-error">{{ t('source.jobsFailed') }}</p>
-              <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadJobs" />
-            </div>
-            <p v-else-if="!jobs.length">{{ t('source.noJobs') }}</p>
+            <p v-if="!jobs.length">{{ t('source.noJobs') }}</p>
             <div v-else class="source-view__job-list">
               <RouterLink
                 v-for="job in jobs"

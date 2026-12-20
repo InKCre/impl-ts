@@ -31,13 +31,13 @@ export class Relation extends Z.class({
   }
 
   static async find(id: RelationRef): Promise<Relation | null> {
-    const result = await this.dbApi.from().select().eq('id', id).maybeSingle()
-    if (result.error) throw result.error
-    return result.data ? Relation.parse(result.data) : null
+    const { data } = await this.dbApi.from().select().eq('id', id).maybeSingle().throwOnError()
+    return data ? Relation.parse(data) : null
   }
 
   static async getAll(): Promise<Relation[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((item) => Relation.parse(item))
+    const { data } = await this.dbApi.from().select().throwOnError()
+    return data.map((item) => Relation.parse(item))
   }
 
   static async getEndpointPage(options: {
@@ -58,9 +58,8 @@ export class Relation extends Z.class({
     const contents = [...new Set(options.contents)]
     if (contents.length > 0) query = query.in('content', contents)
     if (options.cursor !== undefined) query = query.lt('id', options.cursor)
-    const result = await query
-    if (result.error) throw result.error
-    return result.data.map((item) => Relation.parse(item))
+    const { data } = await query.throwOnError()
+    return data.map((item) => Relation.parse(item))
   }
 
   /**
@@ -68,8 +67,8 @@ export class Relation extends Z.class({
    * @param blockId - The block ID to find relations for
    */
   static async getByBlock(blockId: BlockRef): Promise<Relation[]> {
-    const result = await this.dbApi.from().select().or(`from_.eq.${blockId},to_.eq.${blockId}`)
-    return (result.data ?? []).map((item) => Relation.parse(item))
+    const { data } = await this.forBlock(blockId).throwOnError()
+    return data.map((item) => Relation.parse(item))
   }
 
   /**
@@ -78,16 +77,16 @@ export class Relation extends Z.class({
    * @param pattern - The content pattern to match (prefix match)
    */
   static async getByPattern(blockId: BlockRef, pattern: string): Promise<Relation[]> {
-    const result = await this.dbApi
-      .from()
-      .select()
-      .or(`from_.eq.${blockId},to_.eq.${blockId}`)
-      .like('content', `${pattern}%`)
-    return (result.data ?? []).map((item) => Relation.parse(item))
+    const { data } = await this.forBlock(blockId).like('content', `${pattern}%`).throwOnError()
+    return data.map((item) => Relation.parse(item))
+  }
+
+  private static forBlock(blockId: BlockRef) {
+    return this.dbApi.from().select().or(`from_.eq.${blockId},to_.eq.${blockId}`)
   }
 
   public async update(): Promise<Relation> {
-    return Relation.dbApi.first(await Relation.dbApi.upsert(this).select())
+    return Relation.dbApi.first(await Relation.dbApi.upsert(this).select().throwOnError())
   }
 }
 
@@ -96,6 +95,6 @@ export class RelationForm extends Z.class({
   id: z.undefined(),
 }) {
   public async create() {
-    return Relation.parse((await Relation.dbApi.insert(this).select()).data?.[0])
+    return Relation.dbApi.first(await Relation.dbApi.insert(this).select().throwOnError())
   }
 }

@@ -46,39 +46,41 @@ export class Block extends Z.class({
   }
 
   static async getAll(): Promise<Block[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((item) => Block.parse(item))
+    return (await this.dbApi.from().select().throwOnError()).data.map((item) => Block.parse(item))
   }
 
   static async getMany(ids: Iterable<BlockRef>): Promise<Block[]> {
     const uniqueIds = [...new Set(ids)]
     if (uniqueIds.length === 0) return []
-    const result = await this.dbApi.from().select().in('id', uniqueIds)
-    if (result.error) throw result.error
-    return result.data.map((item) => Block.parse(item))
+    const { data } = await this.dbApi.from().select().in('id', uniqueIds).throwOnError()
+    return data.map((item) => Block.parse(item))
   }
 
   static async getRandom(): Promise<Block | null> {
-    const countResult = await this.dbApi.from().select('*', { count: 'exact', head: true })
-    if (countResult.error) throw countResult.error
-    const count = countResult.count ?? 0
-    if (count === 0) return null
+    const { count } = await this.dbApi
+      .from()
+      .select('*', { count: 'exact', head: true })
+      .throwOnError()
+    if (!count) return null
     const offset = Math.floor(Math.random() * count)
-    const result = await this.dbApi
+    const { data } = await this.dbApi
       .from()
       .select()
       .order('id', { ascending: true })
       .range(offset, offset)
       .maybeSingle()
-    if (result.error) throw result.error
-    return result.data ? Block.parse(result.data) : null
+      .throwOnError()
+    return data ? Block.parse(data) : null
   }
 
   static async getRecent(limit: number = 10): Promise<Block[]> {
-    return (
-      (
-        await this.dbApi.from().select().order('updated_at', { ascending: false }).limit(limit)
-      ).data?.map((item) => Block.parse(item)) ?? []
-    )
+    const { data } = await this.dbApi
+      .from()
+      .select()
+      .order('updated_at', { ascending: false })
+      .limit(limit)
+      .throwOnError()
+    return data.map((item) => Block.parse(item))
   }
 
   get fileMetadata(): BlockFileMetadata | undefined {
@@ -86,7 +88,7 @@ export class Block extends Z.class({
   }
 
   public async update(): Promise<Block> {
-    return Block.dbApi.first(await Block.dbApi.upsert(this).select())
+    return Block.dbApi.first(await Block.dbApi.upsert(this).select().throwOnError())
   }
 
   public async getHydratedContent(options: HydrationOptions = {}): Promise<HydratedBlockContent> {
@@ -113,6 +115,6 @@ export class BlockForm extends Z.class({
   id: z.undefined().optional(),
 }) {
   public async create() {
-    return Block.parse((await Block.dbApi.insert(this).select()).data?.[0])
+    return Block.dbApi.first(await Block.dbApi.insert(this).select().throwOnError())
   }
 }

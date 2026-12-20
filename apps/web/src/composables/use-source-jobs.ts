@@ -6,12 +6,12 @@ export function useSourceJobs(source: number) {
   const {
     state: jobs,
     isLoading: jobsLoading,
-    error: jobsError,
+    isReady: jobsReady,
     executeImmediate: loadJobs,
   } = useAsyncState(() => Job.getBySource(source, 20, { includeActive: true }), [], {
     onError: () => undefined,
   })
   const lastJob = computed(() => jobs.value[0])
   const runningJob = computed(() => jobs.value.find((job) => !job.isTerminal))
-  return { jobs, lastJob, runningJob, jobsLoading, jobsError, loadJobs }
+  return { jobs, lastJob, runningJob, jobsLoading, jobsReady, loadJobs }
 }

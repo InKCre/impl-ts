@@ -32,7 +32,9 @@ export class JobType extends Z.class({
   static dbApi = new DBAPIClient<'job_types', JobType>('job_types', JobType)
 
   static async get(id: JobTypeRef): Promise<JobType> {
-    return JobType.parse((await this.dbApi.from().select().eq('id', id).single()).data)
+    return JobType.parse(
+      (await this.dbApi.from().select().eq('id', id).single().throwOnError()).data
+    )
   }
 
   static async getAll(): Promise<JobType[]> {

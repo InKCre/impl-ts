@@ -50,13 +50,16 @@ export class SourceManager {
   }
 
   static async resolve(sourceRef: number): Promise<[Source, SourceImplementation] | null> {
-    try {
-      const source = await Source.get(sourceRef)
-      const implementation = this.implementations.get(source.type)
-      return implementation ? [source, implementation] : null
-    } catch {
-      return null
-    }
+    const { data } = await Source.dbApi
+      .from()
+      .select()
+      .eq('id', sourceRef)
+      .maybeSingle()
+      .throwOnError()
+    if (!data) return null
+    const source = Source.parse(data)
+    const implementation = this.implementations.get(source.type)
+    return implementation ? [source, implementation] : null
   }
 }
 

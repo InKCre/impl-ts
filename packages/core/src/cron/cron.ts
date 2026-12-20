@@ -20,7 +20,7 @@ export class Cron extends Z.class({
   static dbApi = new DBAPIClient<'crons', Cron>('crons', Cron)
 
   static async getAll(): Promise<Cron[]> {
-    return ((await this.dbApi.from().select().order('created_at')).data ?? []).map((item) =>
+    return (await this.dbApi.from().select().order('created_at').throwOnError()).data.map((item) =>
       Cron.parse(item)
     )
   }
@@ -58,6 +58,7 @@ export class Cron extends Z.class({
           .eq('id', this.id)
           .select()
           .single()
+          .throwOnError()
       ).data
     )
   }

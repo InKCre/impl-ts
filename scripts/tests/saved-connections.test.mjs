@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { configStore, MetaConfigSchema, WebPeerRuntime } from '../../packages/core/dist/index.js'
+import {
+  BrowserAccess,
+  configStore,
+  MetaConfigSchema,
+  WebPeerRuntime,
+} from '../../packages/core/dist/index.js'
 
 void test('failed settings storage keeps the current connection and stops the candidate', async (t) => {
   const current = MetaConfigSchema.parse({
@@ -86,4 +91,50 @@ void test('only a missing browser identity is persisted, once, including legacy 
   assert.equal(configStore.connectionSettings.activeConnectionId, connection)
   assert.equal(configStore.metaConfig.INKCRE_PEER_ID, id)
   assert.equal(write.mock.callCount(), 1)
+})
+
+void test('binding changes cannot overwrite an unreadable browser list', (t) => {
+  const binding = {
+    provider: crypto.randomUUID(),
+    instance: crypto.randomUUID(),
+    extensionVersion: '1',
+    name: 'one',
+    protocol: 1,
+  }
+  const other = { ...binding, provider: crypto.randomUUID(), name: 'two' }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  let saved = null
+  let readable = true
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem() {
+        if (!readable) throw new Error('storage unavailable')
+        return saved
+      },
+      setItem(_key, value) {
+        saved = value
+      },
+    },
+  })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  })
+  Object.assign(configStore.metaConfig, {
+    INKCRE_PEER_ID: crypto.randomUUID(),
+    INKCRE_PGREST_URL: 'https://one.example',
+  })
+  BrowserAccess.bind(binding)
+  const initial = saved
+  readable = false
+  assert.throws(() => BrowserAccess.bind(other), /绑定/)
+  assert.equal(saved, initial)
+  readable = true
+  saved = '['
+  assert.throws(() => BrowserAccess.unbind(other.provider), /绑定/)
+  assert.equal(saved, '[')
+  saved = initial
+  BrowserAccess.bind(other)
+  assert.deepEqual(BrowserAccess.bindings(), [binding, other])
 })

@@ -23,7 +23,7 @@ export class Log extends Z.class({
   static dbApi: DBAPIClient<'logs', Log> = new DBAPIClient<'logs', Log>('logs', Log)
 
   static async get(id: LogRef): Promise<Log> {
-    return Log.parse((await this.dbApi.from().select().eq('id', id).single()).data)
+    return Log.parse((await this.dbApi.from().select().eq('id', id).single().throwOnError()).data)
   }
 
   static async getByTraceId(

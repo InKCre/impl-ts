@@ -25,7 +25,7 @@ export class Peer extends Z.class({
   static dbApi: DBAPIClient<'peers', Peer> = new DBAPIClient<'peers', Peer>('peers', Peer)
 
   static async get(id: PeerRef): Promise<Peer> {
-    return Peer.parse((await Peer.dbApi.from().select().eq('id', id).single()).data)
+    return Peer.parse((await Peer.dbApi.from().select().eq('id', id).single().throwOnError()).data)
   }
 
   static async list(): Promise<Peer[]> {

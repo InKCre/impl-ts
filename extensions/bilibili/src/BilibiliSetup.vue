@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { InkButton, InkDropdown, InkForm, InkInput } from '@inkcre/ui-web'
 import {
   BrowserAccess,
+  BrowserAutomationError,
   Job,
   JobManager,
   Source,
@@ -24,7 +25,13 @@ import {
 import { ProgressSchema, scopeKey } from './progress.ts'
 import { discoverFavorites } from './site.ts'
 
-const providers = shallowRef<BrowserProviderBinding[]>(BrowserAccess.bindings())
+const bindings = shallowRef<BrowserProviderBinding[]>()
+const discovered = shallowRef<BrowserProviderBinding[]>([])
+const providers = computed(() => {
+  const all = new Map(bindings.value?.map((item) => [item.provider, item]))
+  for (const item of discovered.value) all.set(item.provider, item)
+  return [...all.values()]
+})
 const provider = ref('')
 const sources = shallowRef<Source[]>([])
 const sourceRef = ref('')
@@ -34,6 +41,7 @@ const folders = shallowRef<Folder[]>([])
 const selectedFolders = ref<string[]>([])
 const maxPages = ref('10')
 const trackedJob = shallowRef<Job | null>(null)
+const statusKnown = ref(false)
 type Write = { kind: 'save' | 'submit' } | { kind: 'cancel'; job: number }
 const readFailures = {
   refresh: '无法读取采集源，请检查信息库连接后刷新。',
@@ -89,10 +97,14 @@ const dirty = computed(
     nickname.value !== (current.value?.nickname ?? '')
 )
 const activeJob = computed(() => !!trackedJob.value && !trackedJob.value.isTerminal)
+const canModify = computed(
+  () => !writeBlocked.value && (!sourceRef.value || (statusKnown.value && !activeJob.value))
+)
 const eligibilityIssue = computed(() => {
   if (!current.value) return ''
   if (!saved.value) return '此采集源的配置不完整，请重新确认账号和收藏夹。'
-  return BrowserAccess.hasBinding(saved.value.provider)
+  const id = saved.value.provider
+  return !bindings.value || bindings.value.some((item) => item.provider === id)
     ? ''
     : '此 Web Peer 尚未绑定所选浏览器，因此不会领取此采集源的任务。请查找浏览器并读取收藏夹完成绑定。'
 })
@@ -111,6 +123,7 @@ watch(sourceRef, () => {
   provider.value = config?.provider ?? ''
   selectedFolders.value = [...(config?.folder_ids ?? [])]
   trackedJob.value = null
+  statusKnown.value = false
   notice.value = ''
   error.value = ''
   void refreshStatus()
@@ -129,17 +142,18 @@ function schedulePoll() {
   if (mounted && activeJob.value) poll = setTimeout(() => void refreshStatus(), 2000)
 }
 
-async function refreshStatus() {
+async function refreshStatus(listed?: Source) {
   const id = current.value?.id
   const epoch = generation
   if (!id) return
   try {
     const [source, jobs] = await Promise.all([
-      Source.get(id),
+      listed ?? Source.get(id),
       Job.getBySource(id, 1, { includeActive: true }),
     ])
     if (!mounted || epoch !== generation) return
-    sources.value = sources.value.map((value) => (value.id === id ? source : value))
+    statusKnown.value = true
+    if (!listed) sources.value = sources.value.map((value) => (value.id === id ? source : value))
     const observed = jobs.find((job) => !job.isTerminal) ?? jobs[0] ?? null
     trackedJob.value = observed
     if (observed?.isTerminal) {
@@ -148,7 +162,9 @@ async function refreshStatus() {
       notice.value = `任务 #${observed.id} 的取消请求已记录，等待任务实际结束。`
     }
   } catch {
-    if (mounted && epoch === generation) error.value = '无法刷新采集状态，请检查信息库连接后重试。'
+    if (!mounted || epoch !== generation) return
+    statusKnown.value = false
+    error.value = '无法刷新采集状态，请检查信息库连接后重试。'
   } finally {
     if (mounted && epoch === generation) schedulePoll()
   }
@@ -165,7 +181,10 @@ async function run(action: Read | Write, work: () => Promise<void>) {
     if (!mounted || (action === 'read' && epoch !== generation)) return
     const message = cause instanceof Error ? cause.message : null
     if (typeof action === 'string') {
-      error.value = action === 'refresh' ? readFailures.refresh : (message ?? readFailures[action])
+      error.value =
+        action === 'refresh' && !(cause instanceof BrowserAutomationError)
+          ? readFailures.refresh
+          : (message ?? readFailures[action])
       return
     }
     unconfirmed.value = action
@@ -184,6 +203,7 @@ async function run(action: Read | Write, work: () => Promise<void>) {
 
 function refresh() {
   return run('refresh', async () => {
+    statusKnown.value = false
     const result = await Source.dbApi
       .from()
       .select()
@@ -191,9 +211,13 @@ function refresh() {
       .order('id', { ascending: false })
       .throwOnError()
     if (!mounted) return
-    sources.value = (result.data ?? []).map((row) => Source.parse(row))
-    providers.value = BrowserAccess.bindings()
-    await refreshStatus()
+    sources.value = result.data.map((row) => Source.parse(row))
+    if (sourceRef.value && !current.value) {
+      error.value = '当前采集源已不在列表中，请重新选择采集源。'
+      return
+    }
+    await refreshStatus(current.value)
+    if (!mounted || (current.value && !statusKnown.value)) return
     if (unconfirmed.value?.kind === 'cancel') {
       const observed = await Job.get(unconfirmed.value.job)
       if (!mounted) return
@@ -204,6 +228,7 @@ function refresh() {
           : `原任务 #${observed.id} 尚未记录取消请求，可根据当前状态重新操作。`
     }
     unconfirmed.value = null
+    bindings.value = BrowserAccess.bindings()
   })
 }
 
@@ -211,9 +236,8 @@ function discover() {
   return run('discover', async () => {
     const found = await BrowserAccess.discover(controller.signal)
     if (!mounted) return
-    const all = new Map(BrowserAccess.bindings().map((value) => [value.provider, value]))
-    for (const value of found) all.set(value.provider, value)
-    providers.value = [...all.values()]
+    bindings.value = BrowserAccess.bindings()
+    discovered.value = found
     notice.value = found.length
       ? `找到 ${found.length} 个已授权此网页的浏览器，请选择后读取收藏夹。`
       : '未发现浏览器。请在 InKCre 浏览器扩展设置中授权当前网页地址，再重新查找。'
@@ -226,6 +250,7 @@ function readFolders() {
   const epoch = ++generation
   return run('read', async () => {
     BrowserAccess.bind(binding)
+    bindings.value = BrowserAccess.bindings()
     const value = await discoverFavorites(binding.provider, controller.signal)
     if (!mounted || epoch !== generation) return
     const sameAccount = account.value?.mid === value.account.mid
@@ -240,7 +265,7 @@ function readFolders() {
 
 function save() {
   const config = draftConfig.value.data
-  if (!config || activeJob.value || unconfirmed.value) return
+  if (!config || !canModify.value) return
   return run({ kind: 'save' }, async () => {
     const source = current.value
       ? Source.parse(
@@ -263,7 +288,7 @@ function save() {
 
 function collect() {
   const source = current.value
-  if (writeBlocked.value || !source || dirty.value || activeJob.value) return
+  if (!source || !canModify.value || dirty.value) return
   const options = CollectConfigSchema.safeParse({ max_pages: Number(maxPages.value) })
   if (!options.success) {
     error.value = '单次采集分页应为 1 至 100 的整数。'
@@ -358,6 +383,12 @@ onUnmounted(() => {
           :disabled="!!busy"
           @click="discover"
         />
+        <InkButton
+          text="刷新状态"
+          :is-loading="busy === 'refresh'"
+          :disabled="!!busy"
+          @click="refresh"
+        />
       </div>
       <InkDropdown
         v-model="provider"
@@ -419,7 +450,7 @@ onUnmounted(() => {
         text="保存采集源"
         theme="primary"
         :is-loading="busy === 'save'"
-        :disabled="writeBlocked || !draftConfig.success || !dirty || activeJob"
+        :disabled="!canModify || !draftConfig.success || !dirty"
       />
     </InkForm>
     <section v-if="current" class="bilibili-run">
@@ -439,14 +470,8 @@ onUnmounted(() => {
           text="开始采集"
           theme="primary"
           :is-loading="busy === 'submit'"
-          :disabled="writeBlocked || dirty || activeJob"
+          :disabled="!canModify || dirty"
           @click="collect"
-        />
-        <InkButton
-          text="刷新状态"
-          :is-loading="busy === 'refresh'"
-          :disabled="!!busy"
-          @click="refresh"
         />
         <InkButton
           v-if="activeJob"

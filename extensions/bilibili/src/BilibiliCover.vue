@@ -1,7 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { InkButton, InkDropdown } from '@inkcre/ui-web'
-import { BrowserAccess, configStore, getInfoBaseRouter, signDatabaseToken } from '@inkcre/core'
+import {
+  BrowserAccess,
+  BrowserAutomationError,
+  configStore,
+  getInfoBaseRouter,
+  signDatabaseToken,
+} from '@inkcre/core'
 import { CoverArchive, coverAddress } from './cover.ts'
 
 const props = defineProps<{ videoId: number; coverUrl?: string }>()
@@ -63,18 +69,20 @@ async function chooseTarget() {
   error.value = ''
   targets.value = []
   selectedStorage.value = ''
-  browsers.value = BrowserAccess.bindings().map(({ name, provider }) => ({
-    label: name,
-    value: provider,
-  }))
-  selectedBrowser.value = browsers.value.length === 1 ? browsers.value[0]!.value : ''
   try {
+    browsers.value = BrowserAccess.bindings().map(({ name, provider }) => ({
+      label: name,
+      value: provider,
+    }))
+    selectedBrowser.value = browsers.value.length === 1 ? browsers.value[0]!.value : ''
     const values = await current.storage.listTargets()
     if (archive.value !== current) return
     targets.value = values.map(({ id, label }) => ({ label, value: id }))
     if (values.length === 1) selectedStorage.value = values[0]!.id
-  } catch {
-    if (archive.value === current) error.value = '无法读取可写存储，请重新选择。'
+  } catch (cause) {
+    if (archive.value === current)
+      error.value =
+        cause instanceof BrowserAutomationError ? cause.message : '无法读取可写存储，请重新选择。'
   } finally {
     if (archive.value === current) loading.value = false
   }
@@ -127,7 +135,7 @@ async function save() {
         :options="browsers"
         :disabled="saving"
       />
-      <p v-else-if="!browsers.length">请在 B 站插件设置中选择已授权的浏览器。</p>
+      <p v-else-if="!browsers.length && !error">请在 B 站插件设置中选择已授权的浏览器。</p>
       <div class="bilibili-cover-actions">
         <InkButton
           size="sm"

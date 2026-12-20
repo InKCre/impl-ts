@@ -25,14 +25,16 @@ function database(t, job, abortWhenClaimed) {
       return this
     },
     select() {
+      return this
+    },
+    maybeSingle() {
+      return this
+    },
+    async throwOnError() {
       if (fields.status === JobStatus.RUNNING)
-        return {
-          maybeSingle: async () => ({
-            data: { ...job, status: JobStatus.RUNNING, abort_requested: abortWhenClaimed },
-          }),
-        }
+        return { data: { ...job, status: JobStatus.RUNNING, abort_requested: abortWhenClaimed } }
       updates.push(fields.status)
-      return Promise.resolve({ data: [{ id: job.id }] })
+      return { data: [{ id: job.id }] }
     },
   }))
   return updates
@@ -101,4 +103,20 @@ void test('invalid parameters fail unless cancellation wins during claim', async
   } finally {
     JobManager.unregisterHandler(type)
   }
+})
+
+void test('a schema error while checking eligibility leaves the job pending', async (t) => {
+  const job = pending(5, 'test.eligibility', false)
+  const updates = database(t, job, false)
+  const error = Job.safeParse({}).error
+  JobManager.registerHandler(job.type, {
+    parameters: Job.shape.parameters,
+    canHandle() {
+      throw error
+    },
+    handle: t.mock.fn(),
+  })
+  t.after(() => JobManager.unregisterHandler(job.type))
+  await assert.rejects(JobManager.run(job.id), error)
+  assert.deepEqual(updates, [])
 })

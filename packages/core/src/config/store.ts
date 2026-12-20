@@ -95,13 +95,8 @@ export const useConfigStore = defineStore('inkcre-config', () => {
     }
 
     const Peer = await lazyPeer()
-    try {
-      const loaded = await Peer.getSelf()
-      peerConfig.value = PeerConfigSchema.parse(loaded.config)
-    } catch {
-      peerConfig.value = PeerConfigSchema.parse({})
-      console.error('[Config] Failed to load Peer config.')
-    }
+    const loaded = await Peer.getSelf()
+    peerConfig.value = PeerConfigSchema.parse(loaded.config)
   }
 
   async function saveMeta(): Promise<void> {

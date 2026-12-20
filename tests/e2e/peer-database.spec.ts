@@ -2356,7 +2356,23 @@ test('Source creation survives a late list response and refresh updates collecti
     await refresh.click()
     const link = card.getByRole('link', { name: 'View active collection' })
     await expect(link).toHaveAttribute('href', `/jobs/${active.id}`)
+    for (const table of ['jobs', 'crons']) {
+      await page.route(
+        (url) => url.pathname.endsWith('/' + table) && url.search.includes('parameters=cs.'),
+        (route) => route.fulfill({ status: 403, json: { message: 'denied' } }),
+        { times: 1 }
+      )
+    }
     await card.getByRole('link', { name: type, exact: true }).click()
+    const panel = page.getByRole('tabpanel')
+    await expect(panel.getByRole('alert')).toHaveCount(2)
+    await expect(panel.getByText('No recent collection tasks.')).toHaveCount(0)
+    await expect(panel.locator('.source-view__stat-value')).toHaveCount(0)
+    for (const message of ['Unable to load collection tasks.', 'Unable to load schedules.']) {
+      const feedback = panel.locator('.source-view__feedback').filter({ hasText: message })
+      await feedback.getByRole('button', { name: 'Retry' }).click()
+    }
+    await expect(panel.getByRole('alert')).toHaveCount(0)
     await expect(page.locator('.source-view__running-job a')).toHaveAttribute(
       'href',
       `/jobs/${active.id}`

@@ -29,11 +29,15 @@ export class StorageType extends Z.class({
   >('storage_types', StorageType)
 
   static async get(id: StorageTypeRef): Promise<StorageType> {
-    return StorageType.parse((await this.dbApi.from().select().eq('id', id).single()).data)
+    return StorageType.parse(
+      (await this.dbApi.from().select().eq('id', id).single().throwOnError()).data
+    )
   }
 
   static async getAll(): Promise<StorageType[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((item) => StorageType.parse(item))
+    return (await this.dbApi.from().select().throwOnError()).data.map((item) =>
+      StorageType.parse(item)
+    )
   }
 }
 
@@ -76,7 +80,7 @@ export class Storage<RawContentT = unknown> {
   }
 
   static async getAll(): Promise<Storage[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((row) => Storage.fromRow(row))
+    return (await this.dbApi.from().select().throwOnError()).data.map((row) => Storage.fromRow(row))
   }
 
   private static fromRow(row: RelationRow<'storages'> | null): Storage {

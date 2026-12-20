@@ -9,7 +9,7 @@ import { useSourceJobs } from '@/composables/use-source-jobs'
 const props = defineProps<{ source: Source }>()
 const { t } = useI18n()
 const router = useRouter()
-const { jobs, lastJob, runningJob, jobsLoading, jobsError, loadJobs } = useSourceJobs(
+const { jobs, lastJob, runningJob, jobsLoading, jobsReady, loadJobs } = useSourceJobs(
   props.source.id
 )
 watch(
@@ -61,7 +61,7 @@ async function onRunNow() {
       <span v-if="jobsLoading" role="status" class="source-card__loading">{{
         t('source.jobsLoading')
       }}</span>
-      <template v-else-if="jobsError">
+      <template v-else-if="!jobsReady">
         <span role="alert" class="text-feedback-error">{{ t('source.jobsFailed') }}</span>
         <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadJobs()" />
       </template>

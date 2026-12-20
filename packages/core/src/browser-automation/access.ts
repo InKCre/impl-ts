@@ -166,16 +166,17 @@ class RelayTransport implements ConnectionTransport {
 
 export class BrowserAccess {
   static bindings(): BrowserProviderBinding[] {
+    const key = bindingKey()
     try {
-      const raw: unknown = JSON.parse(localStorage.getItem(bindingKey()) ?? '[]')
+      const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
       return BrowserProviderBindingSchema.array().parse(raw)
     } catch {
-      return []
+      throw new BrowserAutomationError('无法读取已保存的浏览器绑定，请检查站点存储权限和绑定记录。')
     }
   }
 
   static hasBinding(provider: PeerRef): boolean {
-    return this.bindings().some((item) => item.provider === provider && item.protocol === 1)
+    return this.bindings().some((item) => item.provider === provider)
   }
 
   static bind(binding: BrowserProviderBinding): void {
