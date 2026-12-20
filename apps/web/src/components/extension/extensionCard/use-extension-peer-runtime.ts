@@ -43,17 +43,15 @@ export function useExtensionPeerRuntime(data: ExtensionCardData) {
   const { t } = useI18n()
   const client = useQueryClient()
   const name = data.extension.name
-  const runtime = { queryKey: ['extension-runtime', name] }
-  const observations = useQueries({
-    queries: computed(() =>
-      data.peers.map((peer) =>
-        runtimeQuery(
-          name,
-          extensionTarget(peer, data.currentPeerId, data.livePeerIds, getExtensionHost())
-        )
+  const queries = computed(() =>
+    data.peers.map((peer) =>
+      runtimeQuery(
+        name,
+        extensionTarget(peer, data.currentPeerId, data.livePeerIds, getExtensionHost())
       )
-    ),
-  })
+    )
+  )
+  const observations = useQueries({ queries })
   const refreshing = computed(() => observations.value.some((query) => query.isFetching))
   const byPeer = computed(
     () => new Map(data.peers.map((peer, index) => [peer.id, observations.value[index]]))
@@ -66,7 +64,7 @@ export function useExtensionPeerRuntime(data: ExtensionCardData) {
     data.peers.map((peer) => {
       const pin = data.installations[peer.id]
       const observation = byPeer.value.get(peer.id)
-      const status = observation?.error ? null : observation?.data?.status
+      const status = observation?.error ? null : observation?.data?.statuses.get(name)
       return {
         peer,
         pin,
@@ -86,7 +84,7 @@ export function useExtensionPeerRuntime(data: ExtensionCardData) {
   function refreshCard() {
     errors.value = {}
     void client.resetQueries({ queryKey: ['published', name] })
-    void client.invalidateQueries(runtime)
+    for (const query of queries.value) void client.invalidateQueries(query)
   }
 
   function currentHostRestoring(peer: Peer): boolean {
@@ -102,9 +100,8 @@ export function useExtensionPeerRuntime(data: ExtensionCardData) {
     delete errors.value[peer.id]
     const { host, isCurrent } = captureExtensionHost()
     const target = extensionTarget(peer, data.currentPeerId, data.livePeerIds, host)
-    const affected = { queryKey: [...runtime.queryKey, peer.id] }
+    const affected = runtimeQuery(name, target)
     try {
-      await client.cancelQueries(affected)
       if (currentHostRestoring(peer)) await startExtensionHost().catch(() => {})
       if (!isCurrent()) return new Error(t('common.saveFailed'))
       await operation(target)
@@ -114,6 +111,8 @@ export function useExtensionPeerRuntime(data: ExtensionCardData) {
       return error instanceof Error ? error : new Error(String(error))
     } finally {
       if (isCurrent()) {
+        // Another card can start a shared status read while this command is in flight.
+        await client.cancelQueries(affected)
         await Promise.all([
           client.invalidateQueries(extensionsQuery),
           client.invalidateQueries(affected),

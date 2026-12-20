@@ -149,7 +149,7 @@ const candidates = computed<Candidate[]>(() => {
 })
 const observations = useQueries({
   queries: computed(() =>
-    candidates.value.map(({ peer, record }) => runtimeQuery(record.name, target(peer)))
+    candidates.value.map(({ peer, record }) => runtimeQuery(record.name, target(peer), 'install'))
   ),
 })
 const installPeers = computed(() =>

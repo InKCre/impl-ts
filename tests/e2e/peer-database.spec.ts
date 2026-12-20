@@ -1131,6 +1131,8 @@ test('failed remote enablement reads back persisted intent without claiming a ru
   page,
 }) => {
   const name = `e2e/failed-intent-${Date.now()}`
+  const secondName = `${name}-other`
+  let statusReads = 0
   const peerId = crypto.randomUUID()
   const authorization = `Bearer ${await token()}`
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
@@ -1170,7 +1172,8 @@ test('failed remote enablement reads back persisted intent without claiming a ru
       })
       return
     }
-    expect(command.action).toBe('status')
+    expect(command).toEqual({ action: 'status' })
+    statusReads++
     const stale = holdNextStatus
     if (stale) {
       holdNextStatus = false
@@ -1232,7 +1235,10 @@ test('failed remote enablement reads back persisted intent without claiming a ru
         await fetch(`${postgrestUrl}extensions`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ name, nickname: 'Intent failure', config: {}, state: {} }),
+          body: JSON.stringify([
+            { name, nickname: 'Intent failure', config: {}, state: {} },
+            { name: secondName, nickname: 'Other extension', config: {}, state: {} },
+          ]),
         })
       ).status
     ).toBe(201)
@@ -1258,6 +1264,13 @@ test('failed remote enablement reads back persisted intent without claiming a ru
       .filter({ hasText: 'Intent failure Peer' })
     await expect(peer.getByRole('button', { name: 'Enable', exact: true })).toBeEnabled()
     await expect(card.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
+    const other = page.getByRole('article', { name: 'Other extension', exact: true })
+    await expect(
+      other
+        .getByRole('region', { name: 'Intent failure Peer' })
+        .getByRole('button', { name: 'Install', exact: true })
+    ).toBeEnabled()
+    expect(statusReads).toBe(1)
     holdNextStatus = true
     await card.getByRole('button', { name: 'Refresh', exact: true }).click()
     await staleRequested
@@ -1282,6 +1295,10 @@ test('failed remote enablement reads back persisted intent without claiming a ru
     releaseStaleStatus()
     await fetch(`${postgrestUrl}peers?id=eq.${peerId}`, { method: 'DELETE', headers })
     await fetch(extensionUrl, { method: 'DELETE', headers })
+    await fetch(`${postgrestUrl}extensions?name=eq.${encodeURIComponent(secondName)}`, {
+      method: 'DELETE',
+      headers,
+    })
   }
 })
 

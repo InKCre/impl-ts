@@ -10,7 +10,6 @@ import {
 import {
   EXTENSION_MANAGEMENT_CAPABILITY,
   manageExtensionOnPeer,
-  readExtensionPeerStatus,
   type ExtensionManager,
   type RegistryReleaseReader,
 } from '@inkcre/extension-runtime-web'
@@ -36,26 +35,6 @@ export function extensionTarget(
     }
   }
   return { mode: 'desired-state', id }
-}
-
-export async function observeExtensionPeer(
-  target: ExtensionTarget,
-  name: string
-): Promise<{
-  supported_distributions: NativeDistribution[]
-  status: ExtensionRuntimeStatus | null
-}> {
-  if (target.mode === 'current-runtime')
-    return {
-      supported_distributions: ['module_federation'],
-      status: await target.manager.getStatus(name, target.id),
-    }
-  if (target.mode === 'desired-state') return { supported_distributions: [], status: null }
-  const response = await readExtensionPeerStatus(target.id, name)
-  return {
-    supported_distributions: response.supported_distributions,
-    status: response.extensions.find((row) => row.name === name) ?? null,
-  }
 }
 
 export async function setExtensionPeerEnabled(
