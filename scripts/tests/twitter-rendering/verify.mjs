@@ -239,6 +239,7 @@ try {
     reads.filter((url) => url.includes('example.invalid')),
     'Avatars never auto-load'
   ).toEqual([])
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
   // Replace the reader while the graph is still mounted, as an older remote would.
   await page.evaluate(
     async (core) => {
@@ -248,6 +249,10 @@ try {
       const current = Resolver.getClass(type)
       class LegacyPost extends Resolver {
         static type = type
+        static disposed = []
+        async dispose() {
+          LegacyPost.disposed.push(this.block.id)
+        }
         static previewRenderer = current.previewRenderer
         static solvedContentRenderer = current.solvedContentRenderer
         async _getSolvedContent(options) {
@@ -265,6 +270,16 @@ try {
   )
   await expect(preview).toContainText('@legacy')
   await expect(preview).toContainText('1 attachment')
+  await page.locator('#view').selectOption('comparison')
+  await expect(preview).toHaveCount(0)
+  const disposed = await page.evaluate(
+    async (core) => {
+      const { Resolver } = await import(core)
+      return Resolver.getClass('extensions.twitter.tweet.v2').disposed.sort()
+    },
+    '/@fs' + resolve('packages/core/src/index.ts')
+  )
+  expect(disposed).toEqual([100, 104, 105, 109])
   console.log(`Twitter renderer checks passed. Screenshots: ${output}`)
 } catch (error) {
   console.error('Unfinished requests:', [...pendingRequests])
