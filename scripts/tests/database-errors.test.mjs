@@ -118,3 +118,22 @@ for (const failure of ['claim', 'close']) {
     assert.equal(handle.mock.callCount(), failure === 'claim' ? 0 : 1)
   })
 }
+
+void test('a missing Peer cannot be reported as saved or recreated', async (t) => {
+  const peer = Peer.parse({ name: 'test', created_at: new Date(), updated_at: new Date() })
+  const writes = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    writes.push([init.method, JSON.parse(init.body)])
+    return new URL(input).searchParams.has('select')
+      ? Response.json([])
+      : new Response(null, { status: 204 })
+  })
+  await assert.rejects(peer.save(), { status: 404 })
+  await assert.rejects(peer.saveName(), { status: 404 })
+  await assert.rejects(peer.saveConfig({ limit: 3 }), { status: 404 })
+  assert.deepEqual(writes, [
+    ['PATCH', { name: 'test', labels: [], config: {} }],
+    ['PATCH', { name: 'test' }],
+    ['PATCH', { config: { limit: 3 } }],
+  ])
+})

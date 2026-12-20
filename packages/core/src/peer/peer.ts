@@ -51,19 +51,16 @@ export class Peer extends Z.class({
     return PeerCapabilitySnapshotSchema.parse(this.capabilities)
   }
 
-  async save(): Promise<void> {
-    await Peer.dbApi
-      .update({ name: this.name, labels: this.labels, config: this.config })
-      .eq('id', this.id)
-      .throwOnError()
+  save(): Promise<void> {
+    return updatePeer(this.id, { name: this.name, labels: this.labels, config: this.config })
   }
 
-  async saveName(): Promise<void> {
-    await Peer.dbApi.update({ name: this.name }).eq('id', this.id).throwOnError()
+  saveName(): Promise<void> {
+    return updatePeer(this.id, { name: this.name })
   }
 
-  async saveConfig(config = this.config): Promise<void> {
-    await Peer.dbApi.update({ config }).eq('id', this.id).throwOnError()
+  saveConfig(config = this.config): Promise<void> {
+    return updatePeer(this.id, { config })
   }
 
   async deleteIfOffline(): Promise<boolean> {
@@ -81,4 +78,9 @@ export class Peer extends Z.class({
   async delete(): Promise<void> {
     await Peer.dbApi.from().delete().eq('id', this.id).throwOnError()
   }
+}
+
+async function updatePeer(id: PeerRef, changes: Partial<Pick<Peer, 'name' | 'labels' | 'config'>>) {
+  const { data } = await Peer.dbApi.update(changes).eq('id', id).select('id').throwOnError()
+  if (!data.length) throw new APIError('Device not found. Refresh the device list.', 404)
 }

@@ -1454,6 +1454,7 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
   const authorization = `Bearer ${await token()}`
   const wrongAuthorization = `Bearer ${await token('ui-migration-wrong-secret-at-least-32-bytes')}`
   const endpoint = `${postgrestUrl}peers?id=eq.${id}`
+  const writeEndpoint = `${endpoint}&select=id`
   const created = await fetch(`${postgrestUrl}peers`, {
     method: 'POST',
     headers: { Authorization: authorization, 'Content-Type': 'application/json' },
@@ -1523,7 +1524,7 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
       releaseRequest = resolve
     })
     let writes = 0
-    await page.route(endpoint, async (route) => {
+    await page.route(writeEndpoint, async (route) => {
       if (route.request().method() !== 'PATCH') return route.continue()
       writes += 1
       await pending
@@ -1549,7 +1550,7 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await expect(dialog.getByRole('alert')).toBeVisible()
     await expect(editor).toHaveText('{"limit":2}')
     await expect(save).toBeEnabled()
-    await page.unroute(endpoint)
+    await page.unroute(writeEndpoint)
     await save.click()
     await expect(dialog).not.toBeVisible()
 
@@ -1567,14 +1568,27 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     const title = page.locator('.peer-card__title input')
     await title.fill('Renamed device')
     const rename = page.waitForRequest(
-      (request) => request.method() === 'PATCH' && request.url() === endpoint
+      (request) => request.method() === 'PATCH' && request.url() === writeEndpoint
     )
     await title.press('Enter')
     expect((await rename).postDataJSON()).toEqual({ name: 'Renamed device' })
-    await expect(page.getByRole('button', { name: 'Renamed device' })).toBeVisible()
+    const renamed = page.locator('.peer-card', { hasText: 'Renamed device' })
+    await expect(renamed.getByRole('button', { name: 'Renamed device' })).toBeVisible()
+
+    await renamed.getByRole('button', { name: 'Edit Config' }).click()
+    await dialog.getByRole('tab', { name: 'JSON' }).click()
+    await editor.fill('{"limit":3}')
+    const removed = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: { Authorization: authorization },
+    })
+    expect(removed.status).toBe(204)
+    await save.click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(editor).toHaveText('{"limit":3}')
   } finally {
     await page.unroute('**/peers?**')
-    await page.unroute(endpoint)
+    await page.unroute(writeEndpoint)
     const cleanup = await fetch(endpoint, {
       method: 'DELETE',
       headers: { Authorization: authorization },
