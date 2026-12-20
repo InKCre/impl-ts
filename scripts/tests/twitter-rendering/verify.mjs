@@ -239,6 +239,32 @@ try {
     reads.filter((url) => url.includes('example.invalid')),
     'Avatars never auto-load'
   ).toEqual([])
+  // Replace the reader while the graph is still mounted, as an older remote would.
+  await page.evaluate(
+    async (core) => {
+      const { Resolver } = await import(core)
+      const { models } = await import('/fixtures.ts')
+      const type = 'extensions.twitter.tweet.v2'
+      const current = Resolver.getClass(type)
+      class LegacyPost extends Resolver {
+        static type = type
+        static previewRenderer = current.previewRenderer
+        static solvedContentRenderer = current.solvedContentRenderer
+        async _getSolvedContent(options) {
+          if (options.materializeMissing !== false) throw new Error('Expected a read-only preview')
+          return {
+            ...models.get(this.block.id),
+            author: { id: '1', name: 'Legacy', handle: 'legacy' },
+          }
+        }
+      }
+      Resolver.unregister(type, current)
+      Resolver.register(type, LegacyPost)
+    },
+    '/@fs' + resolve('packages/core/src/index.ts')
+  )
+  await expect(preview).toContainText('@legacy')
+  await expect(preview).toContainText('1 attachment')
   console.log(`Twitter renderer checks passed. Screenshots: ${output}`)
 } catch (error) {
   console.error('Unfinished requests:', [...pendingRequests])
