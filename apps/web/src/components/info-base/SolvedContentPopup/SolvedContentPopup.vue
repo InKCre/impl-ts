@@ -12,8 +12,7 @@ import {
   UnknownResolverError,
 } from '@inkcre/core'
 
-import { readerFor } from '../reader'
-import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
+import { readerFor, type ResolvedView } from '../reader'
 import { useInspector, type Inspection } from '../use-inspector'
 
 const props = defineProps<{ block: BlockRef }>()
@@ -21,7 +20,7 @@ const { t } = useI18n()
 const router = getInfoBaseRouter()
 
 const open = ref(true)
-type Reading = Inspection<{ resolver: Resolver; content: unknown }> | { status: 'restoring' }
+type Reading = Inspection<ResolvedView> | { status: 'restoring' }
 const state = shallowRef<Reading>({ status: 'loading' })
 const relatedContent = shallowRef<Relation[]>([])
 const relatedContentFailed = ref(false)
@@ -81,14 +80,19 @@ watch(
     let next: Resolver | undefined
     try {
       next = new reader(block)
-      const solved = await next.getSolvedContent({ refresh, materializeMissing: false })
+      const solvedContent = await next.getSolvedContent({ refresh, materializeMissing: false })
       if (!active) {
         await next.dispose()
         return
       }
       const owner = next
       onCleanup(() => void owner.dispose())
-      state.value = { status: 'success', resolver: owner, content: solved }
+      state.value = {
+        status: 'success',
+        renderer: reader.solvedContentRenderer,
+        resolver: owner,
+        solvedContent,
+      }
       if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) void loadRelatedContent(next)
     } catch (cause) {
       await next?.dispose()
@@ -162,10 +166,11 @@ function onOpenChange(value: boolean): void {
         }}
       </div>
       <template v-else-if="state.status === 'success'">
-        <ContentRenderer
+        <component
+          :is="state.renderer"
           class="solved-content-popup__content"
           :resolver="state.resolver"
-          :solved-content="state.content"
+          :solved-content="state.solvedContent"
         />
         <footer
           v-if="relatedContent.length || relatedContentFailed"

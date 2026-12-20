@@ -308,9 +308,10 @@ blocks.set(
   })
 )
 
-export function resolverFor(id: number): Resolver {
+export function resolverFor(id: number) {
   const block = blocks.get(id)!
-  return new (Resolver.getClass(block.resolver))(block)
+  const reader = Resolver.getClass(block.resolver)
+  return { reader, resolver: new reader(block) }
 }
 export const solvedFor = (id: number) =>
   [112, 113].includes(id) ? JSON.parse(blocks.get(id)!.content) : models.get(id)!

@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { shallowRef, toRaw, watch } from 'vue'
-import type { Block, Resolver, SolvedContentRendererProps } from '@inkcre/core'
+import type { Block, Resolver } from '@inkcre/core'
 import type { LimitFunction } from 'p-limit'
-import ContentRenderer from './ContentRenderer.vue'
-import { readerFor } from './reader'
+import { readerFor, type ResolvedView } from './reader'
 
 const props = defineProps<{ block: Block; limit?: LimitFunction }>()
-const preview = shallowRef<SolvedContentRendererProps | null>()
+const preview = shallowRef<ResolvedView | null>()
 
 watch(
   [() => props.block, () => readerFor(props.block)],
@@ -31,7 +30,7 @@ watch(
         const solvedContent = await (resolver.getPreviewContent?.() ??
           resolver.getSolvedContent({ materializeMissing: false }))
         if (active) {
-          preview.value = { resolver, solvedContent }
+          preview.value = { renderer: reader.previewRenderer, resolver, solvedContent }
           return
         }
       } catch (cause) {
@@ -49,6 +48,11 @@ watch(
 </script>
 
 <template>
-  <ContentRenderer v-if="preview" preview v-bind="preview" />
+  <component
+    v-if="preview"
+    :is="preview.renderer"
+    :resolver="preview.resolver"
+    :solved-content="preview.solvedContent"
+  />
   <slot v-else :loading="preview === undefined" />
 </template>

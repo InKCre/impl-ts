@@ -239,22 +239,27 @@ try {
     reads.filter((url) => url.includes('example.invalid')),
     'Avatars never auto-load'
   ).toEqual([])
-  await page.getByRole('button', { name: 'Close', exact: true }).click()
-  // Replace the reader while the graph is still mounted, as an older remote would.
+  // Switch both mounted views to an older reader with its own renderers.
   await page.evaluate(
     async (core) => {
       const { Resolver } = await import(core)
       const { models } = await import('/fixtures.ts')
       const type = 'extensions.twitter.tweet.v2'
       const current = Resolver.getClass(type)
+      const renderer = (label) => ({
+        props: ['solvedContent'],
+        render() {
+          return `${label} @${this.solvedContent.author.handle}`
+        },
+      })
       class LegacyPost extends Resolver {
         static type = type
         static disposed = []
         async dispose() {
           LegacyPost.disposed.push(this.block.id)
         }
-        static previewRenderer = current.previewRenderer
-        static solvedContentRenderer = current.solvedContentRenderer
+        static previewRenderer = renderer('Preview')
+        static solvedContentRenderer = renderer('Full')
         async _getSolvedContent(options) {
           if (options.materializeMissing !== false) throw new Error('Expected a read-only preview')
           return {
@@ -268,8 +273,9 @@ try {
     },
     '/@fs' + resolve('packages/core/src/index.ts')
   )
-  await expect(preview).toContainText('@legacy')
-  await expect(preview).toContainText('1 attachment')
+  await expect(preview).toContainText('Preview @legacy')
+  await expect(page.locator('.solved-content-popup')).toContainText('Full @legacy')
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
   await page.locator('#view').selectOption('comparison')
   await expect(preview).toHaveCount(0)
   const disposed = await page.evaluate(
@@ -279,7 +285,7 @@ try {
     },
     '/@fs' + resolve('packages/core/src/index.ts')
   )
-  expect(disposed).toEqual([100, 104, 105, 109])
+  expect(disposed).toEqual([100, 104, 105, 105, 109])
   console.log(`Twitter renderer checks passed. Screenshots: ${output}`)
 } catch (error) {
   console.error('Unfinished requests:', [...pendingRequests])
