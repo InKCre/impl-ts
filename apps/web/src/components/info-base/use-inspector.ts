@@ -1,21 +1,21 @@
 import { ref, shallowRef, watch } from 'vue'
 import { Block, Relation } from '@inkcre/core'
 
-export type Inspection<T> =
+export type Inspection<Content> =
   | { status: 'loading' }
   | { status: 'missing' }
-  | { status: 'success'; item: T }
+  | ({ status: 'success' } & Content)
   | { status: 'error'; error: Error }
 
 export function useInspector<T extends Block | Relation>(
   id: () => number,
   model: { find(id: number): Promise<T | null> }
 ) {
-  const state = shallowRef<Inspection<T>>({ status: 'loading' })
+  const state = shallowRef<Inspection<{ item: T; refresh: boolean }>>({ status: 'loading' })
   const retry = ref(0)
   watch(
     [id, retry],
-    async ([key], _, onCleanup) => {
+    async ([key], [previous], onCleanup) => {
       let stale = false
       onCleanup(() => {
         stale = true
@@ -23,7 +23,10 @@ export function useInspector<T extends Block | Relation>(
       state.value = { status: 'loading' }
       try {
         const item = await model.find(key)
-        if (!stale) state.value = item ? { status: 'success', item } : { status: 'missing' }
+        if (!stale)
+          state.value = item
+            ? { status: 'success', item, refresh: key === previous }
+            : { status: 'missing' }
       } catch (cause) {
         if (stale) return
         if (model === Relation) console.error('[InfoBase] Failed to inspect Relation.', cause)

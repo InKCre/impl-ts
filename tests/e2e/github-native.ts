@@ -61,7 +61,7 @@ export function registerGitHubNativeTests(): void {
         jobScans++
     })
     let githubApiCalls = 0
-    const sibling = Promise.withResolvers<void>()
+    let sibling = Promise.withResolvers<void>()
     let siblingPending = false
     let remoteEntryPending = false
     let remoteEntryGate: Promise<void> | undefined
@@ -220,7 +220,25 @@ export function registerGitHubNativeTests(): void {
       const row = card.locator('.extension-card__peer-row').filter({ hasText: 'This browser' })
       await row.getByRole('button', { name: 'Enable', exact: true }).click()
       await expect(row.getByText(`Running ${version}`, { exact: true })).toBeVisible()
-      if (!registryOrigin) holdRemoteEntry()
+      if (!registryOrigin) {
+        holdRemoteEntry()
+        // Add an unrelated selection that stalls until the GitHub view is visible.
+        await page.route(`${postgrestUrl}extensions?*`, async (route) => {
+          const params = new URL(route.request().url()).searchParams
+          if (params.get('name') === 'eq.fixture/slow') {
+            siblingPending = true
+            await sibling.promise
+            await route.fulfill({ headers: cors, json: [] })
+          } else if (params.has('installations')) {
+            const response = await route.fetch()
+            const rows = await response.json()
+            await route.fulfill({
+              response,
+              json: [...rows, { ...rows[0], name: 'fixture/slow' }],
+            })
+          } else await route.continue()
+        })
+      }
       await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
       if (!registryOrigin) {
         await expect.poll(() => remoteEntryPending).toBe(true)
@@ -244,6 +262,10 @@ export function registerGitHubNativeTests(): void {
           .getByRole('button', { name: `Explore entry #${user}`, exact: true })
           .locator('.github-content--compact')
       ).toContainText('Fixture Reader')
+      if (!registryOrigin) {
+        expect(siblingPending).toBe(true)
+        sibling.resolve()
+      }
       for (const [id, title] of [
         [user, 'Fixture Reader'],
         [organization, '@fixture-org'],
@@ -253,22 +275,8 @@ export function registerGitHubNativeTests(): void {
         blockReads.length = 0
         if (!registryOrigin && id === user) {
           holdRemoteEntry()
-          // Add an unrelated selection that stalls until the GitHub view is visible.
-          await page.route(`${postgrestUrl}extensions?*`, async (route) => {
-            const params = new URL(route.request().url()).searchParams
-            if (params.get('name') === 'eq.fixture/slow') {
-              siblingPending = true
-              await sibling.promise
-              await route.fulfill({ headers: cors, json: [] })
-            } else if (params.has('installations')) {
-              const response = await route.fetch()
-              const rows = await response.json()
-              await route.fulfill({
-                response,
-                json: [...rows, { ...rows[0], name: 'fixture/slow' }],
-              })
-            } else await route.continue()
-          })
+          sibling = Promise.withResolvers<void>()
+          siblingPending = false
         }
         await page.goto(`/info-base/list/blocks/${id}/content`, { waitUntil: 'domcontentloaded' })
         if (!registryOrigin && id === user) {

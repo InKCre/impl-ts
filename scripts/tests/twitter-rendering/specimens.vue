@@ -36,9 +36,7 @@ const nodes = ref(
     position: { x: 50 + (index % 2) * 380, y: 40 + Math.floor(index / 2) * 350 },
     data: {
       block: blocks.get(id)!,
-      resolver: markRaw(resolverFor(id)),
-      solvedContent: solvedFor(id),
-      previewStatus: 'success',
+      relations: [],
       focal: false,
       muted: false,
     },

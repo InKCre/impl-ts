@@ -12,9 +12,9 @@ import {
   UnknownResolverError,
 } from '@inkcre/core'
 
-import { extensionHostRestoreState } from '@/core'
+import { readerFor } from '../reader'
 import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
-import type { Inspection } from '../use-inspector'
+import { useInspector, type Inspection } from '../use-inspector'
 
 const props = defineProps<{ block: BlockRef }>()
 const { t } = useI18n()
@@ -25,8 +25,7 @@ type Reading = Inspection<{ resolver: Resolver; content: unknown }> | { status: 
 const state = shallowRef<Reading>({ status: 'loading' })
 const relatedContent = shallowRef<Relation[]>([])
 const relatedContentFailed = ref(false)
-const loaded = shallowRef<{ block: Block; refresh: boolean }>()
-const refreshCount = ref(0)
+const { state: loaded, retry: refreshCount } = useInspector(() => props.block, Block)
 
 async function loadRelatedContent(owner: Resolver): Promise<void> {
   try {
@@ -36,10 +35,10 @@ async function loadRelatedContent(owner: Resolver): Promise<void> {
       contents: ['origin', 'annotation'],
       limit: 20,
     })
-    if (state.value.status === 'success' && state.value.item.resolver === owner)
+    if (state.value.status === 'success' && state.value.resolver === owner)
       relatedContent.value = relations
   } catch {
-    if (state.value.status === 'success' && state.value.item.resolver === owner)
+    if (state.value.status === 'success' && state.value.resolver === owner)
       relatedContentFailed.value = true
   }
 }
@@ -51,44 +50,21 @@ function failed(cause: unknown): void {
   }
 }
 
-// Keep the fetched block while its extension starts or the registration changes.
-watch(
-  [() => props.block, refreshCount],
-  async ([id], [previousId], onCleanup) => {
-    let active = true
-    onCleanup(() => {
-      active = false
-    })
-    loaded.value = undefined
-    state.value = { status: 'loading' }
-    try {
-      const block = await Block.find(id)
-      if (!active) return
-      if (block) loaded.value = { block, refresh: id === previousId }
-      else state.value = { status: 'missing' }
-    } catch (cause) {
-      if (active) failed(cause)
-    }
-  },
-  { immediate: true }
-)
-
 watch(
   () => {
-    const request = loaded.value
-    if (!request) return
-    const reader = Resolver.findClass(request.block.resolver)
-    if (!reader && ['idle', 'restoring'].includes(extensionHostRestoreState.value))
-      return 'restoring'
-    return { ...request, reader }
+    const source = loaded.value
+    return source.status === 'success' ? { ...source, reader: readerFor(source.item) } : source
   },
   async (request, _, onCleanup) => {
-    if (!request) return
-    if (request === 'restoring') {
+    if (request.status !== 'success') {
+      state.value = request
+      return
+    }
+    const { item: block, refresh, reader } = request
+    if (reader === 'restoring') {
       state.value = { status: 'restoring' }
       return
     }
-    const { block, refresh, reader } = request
     if (!reader) {
       failed(new UnknownResolverError(block.resolver))
       return
@@ -112,7 +88,7 @@ watch(
       }
       const owner = next
       onCleanup(() => void owner.dispose())
-      state.value = { status: 'success', item: { resolver: owner, content: solved } }
+      state.value = { status: 'success', resolver: owner, content: solved }
       if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) void loadRelatedContent(next)
     } catch (cause) {
       await next?.dispose()
@@ -188,8 +164,8 @@ function onOpenChange(value: boolean): void {
       <template v-else-if="state.status === 'success'">
         <ContentRenderer
           class="solved-content-popup__content"
-          :resolver="state.item.resolver"
-          :solved-content="state.item.content"
+          :resolver="state.resolver"
+          :solved-content="state.content"
         />
         <footer
           v-if="relatedContent.length || relatedContentFailed"

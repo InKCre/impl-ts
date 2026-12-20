@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import pLimit from 'p-limit'
 import { VueFlow, useNodesInitialized, useVueFlow, type NodeDragEvent } from '@vue-flow/core'
 import { InkButton, InkDropdown, InkForm, InkLoading, InkPlaceholder } from '@inkcre/ui-web'
 import { getInfoBaseRouter } from '@inkcre/core'
@@ -22,6 +23,7 @@ import { useGraphScene, graphChoices, sceneMessages } from './useGraphScene'
 
 const { t } = useI18n()
 const container = ref<HTMLElement | null>(null)
+const limitPreviews = pLimit(4)
 
 const {
   nodes,
@@ -38,12 +40,11 @@ const {
   positionCache,
   draggedNodes,
   currentRoute,
-  sceneKey,
   focalBlock,
   focalRelation,
   sceneDescription,
   applyPresentation,
-  loadScene,
+  refresh,
   focus,
   epoch,
   sceneAddress,
@@ -205,14 +206,6 @@ function onNodeDragStop(event: NodeDragEvent): void {
   routeEdges()
 }
 
-watch(
-  [sceneKey, scale],
-  () => {
-    if (expansionMode.value === 'incremental' && status.value === 'ready') return
-    void loadScene()
-  },
-  { immediate: true }
-)
 watch(direction, applyPresentation)
 watch(layoutAlgorithm, () => {
   layoutMeasuredNodes()
@@ -313,7 +306,7 @@ function closeSidePanel(): void {
           v-if="placeholder.state === 'error'"
           :text="t('infoBase.graph.retry')"
           theme="primary"
-          @click="loadScene()"
+          @click="refresh()"
         />
         <InkButton
           v-else
@@ -341,6 +334,7 @@ function closeSidePanel(): void {
       <template #node-block="nodeProps">
         <BlockNodeComponent
           v-bind="nodeProps"
+          :limit="limitPreviews"
           :selected="nodeProps.data.block.id === selectedBlock"
           :focusing="nodeProps.data.block.id === focusing"
           @focus="focus({ type: 'block', block: $event })"
@@ -383,7 +377,7 @@ function closeSidePanel(): void {
     <BlockInspectorPopup
       v-if="currentRoute?.name === 'block'"
       :block="currentRoute.block"
-      @ruminated="loadScene()"
+      @ruminated="refresh()"
     />
     <RelationInspectorPopup
       v-else-if="currentRoute?.name === 'relation'"

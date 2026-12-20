@@ -1949,9 +1949,17 @@ test('semantic search opens existing content and preserves its mode', async ({ p
   })
   expect(created.status).toBe(201)
   const blocks = await created.json()
+  const restore = Promise.withResolvers<void>()
+  await page.route('**/extensions?**', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('select') === 'name,installations')
+      await restore.promise
+    await route.continue()
+  })
+  let searches = 0
   let fail = false
-  await page.route(`${coreUrl}semantic-retrieval`, (route) =>
-    route.fulfill(
+  await page.route(`${coreUrl}semantic-retrieval`, (route) => {
+    searches++
+    return route.fulfill(
       fail
         ? { status: 503, json: { detail: 'semantic unavailable' } }
         : {
@@ -1966,7 +1974,7 @@ test('semantic search opens existing content and preserves its mode', async ({ p
             },
           }
     )
-  )
+  })
   try {
     await page.goto('/')
     await page.getByRole('searchbox', { name: 'Search the info base' }).fill('remembered meaning')
@@ -1974,9 +1982,11 @@ test('semantic search opens existing content and preserves its mode', async ({ p
     await page.getByRole('option', { name: 'Semantic', exact: true }).click()
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByText(content, { exact: true })).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: new RegExp(`block:${blocks[1].id}`) })
-    ).toBeVisible()
+    const unavailable = page.getByRole('button', { name: new RegExp(`block:${blocks[1].id}`) })
+    await expect(unavailable).toContainText('Loading...')
+    restore.resolve()
+    await expect(unavailable).toContainText('No preview.')
+    expect(searches).toBe(1)
     await page.reload()
     await expect(page.getByRole('combobox', { name: 'Search mode' })).toHaveText('Semantic')
     await page.getByRole('button', { name: new RegExp(`block:${blocks[0].id}`) }).click()
@@ -1993,7 +2003,9 @@ test('semantic search opens existing content and preserves its mode', async ({ p
       page.getByText('The search could not be completed.', { exact: true })
     ).toBeVisible()
     await expect(page.getByRole('searchbox')).toHaveValue('remembered meaning')
+    expect(searches).toBe(3)
   } finally {
+    restore.resolve()
     await fetch(
       `${postgrestUrl}blocks?id=in.(${blocks.map((block: { id: number }) => block.id).join(',')})`,
       { method: 'DELETE', headers }

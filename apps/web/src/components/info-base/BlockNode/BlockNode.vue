@@ -3,9 +3,12 @@ import type { BlockNodeData } from '@/views/info-base/graph/graph-model'
 import { Handle, Position, type NodeProps } from '@vue-flow/core'
 import { InkLoading } from '@inkcre/ui-web'
 import { useI18n } from 'vue-i18n'
-import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
+import type { LimitFunction } from 'p-limit'
+import BlockPreview from '../BlockPreview.vue'
 
-const props = defineProps<NodeProps<BlockNodeData> & { selected?: boolean; focusing?: boolean }>()
+const props = defineProps<
+  NodeProps<BlockNodeData> & { selected?: boolean; focusing?: boolean; limit?: LimitFunction }
+>()
 const emit = defineEmits<{ focus: [block: number]; inspect: [block: number] }>()
 const { t } = useI18n()
 const focus = () => emit('focus', props.data.block.id)
@@ -48,16 +51,17 @@ const focus = () => emit('focus', props.data.block.id)
       @keydown.enter.prevent="focus"
       @keydown.space.prevent="focus"
     >
-      <InkLoading v-if="data.previewStatus === 'loading'" />
-      <ContentRenderer
-        preview
-        v-else-if="data.previewStatus === 'success'"
-        :resolver="data.resolver"
-        :solved-content="data.solvedContent"
-      />
-      <span v-else class="block-node__preview-error">{{
-        t('infoBase.graph.previewUnavailable')
-      }}</span>
+      <BlockPreview
+        v-slot="{ loading }"
+        :block="data.block"
+        :relations="data.relations"
+        :limit="limit"
+      >
+        <InkLoading v-if="loading" />
+        <span v-else class="block-node__preview-error">{{
+          t('infoBase.graph.previewUnavailable')
+        }}</span>
+      </BlockPreview>
     </div>
     <footer>
       <span class="block-node__identity">#{{ data.block.id }}</span>

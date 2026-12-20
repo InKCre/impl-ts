@@ -1,11 +1,8 @@
 import { MarkerType, type Edge, type Node } from '@vue-flow/core'
-import type { Block, Relation, Resolver } from '@inkcre/core'
+import type { Block, Relation } from '@inkcre/core'
 
-export type BlockPreview =
-  | { previewStatus: 'loading' | 'error' }
-  | { previewStatus: 'success'; resolver: Resolver; solvedContent: unknown }
-
-export type BlockNodeData = BlockPreview & {
+export interface BlockNodeData {
+  relations: Relation[]
   block: Block
   focal: boolean
   muted: boolean
@@ -22,14 +19,23 @@ export type BlockNode = Node<BlockNodeData, Record<string, never>, 'block'> & {
 }
 export type RelationEdge = Edge<RelationEdgeData> & { data: RelationEdgeData }
 
-export function blockNode(block: Block, position = { x: 0, y: 0 }): BlockNode {
-  return {
+export function blockNodes(
+  blocks: Block[],
+  relations: Relation[],
+  positions?: Map<string, { x: number; y: number }>
+): BlockNode[] {
+  const incident = new Map<number, Relation[]>(blocks.map((block) => [block.id, []]))
+  for (const relation of relations) {
+    incident.get(relation.from_)?.push(relation)
+    incident.get(relation.to_)?.push(relation)
+  }
+  return blocks.map((block) => ({
     id: String(block.id),
     type: 'block',
-    position,
+    position: positions?.get(String(block.id)) ?? { x: 0, y: 0 },
     draggable: true,
-    data: { block, previewStatus: 'loading', focal: false, muted: false },
-  }
+    data: { block, relations: incident.get(block.id)!, focal: false, muted: false },
+  }))
 }
 
 export function relationEdge(relation: Relation): RelationEdge {

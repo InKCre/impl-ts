@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useQuery } from '@tanstack/vue-query'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import {
@@ -13,24 +14,21 @@ import {
 import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
+  Resolver,
   SemanticRetrievalManager,
-  ResolverCache,
-  type Resolver,
   type SemanticRetrievalResult,
-  LexicalRetrievalManager,
   presentRecallGroups,
-  type CompactLexicalRecallResult,
   type LexicalRecallMatch,
   type RecallGroup,
 } from '@inkcre/core'
 
 import router from '@/router'
-import { extensionHostRestoreState } from '@/core'
+import { useLexicalRecall } from '@/queries/recall'
 import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/BlockInspectorPopup.vue'
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
-import ContentRenderer from '@/components/info-base/ContentRenderer.vue'
+import BlockPreview from '@/components/info-base/BlockPreview.vue'
 import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 
 const { t } = useI18n()
@@ -46,20 +44,6 @@ const modeOptions = computed(() =>
   }))
 )
 type SemanticMatch = SemanticRetrievalResult['matches'][number]
-const semanticMatches = shallowRef<
-  {
-    match: SemanticMatch
-    resolver?: Resolver
-    solvedContent?: unknown
-  }[]
->([])
-const status = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
-const matches = shallowRef<RecallGroup<LexicalRecallMatch>[]>([])
-const error = shallowRef<Error | null>(null)
-const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
-let generation = 0
-let pendingRecall: CompactLexicalRecallResult | undefined
-
 const currentInfoBaseRoute = computed(() => infoBaseRouter.current.value)
 const routeQuery = computed(() => {
   const value = route.query.q
@@ -67,79 +51,59 @@ const routeQuery = computed(() => {
 })
 const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
 
-async function retrieve(query: string, restored?: CompactLexicalRecallResult): Promise<void> {
-  pendingRecall = undefined
-  const current = ++generation
-  matches.value = []
-  semanticMatches.value = []
-  error.value = null
-  if (!query) {
-    status.value = 'idle'
-    return
+const lexical = useLexicalRecall(
+  () => (routeMode.value === 'lexical' ? routeQuery.value : ''),
+  (result) => {
+    // Peer-selected groups keep their owners. Only the displayed targets need readers.
+    if ('groups' in result)
+      for (const { block } of result.groups) Resolver.findClass(block.resolver)
+    return presentRecallGroups(result)
   }
-  status.value = 'loading'
-  try {
-    if (routeMode.value === 'semantic') {
-      const result = await SemanticRetrievalManager.retrieve({ query })
-      if (current !== generation) return
-      semanticMatches.value = result.matches.map((match) => ({ match }))
-      status.value = 'success'
-      await Promise.all(
-        result.matches.map(async (match, index) => {
-          if (match.type !== 'block') return
-          try {
-            const resolver = await ResolverCache.getResolver(match.entity)
-            const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
-            if (current !== generation) return
-            semanticMatches.value = semanticMatches.value.map((item, position) =>
-              position === index ? { match, resolver, solvedContent } : item
-            )
-          } catch (cause) {
-            console.warn('Semantic result preview unavailable', cause)
-          }
-        })
-      )
-      return
-    }
-    const result =
-      restored ?? (await LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 }))
-    if (current !== generation) return
-    if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) pendingRecall = result
-    const presented = await presentRecallGroups(result)
-    if (current !== generation) return
-    matches.value = presented
-    status.value = 'success'
-  } catch (cause) {
-    if (current !== generation) return
-    error.value = cause instanceof Error ? cause : new Error(String(cause))
-    status.value = 'error'
-  }
-}
+)
+const semanticQuery = computed(() => (routeMode.value === 'semantic' ? routeQuery.value : ''))
+const semantic = useQuery({
+  queryKey: ['recall', 'semantic', semanticQuery],
+  enabled: () => !!semanticQuery.value,
+  queryFn: () => SemanticRetrievalManager.retrieve({ query: semanticQuery.value }),
+  shallow: true,
+  gcTime: 0,
+})
+const matches = computed(() =>
+  lexical.state.value.status === 'success' ? lexical.state.value.items : []
+)
+const semanticMatches = computed(() => semantic.data.value?.matches ?? [])
+const status = computed(() => {
+  if (!routeQuery.value) return 'idle'
+  if (routeMode.value === 'lexical') return lexical.state.value.status
+  return semantic.isFetching.value || semantic.isPending.value ? 'loading' : semantic.status.value
+})
+const error = computed(() =>
+  routeMode.value === 'semantic'
+    ? semantic.error.value
+    : lexical.state.value.status === 'error'
+      ? lexical.state.value.error
+      : null
+)
+const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
 
 watch(
   [routeQuery, routeMode],
   ([query, selected]) => {
     input.value = query
     mode.value = selected
-    void retrieve(query)
   },
   { immediate: true }
 )
-onBeforeUnmount(() => {
-  generation++
-})
 
-watch(extensionHostRestoreState, (state) => {
-  if (!['restored', 'failed'].includes(state) || !routeQuery.value) return
-  if (routeMode.value === 'semantic' || pendingRecall)
-    void retrieve(routeQuery.value, pendingRecall)
-})
+function refresh(): void {
+  if (routeQuery.value) void (routeMode.value === 'semantic' ? semantic : lexical).refetch()
+}
 
 function search(): void {
   const query = input.value.trim()
   const selected = mode.value === 'semantic' ? 'semantic' : 'lexical'
   if (query === routeQuery.value && selected === routeMode.value) {
-    void retrieve(query)
+    refresh()
     return
   }
   void router.push({
@@ -167,10 +131,6 @@ function openResult(group: RecallGroup<LexicalRecallMatch>): void {
 
 function formatRank(rank: number): string {
   return rank.toFixed(3).replace(/\.?0+$/, '')
-}
-
-function refresh(): void {
-  void retrieve(routeQuery.value)
 }
 </script>
 
@@ -262,27 +222,19 @@ function refresh(): void {
         </li>
       </ol>
       <ol v-else-if="semanticMatches.length" class="info-base-list-view__matches">
-        <li v-for="item in semanticMatches" :key="`${item.match.type}:${item.match.entity.id}`">
-          <button
-            type="button"
-            class="info-base-list-view__match"
-            @click="openSemantic(item.match)"
-          >
-            <strong>{{ item.match.type }}:{{ item.match.entity.id }}</strong>
-            <ContentRenderer
-              preview
-              v-if="item.resolver"
-              :resolver="item.resolver"
-              :solved-content="item.solvedContent"
-            />
-            <span v-else-if="item.match.type === 'relation'" class="info-base-list-view__excerpt">
-              #{{ item.match.entity.from_ }} → {{ item.match.entity.content.slice(0, 280) }} → #{{
-                item.match.entity.to_
+        <li v-for="match in semanticMatches" :key="`${match.type}:${match.entity.id}`">
+          <button type="button" class="info-base-list-view__match" @click="openSemantic(match)">
+            <strong>{{ match.type }}:{{ match.entity.id }}</strong>
+            <BlockPreview v-if="match.type === 'block'" v-slot="{ loading }" :block="match.entity">
+              <span>{{ t(loading ? 'common.loading' : 'infoBase.list.noPreview') }}</span>
+            </BlockPreview>
+            <span v-else class="info-base-list-view__excerpt">
+              #{{ match.entity.from_ }} → {{ match.entity.content.slice(0, 280) }} → #{{
+                match.entity.to_
               }}
             </span>
-            <span v-else>{{ t('infoBase.list.noPreview') }}</span>
             <span class="info-base-list-view__evidence"
-              >{{ t('infoBase.list.score') }} · {{ formatRank(item.match.score) }}</span
+              >{{ t('infoBase.list.score') }} · {{ formatRank(match.score) }}</span
             >
           </button>
         </li>
