@@ -44,11 +44,14 @@ import {
   OutgoingRelationSchema,
   parseJson,
   type CanonicalEmailAddress,
+  type ComponentRelation,
+  type ParticipantRelation,
   type CanonicalMailFlag,
   type CanonicalMailbox,
   type SolvedMailingList,
   type SolvedBlock,
   type SolvedEmail,
+  type EmailPreview,
   type SolvedMimePart,
 } from './schema'
 
@@ -227,18 +230,68 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     return emailRecallTarget(this.block, match, targets ?? localTargets)
   }
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
+  private async readMessage(options: ProjectionOptions, view: 'preview' | 'text' | 'full') {
     const root = CanonicalEmailSchema.parse(parseJson(await this.getRawContent(options)))
-    const relations = await this.getRelations({ refresh: options.refresh })
-    const blocks = await blocksById(
-      relations.map((r) => (r.from_ === this.block.id ? r.to_ : r.from_))
-    )
+    const relations = await this.getRelations({
+      refresh: options.refresh,
+      includeIn: view === 'full',
+    })
+    const links = relations
+      .map((edge) => {
+        const outgoing = edge.from_ === this.block.id
+        const data = outgoing
+          ? OutgoingRelationSchema.safeParse(parseRelation(edge.content)).data
+          : undefined
+        return { edge, id: outgoing ? edge.to_ : edge.from_, data }
+      })
+      .filter(
+        ({ data }) =>
+          view === 'full' || data?.role === 'body' || (view === 'preview' && data?.role === 'from')
+      )
+    const blocks = await blocksById(links.map(({ id }) => id))
+    const bodies: { block: Block; relation: ComponentRelation }[] = []
+    const addresses: { block: Block; relation: ParticipantRelation }[] = []
+    const details: { edge: Relation; block: Block; data: ComponentRelation | undefined }[] = []
+    for (const { edge, id, data } of links) {
+      const block = blocks.get(id)
+      if (!block) continue
+      if (data?.role === 'body') {
+        if (HTML_BODIES.has(block.resolver) || TEXT_BODIES.has(block.resolver))
+          bodies.push({ block, relation: data })
+      } else if (data && 'order' in data) {
+        if (block.resolver === EmailAddressResolver.type) addresses.push({ block, relation: data })
+      } else details.push({ edge, block, data })
+    }
+
+    addresses.sort((a, b) => a.relation.order - b.relation.order)
+    const selected = view === 'full' ? bodies : readingBodies(bodies)
+    if (view === 'preview') {
+      selected.splice(1)
+      addresses.splice(1)
+    }
+    const message: EmailPreview = { root, bodies: [], participants: [] }
+    for (const { block, relation } of selected) {
+      message.bodies.push({ ...(await solveBlock<string>(block, options)), relation })
+    }
+    for (const { block, relation } of addresses) {
+      message.participants.push({
+        relation,
+        address: await solveBlock<CanonicalEmailAddress>(block, options),
+      })
+    }
+    return { message, details, blocks }
+  }
+
+  override async getPreviewContent(options: ProjectionOptions = {}): Promise<EmailPreview> {
+    return (await this.readMessage(options, 'preview')).message
+  }
+
+  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedEmail> {
+    const { message, details, blocks } = await this.readMessage(options, 'full')
     const result: SolvedEmail = {
-      root,
-      bodies: [],
+      ...message,
       mailingLists: [],
       mimeParts: [],
-      participants: [],
       mailboxes: [],
       flags: [],
       parents: [],
@@ -247,26 +300,13 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
     }
 
     // A partial replay can retain reference:10 and insert reference:2 later.
-    for (const relation of [...relations].sort((a, b) => headerOrder(a) - headerOrder(b))) {
-      const outgoing = relation.from_ === this.block.id
-      const related = blocks.get(outgoing ? relation.to_ : relation.from_)
-      if (!related) continue
-
-      if (outgoing) {
-        const data = OutgoingRelationSchema.safeParse(parseRelation(relation.content)).data
-        if (data?.role === 'body') {
-          if (!HTML_BODIES.has(related.resolver) && !TEXT_BODIES.has(related.resolver)) continue
-          result.bodies.push({ ...(await solveBlock<string>(related, options)), relation: data })
-        } else if (data && 'part_id' in data) {
-          if (related.resolver !== MailMimePartResolver.type) continue
+    details.sort((a, b) => headerOrder(a.edge) - headerOrder(b.edge))
+    for (const { edge: relation, block: related, data } of details) {
+      if (relation.from_ === this.block.id) {
+        if (data && related.resolver === MailMimePartResolver.type) {
           result.mimeParts.push({
             ...(await solveBlock<SolvedMimePart>(related, options)),
             relation: data,
-          })
-        } else if (data && related.resolver === EmailAddressResolver.type) {
-          result.participants.push({
-            relation: data,
-            address: await solveBlock<CanonicalEmailAddress>(related, options),
           })
         } else if (related.resolver === EmailResolver.type) {
           if (relation.content.startsWith('parent:')) result.parents.push(emailRecord(related))
@@ -294,7 +334,6 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       }
     }
 
-    result.participants.sort((a, b) => a.relation.order - b.relation.order)
     const owners = await incoming(
       result.flags.map(({ flag }) => flag.block.id),
       'has'
@@ -338,8 +377,8 @@ export class EmailResolver extends Resolver<string, SolvedEmail> {
       const root = CanonicalEmailSchema.parse(parseJson(await this.getRawContent(options)))
       return root.subject || root.message_id || 'email'
     }
-    const email = await this.getSolvedContent(options)
-    const texts = readingBodies(email.bodies).map((body) =>
+    const { message: email } = await this.readMessage(options, 'text')
+    const texts = email.bodies.map((body) =>
       HTML_BODIES.has(body.block.resolver) ? htmlText(body.solvedContent) : body.solvedContent
     )
     return [email.root.subject, ...texts].filter(Boolean).join('\n\n') || 'email'
@@ -351,8 +390,12 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
   static readonly previewRenderer = markRaw(ContentNewsletterPreview)
   static readonly solvedContentRenderer = markRaw(ContentMailingList)
 
+  override async getPreviewContent(options: ProjectionOptions = {}) {
+    return { root: CanonicalMailingListSchema.parse(parseJson(await this.getRawContent(options))) }
+  }
+
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedMailingList> {
-    const root = CanonicalMailingListSchema.parse(parseJson(await this.getRawContent(options)))
+    const { root } = await this.getPreviewContent(options)
     const response = await Block.dbApi.from().select().eq('resolver', MailingListResolver.type)
     if (response.error) throw response.error
     const publications = response.data
@@ -373,7 +416,7 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const root = CanonicalMailingListSchema.parse(parseJson(await this.getRawContent(options)))
+    const { root } = await this.getPreviewContent(options)
     return [root.name, root.list_id].filter(Boolean).join('\n')
   }
 }
@@ -456,8 +499,12 @@ export class MailMimePartResolver extends Resolver<string, SolvedMimePart> {
   static readonly previewRenderer = markRaw(ContentMimePartPreview)
   static readonly solvedContentRenderer = markRaw(ContentMimePart)
 
+  override async getPreviewContent(options: ProjectionOptions = {}) {
+    return { root: CanonicalMimePartSchema.parse(parseJson(await this.getRawContent(options))) }
+  }
+
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedMimePart> {
-    const root = CanonicalMimePartSchema.parse(parseJson(await this.getRawContent(options)))
+    const { root } = await this.getPreviewContent(options)
     const relations = await this.getRelations({
       refresh: options.refresh,
       includeIn: false,
@@ -482,7 +529,7 @@ export class MailMimePartResolver extends Resolver<string, SolvedMimePart> {
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const { root } = await this.getSolvedContent({ ...options, materializeMissing: false })
+    const { root } = await this.getPreviewContent(options)
     return [root.filename, root.description, root.media_type].filter(Boolean).join('\n')
   }
 }

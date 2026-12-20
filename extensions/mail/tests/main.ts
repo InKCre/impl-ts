@@ -223,7 +223,13 @@ const relations = [
 ].map((value, index) => Relation.parse({ id: index + 1, ...value }))
 
 Block.find = async (id) => blocks.get(id) ?? null
-Block.getMany = async (ids) => [...ids].flatMap((id) => (blocks.has(id) ? [blocks.get(id)!] : []))
+const preview = new URLSearchParams(location.search).get('preview')
+const reads: number[] = []
+Block.getMany = async (ids) => {
+  const keys = [...ids]
+  reads.push(...keys)
+  return keys.flatMap((id) => (blocks.has(id) ? [blocks.get(id)!] : []))
+}
 Block.dbApi.from = (() => ({
   select: () => ({
     eq: async (_column: string, value: string) => ({
@@ -345,7 +351,13 @@ if (recallMode !== null) {
 
 const current = ref<InfoBaseRoute>({
   name: 'solved-content',
-  block: archive !== null ? 1 : new URLSearchParams(location.search).has('legacy') ? 4 : 2,
+  block: preview
+    ? Number(preview)
+    : archive !== null
+      ? 1
+      : new URLSearchParams(location.search).has('legacy')
+        ? 4
+        : 2,
 })
 setInfoBaseRouter({
   current,
@@ -363,7 +375,13 @@ watch(
     if (route.name !== 'solved-content') return
     const target = blocks.get(route.block)!
     const resolver = await ResolverCache.getResolver(target)
-    const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
+    const solvedContent = preview
+      ? await resolver.getPreviewContent!()
+      : await resolver.getSolvedContent({ materializeMissing: false })
+    if (preview) {
+      document.body.dataset.reads = reads.join(',')
+      document.body.dataset.resolvers = String(ResolverCache.size())
+    }
     if (
       embedded &&
       solvedContent &&
@@ -372,11 +390,8 @@ watch(
     ) {
       document.body.dataset.embedded = JSON.stringify(solvedContent.embedded)
     }
-    const renderer = (
-      resolver.constructor as {
-        solvedContentRenderer: Parameters<typeof markRaw>[0]
-      }
-    ).solvedContentRenderer
+    const reader = Resolver.getClass(target.resolver)
+    const renderer = preview ? reader.previewRenderer : reader.solvedContentRenderer
     view.value = h(renderer, { resolver, solvedContent, block: target })
   },
   { immediate: true }

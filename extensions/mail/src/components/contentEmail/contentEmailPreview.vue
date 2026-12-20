@@ -3,10 +3,10 @@ import { computed } from 'vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
 
 import type { EmailResolver } from '../../resolver'
-import type { SolvedEmail } from '../../schema'
+import type { EmailPreview } from '../../schema'
 import { readingBodies, HTML_BODIES, htmlText } from '../../newsletter'
 
-const props = defineProps<SolvedContentRendererProps<SolvedEmail, EmailResolver>>()
+const props = defineProps<SolvedContentRendererProps<EmailPreview, EmailResolver>>()
 const sender = computed(() => {
   const participant = props.solvedContent.participants.find((item) => item.relation.role === 'from')
   return participant?.relation.display_name || participant?.address.solvedContent.address || null

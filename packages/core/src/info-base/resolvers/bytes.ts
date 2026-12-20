@@ -57,6 +57,13 @@ export class ImageResolver extends ByteResolver<ImageMetadata> {
   protected readonly metadata = { format: null, width: null, height: null, frame_count: null }
 }
 
+// Only image and video previews display the bytes. Other cards show the file size.
+abstract class FileSizeResolver<Metadata extends object> extends ByteResolver<Metadata> {
+  override async getPreviewContent(): Promise<Pick<ByteSolvedContent, 'byte_size'>> {
+    return { byte_size: this.block.fileMetadata?.size ?? (await this.getRawContent()).byteLength }
+  }
+}
+
 type AudioMetadata = {
   container: string | null
   codec: string | null
@@ -66,7 +73,7 @@ type AudioMetadata = {
   bitrate_bps: number | null
 }
 export type AudioSolvedContent = ByteSolvedContent & AudioMetadata
-export class AudioResolver extends ByteResolver<AudioMetadata> {
+export class AudioResolver extends FileSizeResolver<AudioMetadata> {
   static override readonly type = 'core.audio.v1'
   protected readonly metadata = {
     container: null,
@@ -107,7 +114,7 @@ type PdfMetadata = {
   author: string | null
 }
 export type PdfSolvedContent = ByteSolvedContent & PdfMetadata
-export class PdfResolver extends ByteResolver<PdfMetadata> {
+export class PdfResolver extends FileSizeResolver<PdfMetadata> {
   static override readonly type = 'core.pdf.v1'
   protected override readonly mediaType = 'application/pdf'
   protected readonly metadata = {
@@ -130,7 +137,7 @@ type EpubMetadata = {
   has_navigation: boolean | null
 }
 export type EpubSolvedContent = ByteSolvedContent & EpubMetadata
-export class EpubResolver extends ByteResolver<EpubMetadata> {
+export class EpubResolver extends FileSizeResolver<EpubMetadata> {
   static override readonly type = 'core.epub.v1'
   protected override readonly mediaType = 'application/epub+zip'
   protected readonly metadata = {
@@ -153,7 +160,7 @@ type ZipMetadata = {
   encrypted_member_count: number | null
 }
 export type ZipSolvedContent = ByteSolvedContent & ZipMetadata
-export class ZipResolver extends ByteResolver<ZipMetadata> {
+export class ZipResolver extends FileSizeResolver<ZipMetadata> {
   static override readonly type = 'core.zip.v1'
   protected override readonly mediaType = 'application/zip'
   protected readonly metadata = {
@@ -166,7 +173,7 @@ export class ZipResolver extends ByteResolver<ZipMetadata> {
 }
 
 export type FileSolvedContent = ByteSolvedContent
-export class FileResolver extends ByteResolver<object> {
+export class FileResolver extends FileSizeResolver<object> {
   static override readonly type = 'core.file.v1'
   protected readonly metadata = {}
 }

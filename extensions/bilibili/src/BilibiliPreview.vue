@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
 import { recordDescription, recordTitle } from './schema.ts'
 import type { SolvedBilibili } from './resolver.ts'
-const props = defineProps<SolvedContentRendererProps<SolvedBilibili>>()
+const props = defineProps<SolvedContentRendererProps<Pick<SolvedBilibili, 'value'>>>()
 const value = computed(() => props.solvedContent.value)
 const description = computed(() => recordDescription(value.value))
 </script>

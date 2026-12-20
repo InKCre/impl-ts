@@ -1,21 +1,16 @@
 <script setup lang="ts">
 import { shallowRef, toRaw, watch } from 'vue'
-import {
-  ResolverCache,
-  type Block,
-  type Relation,
-  type SolvedContentRendererProps,
-} from '@inkcre/core'
+import { ResolverCache, type Block, type SolvedContentRendererProps } from '@inkcre/core'
 import type { LimitFunction } from 'p-limit'
 import ContentRenderer from './ContentRenderer.vue'
 import { readerFor } from './reader'
 
-const props = defineProps<{ block: Block; relations?: Relation[]; limit?: LimitFunction }>()
+const props = defineProps<{ block: Block; limit?: LimitFunction }>()
 const preview = shallowRef<SolvedContentRendererProps | null>()
 
 watch(
-  [() => props.block, () => readerFor(props.block), () => props.relations],
-  async ([block, reader, relations], _, onCleanup) => {
+  [() => props.block, () => readerFor(props.block)],
+  async ([block, reader], _, onCleanup) => {
     preview.value = undefined
     if (reader === 'restoring') return
     if (!reader) {
@@ -30,8 +25,9 @@ watch(
     async function load() {
       if (!active) return
       try {
-        const resolver = await ResolverCache.getResolver(toRaw(block), toRaw(relations))
-        const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
+        const resolver = await ResolverCache.getResolver(toRaw(block))
+        const solvedContent = await (resolver.getPreviewContent?.() ??
+          resolver.getSolvedContent({ materializeMissing: false }))
         if (active) preview.value = { resolver, solvedContent }
       } catch (cause) {
         if (!active) return

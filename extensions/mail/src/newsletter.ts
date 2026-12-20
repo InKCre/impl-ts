@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify'
-import type { SolvedEmail } from './schema'
+import type { EmailPreview } from './schema'
 
 export const NEWSLETTER_HTML = 'extensions.mail.newsletter_html.v1'
 export const NEWSLETTER_TEXT = 'extensions.mail.newsletter_text.v1'
@@ -98,7 +98,9 @@ export function htmlText(source: string, includeLinkTargets = true): string {
   return document.textContent.trim()
 }
 
-export function readingBodies(bodies: SolvedEmail['bodies']): SolvedEmail['bodies'] {
+export function readingBodies<T extends Pick<EmailPreview['bodies'][number], 'block' | 'relation'>>(
+  bodies: T[]
+): T[] {
   if (bodies.length && bodies.every((body) => body.relation.alternative_groups === null)) {
     const body = bodies.find((item) => HTML_BODIES.has(item.block.resolver)) ?? bodies[0]!
     return [body]

@@ -87,15 +87,18 @@ export interface SolvedMimePart {
   content: SolvedBlock | null
 }
 
-export interface SolvedEmail {
+export interface EmailPreview {
   root: CanonicalEmail
   bodies: Array<SolvedBlock<string> & { relation: ComponentRelation }>
-  mailingLists: Array<SolvedBlock<CanonicalMailingList>>
-  mimeParts: Array<SolvedBlock<SolvedMimePart> & { relation: ComponentRelation }>
   participants: Array<{
     relation: ParticipantRelation
     address: SolvedBlock<CanonicalEmailAddress>
   }>
+}
+
+export interface SolvedEmail extends EmailPreview {
+  mailingLists: Array<SolvedBlock<CanonicalMailingList>>
+  mimeParts: Array<SolvedBlock<SolvedMimePart> & { relation: ComponentRelation }>
   mailboxes: Array<{ relation: ContainsRelation; mailbox: SolvedBlock<CanonicalMailbox> }>
   // Legacy tags. A membership with an explicit flags array owns the current snapshot.
   flags: Array<{ flag: SolvedBlock<CanonicalMailFlag>; mailboxId?: number }>

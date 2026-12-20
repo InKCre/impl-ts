@@ -1,5 +1,28 @@
 import { expect, test } from '@playwright/test'
 
+test('previews solve just the first sender and preferred body, never archives or attachments', async ({
+  page,
+}) => {
+  await page.goto('/?preview=2&headers&flags&embedded')
+  const card = page.locator('.email-preview')
+  await expect(card).toContainText('Weekly research')
+  await expect(card).toContainText('2@example.org')
+  await expect(card).toContainText('Two useful articles')
+  await expect(page.locator('body')).toHaveAttribute('data-reads', '70,62,10,13,11,12')
+  await expect(page.locator('body')).toHaveAttribute('data-resolvers', '3')
+
+  for (const [id, label] of [
+    [1, 'Research Weekly'],
+    [77, 'image/png'],
+  ] as const) {
+    await page.goto('/?embedded&preview=' + id)
+    const body = page.locator('body')
+    await expect(body).toContainText(label)
+    await expect(body).toHaveAttribute('data-reads', '')
+    await expect(body).not.toHaveAttribute('data-pages')
+  }
+})
+
 test('reading, original content and publication archive preserve meaningful differences', async ({
   page,
 }) => {

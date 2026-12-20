@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { SolvedContentRendererProps } from '@inkcre/core'
-import { safeWebUrl, type Account, type SolvedGitHub } from '../schema'
+import { safeWebUrl, type Account, type GitHubView } from '../schema'
 import RelatedBlocks from './RelatedBlocks.vue'
 import './content.scss'
-const props = defineProps<
-  SolvedContentRendererProps<SolvedGitHub<Account>> & { compact?: boolean }
->()
+const props = defineProps<GitHubView<Account>>()
 const account = computed(() => props.solvedContent.record)
 const profileUrl = computed(() => safeWebUrl(account.value.url))
 const avatarUrl = computed(() => safeWebUrl(account.value.avatar_url))
@@ -27,6 +24,6 @@ const avatarUrl = computed(() => safeWebUrl(account.value.avatar_url))
     <a v-if="!compact && profileUrl" :href="profileUrl" target="_blank" rel="noopener noreferrer"
       >GitHub profile</a
     >
-    <RelatedBlocks v-if="!compact" :groups="solvedContent.groups" />
+    <RelatedBlocks v-if="!props.compact" :groups="props.solvedContent.groups" />
   </article>
 </template>

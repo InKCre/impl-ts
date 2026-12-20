@@ -10,6 +10,7 @@ import {
   type RelatedRecord,
   type RelatedGroup,
   type SolvedGitHub,
+  type GitHubPreview,
 } from './schema'
 import ContentAccount from './components/ContentAccount.vue'
 import ContentAccountPreview from './components/ContentAccountPreview.vue'
@@ -19,16 +20,13 @@ import ContentList from './components/ContentList.vue'
 import ContentListPreview from './components/ContentListPreview.vue'
 
 function relatedRecord(block: Block): RelatedRecord | null {
-  if (![AccountResolver.type, RepositoryResolver.type, ListResolver.type].includes(block.resolver))
-    return null
-  const content: unknown = JSON.parse(block.content)
   switch (block.resolver) {
     case AccountResolver.type:
-      return { type: 'account', content: AccountSchema.parse(content) }
+      return { type: 'account', content: AccountSchema.parse(JSON.parse(block.content)) }
     case RepositoryResolver.type:
-      return { type: 'repository', content: RepositorySchema.parse(content) }
+      return { type: 'repository', content: RepositorySchema.parse(JSON.parse(block.content)) }
     case ListResolver.type:
-      return { type: 'list', content: ListSchema.parse(content) }
+      return { type: 'list', content: ListSchema.parse(JSON.parse(block.content)) }
     default:
       return null
   }
@@ -87,39 +85,45 @@ async function relatedGroups(
   }))
 }
 
-export class AccountResolver extends Resolver<string, SolvedGitHub<Account>> {
+abstract class GitHubResolver<T> extends Resolver<string, SolvedGitHub<T>> {
+  protected abstract readonly schema: { parse(value: unknown): T }
+  protected abstract readonly relationships: Relationship[]
+
+  override async getPreviewContent(options: ProjectionOptions = {}): Promise<GitHubPreview<T>> {
+    return { record: this.schema.parse(JSON.parse(await this.getRawContent(options))) }
+  }
+
+  protected override async _getSolvedContent(options: ProjectionOptions): Promise<SolvedGitHub<T>> {
+    const { record } = await this.getPreviewContent(options)
+    return { record, groups: await relatedGroups(this, this.relationships) }
+  }
+}
+
+export class AccountResolver extends GitHubResolver<Account> {
   static readonly type = 'extensions.github.account.v1'
   static readonly previewRenderer = markRaw(ContentAccountPreview)
   static readonly solvedContentRenderer = markRaw(ContentAccount)
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedGitHub<Account>> {
-    return {
-      record: AccountSchema.parse(JSON.parse(await this.getRawContent(options))),
-      groups: await relatedGroups(this, [
-        { title: 'Starred repositories', role: 'stars', type: 'repository' },
-        { title: 'Owned repositories', role: 'owns', type: 'repository' },
-        { title: 'Lists', role: 'owns', type: 'list' },
-      ]),
-    }
-  }
+  protected readonly schema = AccountSchema
+  protected readonly relationships: Relationship[] = [
+    { title: 'Starred repositories', role: 'stars', type: 'repository' },
+    { title: 'Owned repositories', role: 'owns', type: 'repository' },
+    { title: 'Lists', role: 'owns', type: 'list' },
+  ]
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const account = AccountSchema.parse(JSON.parse(await this.getRawContent(options)))
+    const { record: account } = await this.getPreviewContent(options)
     return account.name ? `${account.name} (@${account.login})` : `@${account.login}`
   }
 }
-export class RepositoryResolver extends Resolver<string, SolvedGitHub<Repository>> {
+export class RepositoryResolver extends GitHubResolver<Repository> {
   static readonly type = 'extensions.github.repository.v1'
   static readonly previewRenderer = markRaw(ContentRepositoryPreview)
   static readonly solvedContentRenderer = markRaw(ContentRepository)
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedGitHub<Repository>> {
-    return {
-      record: RepositorySchema.parse(JSON.parse(await this.getRawContent(options))),
-      groups: await relatedGroups(this, [
-        { title: 'Owner', role: 'owns', incoming: true, type: 'account' },
-      ]),
-    }
-  }
+  protected readonly schema = RepositorySchema
+  protected readonly relationships: Relationship[] = [
+    { title: 'Owner', role: 'owns', incoming: true, type: 'account' },
+  ]
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const repository = RepositorySchema.parse(JSON.parse(await this.getRawContent(options)))
+    const { record: repository } = await this.getPreviewContent(options)
     return [
       repository.name_with_owner,
       repository.description,
@@ -130,21 +134,17 @@ export class RepositoryResolver extends Resolver<string, SolvedGitHub<Repository
       .join('\n')
   }
 }
-export class ListResolver extends Resolver<string, SolvedGitHub<GitHubList>> {
+export class ListResolver extends GitHubResolver<GitHubList> {
   static readonly type = 'extensions.github.list.v1'
   static readonly previewRenderer = markRaw(ContentListPreview)
   static readonly solvedContentRenderer = markRaw(ContentList)
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedGitHub<GitHubList>> {
-    return {
-      record: ListSchema.parse(JSON.parse(await this.getRawContent(options))),
-      groups: await relatedGroups(this, [
-        { title: 'Owner', role: 'owns', incoming: true, type: 'account' },
-        { title: 'Repositories', role: 'contains', type: 'repository' },
-      ]),
-    }
-  }
+  protected readonly schema = ListSchema
+  protected readonly relationships: Relationship[] = [
+    { title: 'Owner', role: 'owns', incoming: true, type: 'account' },
+    { title: 'Repositories', role: 'contains', type: 'repository' },
+  ]
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const list = ListSchema.parse(JSON.parse(await this.getRawContent(options)))
+    const { record: list } = await this.getPreviewContent(options)
     return [list.name, list.description].filter(Boolean).join('\n')
   }
 }

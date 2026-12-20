@@ -48,6 +48,7 @@ export function registerGitHubNativeTests(): void {
     }
     const cors = { 'Access-Control-Allow-Origin': '*' }
     const blockReads: string[] = []
+    let relationReads = 0
     let leaseRenewals = 0
     let jobScans = 0
     page.on('request', (request) => {
@@ -56,6 +57,7 @@ export function registerGitHubNativeTests(): void {
         const filter = url.searchParams.get('id')
         if (filter) blockReads.push(filter)
       }
+      if (url.pathname.endsWith('/relations') && request.method() === 'GET') relationReads++
       if (url.pathname.endsWith('/rpc/renew_peer_lease')) leaseRenewals++
       if (url.pathname.endsWith('/jobs') && url.searchParams.get('status') === 'eq.pending')
         jobScans++
@@ -239,6 +241,7 @@ export function registerGitHubNativeTests(): void {
           } else await route.continue()
         })
       }
+      relationReads = 0
       blockReads.length = 0
       await page.goto(`/info-base/graph?focal_block=${list}`, { waitUntil: 'domcontentloaded' })
       if (!registryOrigin) {
@@ -263,8 +266,10 @@ export function registerGitHubNativeTests(): void {
           .getByRole('button', { name: `Explore entry #${user}`, exact: true })
           .locator('.github-content--compact')
       ).toContainText('Fixture Reader')
-      expect(blockReads).not.toContain(`eq.${list}`)
-      expect(blockReads.filter((filter) => filter.startsWith(`in.(${list},`))).toHaveLength(1)
+      // Only the graph neighborhood should load. No preview expands its own neighbors.
+      expect(relationReads).toBe(1)
+      expect(blockReads).toHaveLength(1)
+      expect(blockReads[0]).toContain(`in.(${list},`)
       if (!registryOrigin) {
         expect(siblingPending).toBe(true)
         sibling.resolve()

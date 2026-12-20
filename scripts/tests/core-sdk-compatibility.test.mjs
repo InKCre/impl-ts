@@ -207,8 +207,28 @@ void test('optional recall APIs preserve an ordinary resolver and its original m
   assert.equal(group.matches[0], match)
 })
 
-void test('refresh replaces a PDF object URL and disposal releases the last one', async () => {
+void test('file previews use stored sizes including zero, without reading storage', async (t) => {
+  const block = Block.parse({
+    id: 42,
+    storage: -4,
+    resolver: PdfResolver.type,
+    content: encodeBlockFileContent('ptr', { size: 0 }),
+  })
+  const read = t.mock.method(block, 'getHydratedContent', async () => new Uint8Array())
+  const pdf = new PdfResolver(block)
+  assert.deepEqual(await pdf.getPreviewContent(), { byte_size: 0 })
+  assert.equal(read.mock.callCount(), 0)
+  assert.equal(pdf.solvedContentState.value.status, 'idle')
+  await pdf.getSolvedContent()
+  assert.equal(read.mock.callCount(), 1)
+  await pdf.dispose()
+})
+
+void test('a legacy PDF preview measures bytes without allocating an object URL', async (t) => {
+  const create = t.mock.method(URL, 'createObjectURL')
   const pdf = new PdfResolver({ getHydratedContent: async () => Uint8Array.of(37, 80, 68, 70) })
+  assert.deepEqual(await pdf.getPreviewContent(), { byte_size: 4 })
+  assert.equal(create.mock.callCount(), 0)
   const first = await pdf.getSolvedContent()
   assert.equal(resolveObjectURL(first.objectUrl).type, 'application/pdf')
   assert.equal(await pdf.getSolvedContent(), first)

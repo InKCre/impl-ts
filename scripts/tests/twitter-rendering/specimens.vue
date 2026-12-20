@@ -36,7 +36,6 @@ const nodes = ref(
     position: { x: 50 + (index % 2) * 380, y: 40 + Math.floor(index / 2) * 350 },
     data: {
       block: blocks.get(id)!,
-      relations: [],
       focal: false,
       muted: false,
     },

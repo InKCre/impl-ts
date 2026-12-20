@@ -37,10 +37,13 @@ type ArchiveReference = {
   record: UserRecord | PostRecord | MediaRecord | null
 }
 
-export type ArchivePostContentModel = {
+export interface ArchivePostPreviewModel {
   post: PostRecord
-  references: ArchiveReference[]
+  references: Omit<ArchiveReference, 'record'>[]
   author: UserRecord | null
+}
+export interface ArchivePostContentModel extends ArchivePostPreviewModel {
+  references: ArchiveReference[]
 }
 
 export type ArchiveMediaContentModel = {
@@ -74,27 +77,28 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
   static readonly previewRenderer = markRaw(ArchivePostPreview)
   static readonly solvedContentRenderer = markRaw(ArchivePostContent)
 
-  protected async _getSolvedContent(options: ProjectionOptions): Promise<ArchivePostContentModel> {
+  private async readPost(options: ProjectionOptions, view: 'preview' | 'full') {
     const post = PostRecordSchema.parse(JSON.parse(await this.getRawContent(options)))
-    const relations = await this.getRelations({
-      includeOut: true,
-      includeIn: false,
-      refresh: options.refresh,
-    })
+    const authorId = 'authorId' in post ? post.authorId : null
+    const relations = await this.getRelations({ includeIn: false, refresh: options.refresh })
     const references = relations.flatMap(({ content, to_ }) => {
       const reference = parseStored(content, PostReferenceSchema)
       return reference ? [{ blockId: to_, reference }] : []
     })
-    const blocks = await Block.getMany(references.map((ref) => ref.blockId))
+    const targets =
+      view === 'full'
+        ? references
+        : references.filter(({ reference }) => reference.type === 'author' && authorId !== null)
+    const blocks = await Block.getMany(targets.map((ref) => ref.blockId))
     const byId = new Map(blocks.map((block) => [block.id, block]))
     const resolved: ArchiveReference[] = []
     let author: UserRecord | null = null
-    for (const { blockId, reference } of references) {
+    for (const { blockId, reference } of targets) {
       const block = byId.get(blockId)
       if (reference.type === 'author') {
-        if (!('authorId' in post) || block?.resolver !== ArchiveUserResolver.type) continue
+        if (block?.resolver !== ArchiveUserResolver.type) continue
         const record = parseStored(block.content, UserRecordSchema)
-        if (record?.id !== post.authorId) continue
+        if (record?.id !== authorId) continue
         author ??= record
         resolved.push({ blockId, reference, record })
       } else {
@@ -107,9 +111,22 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
     }
     return {
       post,
-      references: resolved,
-      author: author ?? ('authorId' in post ? { id: post.authorId } : null),
+      references,
+      resolved,
+      author: author ?? (authorId ? { id: authorId } : null),
     }
+  }
+
+  override async getPreviewContent(
+    options: ProjectionOptions = {}
+  ): Promise<ArchivePostPreviewModel> {
+    const { post, author, references } = await this.readPost(options, 'preview')
+    return { post, author, references }
+  }
+
+  protected async _getSolvedContent(options: ProjectionOptions): Promise<ArchivePostContentModel> {
+    const { post, author, resolved } = await this.readPost(options, 'full')
+    return { post, author, references: resolved }
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string | null> {
@@ -119,7 +136,7 @@ export class ArchivePostResolver extends Resolver<string, ArchivePostContentMode
       if ('authorId' in post) identity.push(`author: ${post.authorId}`, postIndexText(post))
       return identity.filter(Boolean).join('\n')
     }
-    const content = await this.getSolvedContent(options)
+    const content = await this.getPreviewContent(options)
     if (!('authorId' in content.post)) return null
     const author =
       content.author && 'handle' in content.author

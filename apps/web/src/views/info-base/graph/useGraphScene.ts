@@ -152,7 +152,7 @@ export function useGraphScene(layout: Layout) {
   function setGraph(graph: GraphModel): void {
     const current = epoch.value
     focusing.value = null
-    nodes.value = blockNodes(graph.blocks, graph.relations, positionCache)
+    nodes.value = blockNodes(graph.blocks, positionCache)
     edges.value = graph.relations.map(relationEdge)
     applyPresentation()
     setTimeout(() => {
@@ -171,7 +171,7 @@ export function useGraphScene(layout: Layout) {
     if (blocks.length || relations.length) {
       const block = focus ?? focalBlock.value
       const relation = target.type === 'relation' ? target.relation : focalRelation.value
-      nodes.value = [...nodes.value, ...blockNodes(blocks, graph.relations)].map((node) => ({
+      nodes.value = [...nodes.value, ...blockNodes(blocks)].map((node) => ({
         ...node,
         data: { ...node.data, focal: node.data.block.id === block },
       }))

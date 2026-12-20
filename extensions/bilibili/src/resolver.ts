@@ -21,17 +21,19 @@ export abstract class BilibiliResolver extends Resolver<string, SolvedBilibili> 
   static readonly previewRenderer = markRaw(BilibiliPreview)
   static readonly solvedContentRenderer = markRaw(BilibiliContent)
 
-  private async readValue(options: ProjectionOptions = {}) {
-    return parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options)))
+  override async getPreviewContent(options: ProjectionOptions = {}) {
+    return {
+      value: parseRecord(this.block.resolver, JSON.parse(await this.getRawContent(options))),
+    }
   }
 
   async readGroup(role: RelatedGroup['role'], offset = 0): Promise<RelatedGroup> {
-    const value = await this.readValue()
+    const { value } = await this.getPreviewContent()
     return readRelated(this.block.id, value.kind, role, offset)
   }
 
   protected async _getSolvedContent(options: ProjectionOptions): Promise<SolvedBilibili> {
-    const value = await this.readValue(options)
+    const { value } = await this.getPreviewContent(options)
     return {
       value,
       groups: await Promise.all(
@@ -41,7 +43,7 @@ export abstract class BilibiliResolver extends Resolver<string, SolvedBilibili> 
   }
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
-    const value = await this.readValue(options)
+    const { value } = await this.getPreviewContent(options)
     return [recordTitle(value), recordDescription(value)].filter(Boolean).join('\n')
   }
 }

@@ -51,12 +51,7 @@ const focus = () => emit('focus', props.data.block.id)
       @keydown.enter.prevent="focus"
       @keydown.space.prevent="focus"
     >
-      <BlockPreview
-        v-slot="{ loading }"
-        :block="data.block"
-        :relations="data.relations"
-        :limit="limit"
-      >
+      <BlockPreview v-slot="{ loading }" :block="data.block" :limit="limit">
         <InkLoading v-if="loading" />
         <span v-else class="block-node__preview-error">{{
           t('infoBase.graph.previewUnavailable')

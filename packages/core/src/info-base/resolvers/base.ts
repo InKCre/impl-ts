@@ -165,6 +165,11 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     return this.block.getHydratedContent(options) as Promise<RawContentT>
   }
 
+  /** Optional, read-only input for previewRenderer. Hosts without this hook pass full content.
+   * Keep preview data out of the solved-content cache and accept both shapes when rendering.
+   */
+  getPreviewContent?(): Promise<unknown>
+
   async getSolvedContent(options: ProjectionOptions = {}): Promise<SolvedContentT> {
     if (this._hasSolvedContent && !options.refresh) {
       return this._solvedContent

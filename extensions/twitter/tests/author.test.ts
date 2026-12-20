@@ -89,12 +89,36 @@ void test('bookmark imports reuse current posts, link only known authors and kee
   relations.push(edge)
   await importBookmarkBatch(batch)
   assert.equal(writes.length, 3)
-  const reader = new ArchivePostResolver(block, [edge])
+  const reader = new ArchivePostResolver(block, [
+    edge,
+    {
+      from_: block.id,
+      to_: 4,
+      content: JSON.stringify({
+        schema: 'extensions.twitter.reference.v1',
+        type: 'media',
+        position: 0,
+      }),
+    },
+    {
+      from_: block.id,
+      to_: 5,
+      content: JSON.stringify({ schema: 'extensions.twitter.reference.v1', type: 'quote' }),
+    },
+  ])
   const lookup = t.mock.method(Block, 'getMany', async () => [author])
   const expected = `https://x.com/i/status/${post.id}\n${post.id}\nauthor: 17\nhello`
   assert.equal(await reader.getText({ context: 'lexical' }), expected)
   assert.equal(lookup.mock.callCount(), 0)
   assert.equal(await reader.getText(), 'Selected @saved\nhello')
   assert.equal(await reader.getText({ context: 'lexical' }), expected)
-  assert.equal(lookup.mock.callCount(), 1)
+  const preview = await reader.getPreviewContent()
+  assert.deepEqual(preview.author, user)
+  assert.equal(preview.references.filter(({ reference }) => reference.type === 'media').length, 1)
+  assert.equal(reader.solvedContentState.value.status, 'idle')
+  await reader.getSolvedContent()
+  assert.deepEqual(
+    lookup.mock.calls.map((call) => call.arguments[0]),
+    [[2], [2], [2, 4, 5]]
+  )
 })

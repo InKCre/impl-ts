@@ -2,6 +2,7 @@ import { Block, Relation, Resolver, Storage } from '@inkcre/core'
 import {
   ArchiveMediaResolver,
   ArchivePostResolver,
+  ArchiveUserResolver,
   type ArchivePostContentModel,
 } from '../../../extensions/twitter/src/resolver'
 import type { Media, Post, User } from '../../../extensions/twitter/src/schema'
@@ -232,17 +233,35 @@ blocks.set(
 )
 models.set(121, { post: { id: '1848392839000000020' }, author: null, references: [] })
 
-class SpecimenPostResolver extends ArchivePostResolver {
-  protected async _getSolvedContent(): Promise<ArchivePostContentModel> {
-    return models.get(this.block.id)!
-  }
-}
-Resolver.register(ArchivePostResolver.type, SpecimenPostResolver)
+blocks.set(
+  122,
+  Block.parse({
+    id: 122,
+    storage: null,
+    resolver: ArchiveUserResolver.type,
+    content: JSON.stringify(author),
+  })
+)
+Resolver.register(ArchivePostResolver.type, ArchivePostResolver)
 Resolver.register(ArchiveMediaResolver.type, ArchiveMediaResolver)
 Block.find = async (id) => blocks.get(id) ?? null
 Block.getMany = async (ids) => [...ids].map((id) => blocks.get(id)).filter((block) => !!block)
-Relation.getByBlock = async (id) =>
-  id === 113 ? [Relation.parse({ id: 1, from_: 113, to_: 114, content: 'content' })] : []
+Relation.getByBlock = async (id) => {
+  if (id === 113) return [Relation.parse({ id: 1, from_: 113, to_: 114, content: 'content' })]
+  const model = models.get(id)
+  if (!model?.author) return []
+  return [
+    { blockId: 122, reference: { schema: 'extensions.twitter.reference.v1', type: 'author' } },
+    ...model.references,
+  ].map(({ blockId, reference }, index) =>
+    Relation.parse({
+      id: index + 1,
+      from_: id,
+      to_: blockId,
+      content: JSON.stringify(reference),
+    })
+  )
+}
 Storage.get = async <RawContentT = unknown>(id: number) => {
   if (id !== 8) throw new Error(`Unexpected specimen storage ${id}`)
   const Handler = Storage.getHandler('webdav')!
