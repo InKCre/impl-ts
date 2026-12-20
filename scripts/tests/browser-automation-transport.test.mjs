@@ -2,11 +2,20 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
+import { BrowserTargetSchema } from '../../packages/core/src/browser-automation/protocol.ts'
 
 const require = createRequire(new URL('../../packages/core/package.json', import.meta.url))
 const { ExtensionTransport } = await import(
   pathToFileURL(require.resolve('puppeteer-core/internal/cdp/ExtensionTransport.js')).href
 )
+
+void test('background is a distinct target and cannot fall through to an ordinary new tab', () => {
+  assert.deepEqual(BrowserTargetSchema.parse({ kind: 'new-background' }), {
+    kind: 'new-background',
+  })
+  assert.deepEqual(BrowserTargetSchema.parse({ kind: 'new' }), { kind: 'new' })
+  assert.equal(BrowserTargetSchema.safeParse({ kind: 'new-background-tab' }).success, false)
+})
 
 void test('ExtensionTransport close awaits native detach and removes its event listener', async () => {
   const original = globalThis.chrome

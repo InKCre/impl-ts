@@ -2,7 +2,8 @@ import { Block, Relation, Source } from '@inkcre/core'
 import { NativeIdSchema, resolverTypes, type Membership } from './schema.ts'
 import { knownFields, type GraphRecord, type SourceGraphBatch } from './graph.ts'
 import { favoriteSchema, favorites, links, rows, type Favorite } from './queries.ts'
-import type { Progress } from './progress.ts'
+import type { Progress, SubtitleProgress } from './progress.ts'
+import type { SubtitleOriginal } from './subtitles.ts'
 
 type StoredBlock = Pick<Block, 'id' | 'content' | 'resolver' | 'storage'>
 
@@ -162,7 +163,35 @@ export class BilibiliRepository {
     })
   }
 
-  async reconcilePage(source: Source, graph: SourceGraphBatch, progress: Progress): Promise<void> {
+  private async saveSubtitle(video: number, original: SubtitleOriginal) {
+    const existing = await Block.dbApi
+      .from()
+      .select('id')
+      .eq('resolver', 'core.text.v1')
+      .is('storage', null)
+      .like('content', original.identity + '\n%')
+      .order('id', { ascending: true })
+      .limit(1)
+      .throwOnError()
+    const block =
+      existing.data?.[0] ??
+      (
+        await Block.dbApi
+          .insert({ resolver: 'core.text.v1', storage: null, content: original.content })
+          .select('id')
+          .single()
+          .throwOnError()
+      ).data
+    await this.link(video, block.id, 'subtitle')
+  }
+
+  async reconcilePage(
+    source: Source,
+    graph: SourceGraphBatch,
+    progress: Progress,
+    subtitles: SubtitleOriginal[] = [],
+    subtitleProgress?: SubtitleProgress
+  ): Promise<void> {
     await this.load(graph.records)
     const ids = new Map<string, number>()
     const videos: number[] = []
@@ -194,7 +223,16 @@ export class BilibiliRepository {
     if (!root) throw new Error('本页缺少已确认的 B 站账号。')
     const anchor = await this.anchor(source)
     await this.link(anchor.id, root, 'collects')
-    const state = { ...source.state, bilibili: progress }
+    for (const original of subtitles) {
+      const video = ids.get(`video:${original.aid}`)
+      if (!video) throw new Error('字幕找不到本页对应的视频。')
+      await this.saveSubtitle(video, original)
+    }
+    const state = {
+      ...source.state,
+      bilibili: progress,
+      ...(subtitleProgress && { bilibili_subtitles: { ...subtitleProgress } }),
+    }
     await Source.dbApi
       .update({ block: anchor.id, state })
       .eq('id', source.id)

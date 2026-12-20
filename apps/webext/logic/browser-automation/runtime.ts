@@ -5,7 +5,7 @@ import {
   BROWSER_AUTOMATION_PORT,
   BROWSER_AUTOMATION_PROTOCOL,
   BrowserBridgeRequestSchema,
-  BrowserTabRefSchema,
+  BrowserTargetSchema,
   type BrowserBridgeRequest,
   type BrowserProviderBinding,
   type BrowserTabRef,
@@ -196,16 +196,14 @@ async function dispatch(
     const parameters = z
       .object({
         session: z.uuid(),
-        target: z.discriminatedUnion('kind', [
-          z.object({ kind: z.literal('new') }),
-          z.object({ kind: z.literal('existing'), tab: BrowserTabRefSchema }),
-        ]),
+        target: BrowserTargetSchema,
       })
       .parse(request.parameters)
     if (sessions.has(parameters.session)) throw new Error('浏览器会话身份已被使用。')
-    const created = parameters.target.kind === 'new'
-    if (parameters.target.kind === 'existing') {
-      const ref = parameters.target.tab
+    const target = parameters.target
+    const created = target.kind !== 'existing'
+    if (target.kind === 'existing') {
+      const ref = target.tab
       if (
         ref.provider !== binding.provider ||
         ref.instance !== binding.instance ||
@@ -230,14 +228,13 @@ async function dispatch(
     let tab: Browser.tabs.Tab | undefined
     let transport: ExtensionTransport | undefined
     try {
-      tab = created
-        ? await browser.tabs.create({ url: 'about:blank', active: true })
-        : await browser.tabs.update(
-            parameters.target.kind === 'existing' ? parameters.target.tab.tabId : -1,
-            { active: true }
-          )
+      tab =
+        target.kind === 'existing'
+          ? await browser.tabs.update(target.tab.tabId, { active: true })
+          : await browser.tabs.create({ url: 'about:blank', active: target.kind === 'new' })
       if (!tab || tab.id === undefined) throw new Error('无法取得浏览器标签页。')
       occupiedTabs.add(tab.id)
+      if (target.kind === 'new-background') await browser.tabs.update(tab.id, { muted: true })
       transport = await ExtensionTransport.connectTab(tab.id)
       const session: Session = {
         id: parameters.session,
