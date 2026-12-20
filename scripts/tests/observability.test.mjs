@@ -404,7 +404,7 @@ void test(
 )
 
 void test('Job lifecycle and terminal severities are recorded without optional OTEL or raw content', async () => {
-  const { JobManager, configStore, flushTelemetry } =
+  const { Job, JobManager, configStore, flushTelemetry } =
     await import('../../packages/core/dist/index.js')
   const originalFetch = globalThis.fetch
   const priorMeta = { ...configStore.metaConfig }
@@ -448,7 +448,7 @@ void test('Job lifecycle and terminal severities are recorded without optional O
   })
   await new Promise((resolve) => queueMicrotask(resolve))
   JobManager.registerHandler('test.observation', {
-    parameters: { parse: (value) => value },
+    parameters: Job.shape.parameters,
     canHandle: () => true,
     handle: async (job, _parameters, signal) => {
       job.state = { count: 11 }

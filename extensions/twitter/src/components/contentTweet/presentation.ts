@@ -10,10 +10,6 @@ export function visibleText(value: RichText | undefined): string {
   return value.visible ? [...value.text].slice(...value.visible).join('') : value.text
 }
 
-export function legacyText(text: string): string {
-  return text.replace(/\[(?:photo|video|link)\]/g, '').trim()
-}
-
 export function postDate(value: string, compact = false): string {
   const date = new Date(value)
   if (!Number.isFinite(date.getTime())) return value

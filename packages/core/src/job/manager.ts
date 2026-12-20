@@ -7,7 +7,7 @@ import {
   ROOT_CONTEXT,
   type Context,
 } from '../obsrv/telemetry'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { configStore } from '../config'
 import { Job, JobStatus, JobType, type JobRef, type JobTypeRef } from './job'
 
@@ -19,13 +19,29 @@ export interface JobHandler<Parameters extends z.ZodType = z.ZodType> {
 
 export class DuplicateJobHandlerError extends Error {}
 
+type Admission =
+  | { kind: 'cancelled' }
+  | { kind: 'invalid'; error: z.ZodError }
+  | { kind: 'ready'; handler: JobHandler; parameters: unknown }
+
+function finalStatus(signal: AbortSignal, status: 'finished' | 'failed') {
+  if (!signal.aborted) return status
+  return signal.reason === JobStatus.TIMED_OUT ? JobStatus.TIMED_OUT : JobStatus.ABORTED
+}
+
+const outcomes = {
+  [JobStatus.FINISHED]: 'success',
+  [JobStatus.ABORTED]: 'cancelled',
+  [JobStatus.TIMED_OUT]: 'timeout',
+  [JobStatus.FAILED]: 'error',
+  [JobStatus.PENDING]: 'error',
+  [JobStatus.RUNNING]: 'error',
+} as const
+
 export class JobManager {
   private static handlers = new Map<JobTypeRef, JobHandler>()
   private static admissions = new Map<JobRef, Promise<boolean>>()
-  private static active = new Map<
-    JobRef,
-    { controller: AbortController; completion: Promise<void> }
-  >()
+  private static active = new Map<JobRef, AbortController>()
   private static worker: ReturnType<typeof setInterval> | null = null
   private static abortWatcher: ReturnType<typeof setInterval> | null = null
   private static workerIntervalMilliseconds: number | null = null
@@ -86,11 +102,14 @@ export class JobManager {
     )
   }
 
-  private static async prepare(job: Job): Promise<[JobHandler, unknown] | null> {
+  private static async prepare(job: Job): Promise<Admission | null> {
+    if (job.abort_requested) return { kind: 'cancelled' }
     const handler = this.handlers.get(job.type)
     if (!handler) return null
-    const parameters = handler.parameters.parse(job.parameters)
-    return (await handler.canHandle(parameters)) ? [handler, parameters] : null
+    const parsed = handler.parameters.safeParse(job.parameters)
+    if (!parsed.success) return { kind: 'invalid', error: parsed.error }
+    if (!(await handler.canHandle(parsed.data))) return null
+    return { kind: 'ready', handler, parameters: parsed.data }
   }
 
   private static async claim(job: Job): Promise<Job | null> {
@@ -100,18 +119,18 @@ export class JobManager {
       .eq('status', JobStatus.PENDING)
       .select()
       .maybeSingle()
+      .throwOnError()
     return result.data ? Job.parse(result.data) : null
   }
 
-  private static async close(job: Job, status: string): Promise<boolean> {
+  private static async close(job: Job, status: Job['status']): Promise<void> {
     const result = await Job.dbApi
       .update({ status, state: job.state })
       .eq('id', job.id)
       .eq('status', JobStatus.RUNNING)
       .select('id')
-    const closed = (result.data?.length ?? 0) > 0
-    if (closed) job.status = status as Job['status']
-    return closed
+      .throwOnError()
+    if (result.data.length) job.status = status
   }
 
   static run(id: JobRef): Promise<boolean> {
@@ -124,73 +143,21 @@ export class JobManager {
   private static async runAdmitted(id: JobRef): Promise<boolean> {
     const candidate = await Job.get(id)
     if (!this.accepting || candidate.status !== JobStatus.PENDING) return false
-    if (candidate.abort_requested) {
-      const claimed = await this.claim(candidate)
-      if (!claimed) return false
-      await this.observeExecution(claimed, () => this.close(claimed, JobStatus.ABORTED))
-      return true
-    }
-    let prepared: [JobHandler, unknown] | null
-    try {
-      prepared = await this.prepare(candidate)
-    } catch (error) {
-      if (!(error instanceof z.ZodError)) throw error
-      if (!this.accepting) return false
-      const claimed = await this.claim(candidate)
-      if (!claimed) return false
-      if (!this.accepting || claimed.abort_requested) {
-        await this.observeExecution(claimed, () => this.close(claimed, JobStatus.ABORTED))
-        return true
-      }
-      console.error('Persisted Job parameters are invalid', id, error)
-      claimed.state = { ...claimed.state, error: error.message }
-      await this.observeExecution(claimed, () => this.close(claimed, JobStatus.FAILED))
-      return true
-    }
-    if (!this.accepting || !prepared) return false
+    const admission = await this.prepare(candidate)
+    if (!this.accepting || !admission) return false
     const claimed = await this.claim(candidate)
     if (!claimed) return false
-    if (!this.accepting || claimed.abort_requested) {
-      await this.observeExecution(claimed, () => this.close(claimed, JobStatus.ABORTED))
-      return true
-    }
-
-    const [handler, parameters] = prepared
-    const controller = new AbortController()
-    const completion = this.observeExecution(claimed, () =>
-      this.execute(claimed, handler, parameters, controller)
-    )
-    this.active.set(id, { controller, completion })
-    try {
-      await completion
-    } finally {
-      this.active.delete(id)
-    }
+    await this.observeExecution(claimed, admission)
     return true
   }
 
-  private static async observeExecution(
-    claimed: Job,
-    execute: () => Promise<unknown>
-  ): Promise<void> {
+  private static async observeExecution(claimed: Job, admission: Admission): Promise<void> {
     await observeOperation(
       'job.execute',
       async (active, span, result) => {
         emitJobEvent('job.started', claimed.id, active)
-        await execute()
-        switch (claimed.status) {
-          case JobStatus.FINISHED:
-            result.outcome = 'success'
-            break
-          case JobStatus.ABORTED:
-            result.outcome = 'cancelled'
-            break
-          case JobStatus.TIMED_OUT:
-            result.outcome = 'timeout'
-            break
-          default:
-            result.outcome = 'error'
-        }
+        await this.execute(claimed, admission)
+        result.outcome = outcomes[claimed.status]
         span?.setAttribute('inkcre.job.status', claimed.status)
         if (claimed.status === JobStatus.FAILED || claimed.status === JobStatus.TIMED_OUT)
           span?.setStatus({ code: SpanStatusCode.ERROR })
@@ -201,34 +168,36 @@ export class JobManager {
     )
   }
 
-  private static async execute(
-    claimed: Job,
-    handler: JobHandler,
-    parameters: unknown,
-    controller: AbortController
-  ): Promise<void> {
+  private static async execute(claimed: Job, admission: Admission): Promise<void> {
+    // A concurrent stop or cancellation wins even if validation failed before the claim.
+    if (!this.accepting || claimed.abort_requested || admission.kind === 'cancelled')
+      return this.close(claimed, JobStatus.ABORTED)
+    if (admission.kind === 'invalid') {
+      console.error('Persisted Job parameters are invalid', claimed.id, admission.error)
+      claimed.state = { ...claimed.state, error: admission.error.message }
+      return this.close(claimed, JobStatus.FAILED)
+    }
+
+    const controller = new AbortController()
+    this.active.set(claimed.id, controller)
     const timeout = setTimeout(
       () => controller.abort(JobStatus.TIMED_OUT),
       claimed.timeout_seconds * 1000
     )
+    let status: 'finished' | 'failed' = JobStatus.FINISHED
     try {
-      await handler.handle(claimed, parameters, controller.signal)
-      await this.close(
-        claimed,
-        controller.signal.aborted ? String(controller.signal.reason) : JobStatus.FINISHED
-      )
+      await admission.handler.handle(claimed, admission.parameters, controller.signal)
     } catch (error) {
+      status = JobStatus.FAILED
       claimed.state = {
         ...claimed.state,
         error: error instanceof Error ? error.message : String(error),
       }
-      await this.close(
-        claimed,
-        controller.signal.aborted ? String(controller.signal.reason) : JobStatus.FAILED
-      )
     } finally {
       clearTimeout(timeout)
+      this.active.delete(claimed.id)
     }
+    await this.close(claimed, finalStatus(controller.signal, status))
   }
 
   static async checkAbortRequests(): Promise<void> {
@@ -239,8 +208,9 @@ export class JobManager {
       .select('id')
       .in('id', [...active.keys()])
       .eq('abort_requested', true)
-    for (const job of result.data ?? []) {
-      active.get(job.id)?.controller.abort(JobStatus.ABORTED)
+      .throwOnError()
+    for (const job of result.data) {
+      active.get(job.id)?.abort(JobStatus.ABORTED)
     }
   }
 
@@ -278,8 +248,7 @@ export class JobManager {
     this.worker = null
     this.workerIntervalMilliseconds = null
     this.abortWatcher = null
-    const active = [...this.active.values()]
-    for (const execution of active) execution.controller.abort(JobStatus.ABORTED)
+    for (const controller of this.active.values()) controller.abort(JobStatus.ABORTED)
     await Promise.allSettled(this.admissions.values())
   }
 }

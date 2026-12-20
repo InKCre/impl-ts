@@ -1,8 +1,29 @@
-import { chromium, test as base, type BrowserContext } from '@playwright/test'
+import { chromium, test as base, type BrowserContext, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+import type { Browser, Reply } from '../../apps/webext/logic/collection/messages'
+import type {
+  CollectionOperation,
+  CollectionResult,
+} from '../../apps/webext/logic/collection/runtime'
+
+declare global {
+  const chrome: typeof Browser
+}
+
+export function collectionSender(page: Page) {
+  return async <K extends CollectionOperation>(message: { type: K } & Record<string, unknown>) => {
+    const reply: Reply<CollectionResult<K>> = await page.evaluate(
+      (input) => chrome.runtime.sendMessage(input),
+      message
+    )
+    if (!reply.ok) throw new Error(reply.error)
+    return reply.value
+  }
+}
 
 const extensionPath = fileURLToPath(
   new URL('../../apps/webext/.output/chrome-mv3', import.meta.url)

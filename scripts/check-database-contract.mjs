@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { repoRoot, reportContract } from './contract-files.mjs'
 
 import {
   readJson,
@@ -7,7 +7,6 @@ import {
   validateDatabaseCompatibilityContract,
 } from './core-release-lib.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const config = validateCoreReleaseConfig(await readJson(`${repoRoot}/contracts/core-release.json`))
 const generatedTypes = await readFile(
   `${repoRoot}/packages/core/src/database/database.generated.ts`,
@@ -41,9 +40,6 @@ for (const expected of [
   if (!compose.includes(expected)) errors.push(`database Compose is missing ${expected}`)
 }
 
-if (errors.length > 0) {
-  for (const error of errors) console.error(`[ERROR] ${error}`)
-  process.exit(1)
-}
-
-console.log('[OK] stable core release, Supabase types, and real-service Compose are declared')
+reportContract(errors, [
+  'stable core release, Supabase types, and real-service Compose are declared',
+])

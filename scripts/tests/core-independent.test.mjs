@@ -115,7 +115,7 @@ void test('packed SDK works without UI, source aliases, startup or selected App 
 })
 
 void test('extension installations project Peer selections and compare exact pins when writing', async (t) => {
-  const { configStore, ExtensionParticipationModel, shutdownTelemetry } =
+  const { configStore, ExtensionModel, ExtensionParticipationModel, shutdownTelemetry } =
     await import('../../packages/core/dist/index.js')
   const name = 'example/mail'
   const peerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -155,10 +155,22 @@ void test('extension installations project Peer selections and compare exact pin
       return Response.json(rpcResult)
     }
     assert.equal(url.pathname, '/inkcre/extensions')
+    if (url.searchParams.get('select') === 'name,nickname,config,installations') {
+      return Response.json([
+        { ...row, nickname: 'Mail', config: { folder: 'INBOX' } },
+        { name: 'example/notes', nickname: null, config: {}, installations: {} },
+      ])
+    }
     assert.equal(url.searchParams.get('select'), 'name,installations')
     return Response.json([row])
   })
 
+  const [mail, notes] = await ExtensionModel.listWithInstallations()
+  assert.equal(requests.length, 1)
+  assert.ok(mail.extension instanceof ExtensionModel)
+  assert.deepEqual(mail.extension.config, { folder: 'INBOX' })
+  assert.deepEqual(mail.installations, row.installations)
+  assert.deepEqual(notes.installations, {})
   const both = await ExtensionParticipationModel.list()
   assert.deepEqual(
     both.map(({ peer_id, version }) => [peer_id, version]),

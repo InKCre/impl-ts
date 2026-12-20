@@ -10,27 +10,38 @@ import {
   InkPicker,
   type DropdownOption,
 } from '@inkcre/ui-web'
-import { type Cron, type Source } from '@inkcre/core'
+import type { Cron } from '@inkcre/core'
 import {
   discoverCoreCandidates,
   readTwitterOAuthAppConfig,
   TwitterBookmarkSetup,
   TwitterSetupAPI,
+  type BookmarkCollectionSetup,
   type CorePeerCandidate,
   type OAuthTransaction,
   type TwitterOAuthAppConfig,
   type TwitterSetupStatus,
 } from '../../setup-api'
 import BookmarkImportPanel from './bookmarkImportPanel.vue'
-import { TWITTER_SETUP_STEPS, twitterSetupWizardEmits } from './twitterSetupWizard'
 
-const emit = defineEmits(twitterSetupWizardEmits)
+const steps = ['Prepare', 'Connect account', 'Bookmark Source', 'Review and start'] as const
+const emit = defineEmits<{ close: [] }>()
 const candidates = ref<CorePeerCandidate[]>([])
 const selectedPeerId = ref<string | number | null>(null)
 const status = ref<TwitterSetupStatus | null>(null)
 const currentStep = ref(0)
 const loading = ref(true)
-const pending = ref<string | null>(null)
+type Operation =
+  | 'enable-core'
+  | 'status'
+  | 'source'
+  | 'save-oauth-app'
+  | 'begin-oauth'
+  | 'disconnect'
+  | 'create-source'
+  | 'save-schedule'
+  | 'finish'
+const pending = ref<Operation | null>(null)
 const showBookmarkImport = ref(false)
 const importBusy = ref(false)
 const error = ref<string | null>(null)
@@ -38,23 +49,17 @@ const clientId = ref('')
 const clientSecret = ref('')
 const savedOAuthApp = ref<TwitterOAuthAppConfig | null>(null)
 const transaction = ref<OAuthTransaction | null>(null)
-const sources = ref<Source[]>([])
-const selectedSourceId = ref<string | number | null>(null)
-const selectedSource = ref<Source | null>(null)
-const selectedCron = ref<Cron | null>(null)
-const creatingSource = ref(false)
+const collection = ref<BookmarkCollectionSetup>({ sources: [], source: null, cron: null })
+const selectedSourceId = ref<number | 'create' | null>(null)
 const sourceNickname = ref('Twitter Bookmarks')
 const scheduleTime = ref(new Date(2000, 0, 1, 0, 0))
 let polling: AbortController | null = null
 const lifecycle = new AbortController()
 
-const selectedCandidate = computed(
-  () => candidates.value.find((item) => item.peer.id === selectedPeerId.value) ?? null
-)
-const api = computed(() =>
-  selectedCandidate.value ? new TwitterSetupAPI(selectedCandidate.value.peer) : null
-)
-const selectedCoreEnabled = computed(() => selectedCandidate.value?.enabled ?? false)
+const selected = computed(() => {
+  const candidate = candidates.value.find((item) => item.peer.id === selectedPeerId.value)
+  return candidate && { candidate, api: new TwitterSetupAPI(candidate.peer) }
+})
 const busy = computed(() => pending.value !== null || importBusy.value)
 const oauthAppConfigured = computed(() =>
   Boolean(savedOAuthApp.value?.client_id && savedOAuthApp.value?.client_secret)
@@ -71,7 +76,7 @@ const collectionTime = computed(() =>
   scheduleTime.value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 )
 const setupReady = computed(() =>
-  Boolean(status.value?.connected && selectedSource.value && selectedCron.value?.enabled)
+  Boolean(status.value?.connected && collection.value.source && collection.value.cron?.enabled)
 )
 const peerOptions = computed<DropdownOption[]>(() =>
   candidates.value.map((item) => ({
@@ -80,7 +85,7 @@ const peerOptions = computed<DropdownOption[]>(() =>
   }))
 )
 const sourceOptions = computed<DropdownOption[]>(() => [
-  ...sources.value.map((source) => ({
+  ...collection.value.sources.map((source) => ({
     value: source.id,
     label: source.nickname || `Bookmark Source #${source.id}`,
   })),
@@ -94,7 +99,7 @@ function scheduleFromCron(cron: Cron | null): Date {
   const [minute = '0', hour = '0'] = cron?.schedule.split(' ') ?? []
   return new Date(2000, 0, 1, Number(hour), Number(minute))
 }
-async function run(operation: string, task: () => Promise<void>): Promise<void> {
+async function run(operation: Operation, task: () => Promise<void>): Promise<void> {
   if (busy.value) return
   pending.value = operation
   error.value = null
@@ -107,13 +112,10 @@ async function run(operation: string, task: () => Promise<void>): Promise<void> 
   }
 }
 async function loadCollection(preferredSourceId?: number | null): Promise<void> {
-  const collection = await TwitterBookmarkSetup.read(preferredSourceId)
-  sources.value = collection.sources
-  selectedSource.value = collection.source
-  selectedSourceId.value = collection.source?.id ?? null
-  selectedCron.value = collection.cron
-  scheduleTime.value = scheduleFromCron(collection.cron)
-  creatingSource.value = collection.sources.length === 0
+  const next = await TwitterBookmarkSetup.read(preferredSourceId)
+  collection.value = next
+  selectedSourceId.value = next.source?.id ?? null
+  scheduleTime.value = scheduleFromCron(next.cron)
 }
 function applyOAuthAppConfig(config: TwitterOAuthAppConfig): void {
   savedOAuthApp.value = config
@@ -122,13 +124,13 @@ function applyOAuthAppConfig(config: TwitterOAuthAppConfig): void {
 }
 async function applyStatus(next: TwitterSetupStatus): Promise<void> {
   status.value = next
-  if (next.connected) await loadCollection(selectedSource.value?.id)
+  if (next.connected) await loadCollection(collection.value.source?.id)
   currentStep.value = !oauthAppConfigured.value || !next.connected ? 1 : setupReady.value ? 3 : 2
 }
 async function reloadStatus(): Promise<void> {
-  if (!api.value || !selectedCoreEnabled.value) return
+  if (!selected.value?.candidate.enabled) return
   const [next, config] = await Promise.all([
-    api.value.status(lifecycle.signal),
+    selected.value.api.status(lifecycle.signal),
     readTwitterOAuthAppConfig(),
   ])
   applyOAuthAppConfig(config)
@@ -139,80 +141,73 @@ async function initialize(): Promise<void> {
   error.value = null
   try {
     candidates.value = await discoverCoreCandidates(lifecycle.signal)
-    const selected =
+    const preferred =
       candidates.value.find((item) => item.enabled && item.setupAvailable) ??
       candidates.value.find((item) => item.enabled) ??
       candidates.value[0]
-    selectedPeerId.value = selected?.peer.id ?? null
-    if (selected?.enabled) await reloadStatus()
+    selectedPeerId.value = preferred?.peer.id ?? null
+    if (preferred?.enabled) await reloadStatus()
   } catch (cause) {
     error.value = message(cause)
   } finally {
     loading.value = false
   }
 }
-watch(selectedPeerId, async (next, previous) => {
-  if (next === previous || loading.value) return
+watch(selectedPeerId, async () => {
+  if (loading.value) return
   stopPolling()
   status.value = null
   transaction.value = null
   currentStep.value = 0
   error.value = null
-  if (selectedCoreEnabled.value) await run('status', reloadStatus)
+  if (selected.value?.candidate.enabled) await run('status', reloadStatus)
 })
 watch(selectedSourceId, async (value) => {
   if (value === 'create') {
-    creatingSource.value = true
-    selectedSource.value = null
-    selectedCron.value = null
+    collection.value.source = null
+    collection.value.cron = null
     return
   }
-  if (typeof value !== 'number' || value === selectedSource.value?.id) return
-  creatingSource.value = false
+  if (typeof value !== 'number' || value === collection.value.source?.id) return
   await run('source', async () => {
     try {
-      const collection = await TwitterBookmarkSetup.read(value)
-      selectedSource.value = collection.source
-      selectedCron.value = collection.cron
-      scheduleTime.value = scheduleFromCron(collection.cron)
+      await loadCollection(value)
     } catch (cause) {
-      selectedSourceId.value = selectedSource.value?.id ?? null
+      selectedSourceId.value = collection.value.source?.id ?? null
       throw cause
     }
   })
 })
 async function enableSelectedCore(): Promise<void> {
-  if (!api.value || !selectedCandidate.value) return
+  const target = selected.value
+  if (!target) return
   await run('enable-core', async () => {
-    const extension = await api.value!.enableCore(lifecycle.signal)
-    selectedCandidate.value!.enabled = extension.enabled
+    const extension = await target.api.enableCore(lifecycle.signal)
+    target.candidate.enabled = extension.enabled
     await reloadStatus()
   })
 }
 async function saveOAuthApp(): Promise<void> {
-  if (!api.value) return
+  const api = selected.value?.api
+  if (!api) return
+  const save = async (confirmed: boolean) => {
+    const next = await api.saveOAuthApp(
+      clientId.value,
+      clientSecret.value,
+      confirmed,
+      lifecycle.signal
+    )
+    applyOAuthAppConfig(await readTwitterOAuthAppConfig())
+    await applyStatus(next)
+  }
   await run('save-oauth-app', async () => {
     try {
-      const next = await api.value!.saveOAuthApp(
-        clientId.value,
-        clientSecret.value,
-        false,
-        lifecycle.signal
-      )
-      applyOAuthAppConfig(await readTwitterOAuthAppConfig())
-      await applyStatus(next)
+      await save(false)
     } catch (cause) {
       const text = message(cause)
       if (!text.includes('requires confirmation')) throw cause
-      if (!window.confirm(`${text}\n\nDisconnect the current account and continue?`)) return
-      const next = await api.value!.saveOAuthApp(
-        clientId.value,
-        clientSecret.value,
-        true,
-        lifecycle.signal
-      )
-      applyOAuthAppConfig(await readTwitterOAuthAppConfig())
-      await applyStatus(next)
+      if (window.confirm(`${text}\n\nDisconnect the current account and continue?`))
+        await save(true)
     }
   })
 }
@@ -239,15 +234,14 @@ async function wait(milliseconds: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener('abort', onAbort, { once: true })
   })
 }
-async function pollTransaction(id: string): Promise<void> {
-  if (!api.value) return
+async function pollTransaction(api: TwitterSetupAPI, id: string): Promise<void> {
   stopPolling()
   const controller = new AbortController()
   polling = controller
   try {
     while (!controller.signal.aborted) {
       await wait(2000, controller.signal)
-      const next = await api.value.oauthTransaction(id, controller.signal)
+      const next = await api.oauthTransaction(id, controller.signal)
       transaction.value = next
       if (!['pending', 'exchanging'].includes(next.status)) {
         if (next.status === 'succeeded') await reloadStatus()
@@ -262,32 +256,34 @@ async function pollTransaction(id: string): Promise<void> {
   }
 }
 async function beginOAuth(): Promise<void> {
-  if (!api.value) return
+  const api = selected.value?.api
+  if (!api) return
   await run('begin-oauth', async () => {
-    transaction.value = await api.value!.beginOAuth(lifecycle.signal)
-    void pollTransaction(transaction.value.id)
+    transaction.value = await api.beginOAuth(lifecycle.signal)
+    void pollTransaction(api, transaction.value.id)
   })
 }
 async function disconnect(): Promise<void> {
-  if (!api.value) return
+  const api = selected.value?.api
+  if (!api) return
   await run('disconnect', async () => {
     stopPolling()
     transaction.value = null
-    await applyStatus(await api.value!.disconnect(lifecycle.signal))
+    await applyStatus(await api.disconnect(lifecycle.signal))
   })
 }
 async function createSource(): Promise<void> {
   await run('create-source', async () => {
     const source = await TwitterBookmarkSetup.createSource(sourceNickname.value)
-    creatingSource.value = false
     await loadCollection(source.id)
   })
 }
 async function saveSchedule(): Promise<void> {
-  if (!selectedSource.value) return
+  const { source } = collection.value
+  if (!source) return
   await run('save-schedule', async () => {
-    selectedCron.value = await TwitterBookmarkSetup.saveSchedule(
-      selectedSource.value!,
+    collection.value.cron = await TwitterBookmarkSetup.saveSchedule(
+      source,
       scheduleTime.value.getHours(),
       scheduleTime.value.getMinutes()
     )
@@ -295,12 +291,10 @@ async function saveSchedule(): Promise<void> {
   })
 }
 async function finish(): Promise<void> {
-  if (!selectedSource.value || !selectedCron.value) return
+  const { source, cron } = collection.value
+  if (!source || !cron) return
   await run('finish', async () => {
-    selectedCron.value = await TwitterBookmarkSetup.finish(
-      selectedSource.value!,
-      selectedCron.value!
-    )
+    collection.value.cron = await TwitterBookmarkSetup.finish(source, cron)
   })
 }
 onMounted(() => void initialize())
@@ -323,7 +317,7 @@ onBeforeUnmount(() => {
     <BookmarkImportPanel v-if="showBookmarkImport" v-model:busy="importBusy" />
     <ol v-if="!showBookmarkImport" class="twitter-setup__steps" aria-label="Twitter setup progress">
       <li
-        v-for="(step, index) in TWITTER_SETUP_STEPS"
+        v-for="(step, index) in steps"
         :key="step"
         :class="{ 'is-current': currentStep === index }"
         :aria-current="currentStep === index ? 'step' : undefined"
@@ -362,7 +356,7 @@ onBeforeUnmount(() => {
         <p v-else>No authorization Peer is available.</p>
         <div class="twitter-setup__actions">
           <InkButton
-            v-if="selectedCandidate && !selectedCoreEnabled"
+            v-if="selected && !selected.candidate.enabled"
             text="Enable Twitter"
             theme="primary"
             :is-loading="pending === 'enable-core'"
@@ -370,7 +364,7 @@ onBeforeUnmount(() => {
             @click="enableSelectedCore"
           />
           <InkButton
-            v-else-if="selectedCoreEnabled"
+            v-else-if="selected?.candidate.enabled"
             text="Continue"
             theme="primary"
             :is-loading="busy"
@@ -461,7 +455,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else-if="currentStep === 2" class="twitter-setup__panel">
         <h3>Set up bookmark collection</h3>
-        <InkForm v-if="sources.length" layout="col">
+        <InkForm v-if="collection.sources.length" layout="col">
           <InkDropdown
             v-model="selectedSourceId"
             :options="sourceOptions"
@@ -469,7 +463,11 @@ onBeforeUnmount(() => {
             :editable="!busy"
           />
         </InkForm>
-        <InkForm v-if="creatingSource" layout="col" @submit="createSource">
+        <InkForm
+          v-if="!collection.sources.length || selectedSourceId === 'create'"
+          layout="col"
+          @submit="createSource"
+        >
           <InkInput v-model="sourceNickname" label="Source nickname" :editable="!busy" required />
           <InkButton
             text="Create Bookmark Source"
@@ -479,7 +477,7 @@ onBeforeUnmount(() => {
             :disabled="busy || !sourceNickname.trim()"
           />
         </InkForm>
-        <InkForm v-if="selectedSource" layout="col" @submit="saveSchedule">
+        <InkForm v-if="collection.source" layout="col" @submit="saveSchedule">
           <InkPicker
             v-model="scheduleTime"
             type="time"
@@ -504,7 +502,7 @@ onBeforeUnmount(() => {
           <dt>Account</dt>
           <dd>@{{ status?.handle }}</dd>
           <dt>Bookmark Source</dt>
-          <dd>{{ selectedSource?.nickname || `#${selectedSource?.id}` }}</dd>
+          <dd>{{ collection.source?.nickname || `#${collection.source?.id}` }}</dd>
           <dt>Collection</dt>
           <dd>Daily at {{ collectionTime }}</dd>
         </dl>
@@ -524,7 +522,7 @@ onBeforeUnmount(() => {
             text="Start collecting bookmarks"
             theme="primary"
             :is-loading="pending === 'finish'"
-            :disabled="busy || !selectedCron"
+            :disabled="busy || !collection.cron"
             @click="finish"
           />
         </div>

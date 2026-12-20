@@ -12,8 +12,8 @@ import MailBody from '../MailBody.vue'
 const props = defineProps<SolvedContentRendererProps<SolvedEmail, EmailResolver>>()
 const router = getInfoBaseRouter()
 const email = ref(props.solvedContent)
-const materializing = ref<Set<number>>(new Set())
-const materializeErrors = ref<Map<number, string>>(new Map())
+type Download = { status: 'loading'; error?: never } | { status: 'failed'; error: string }
+const downloads = ref(new Map<number, Download>())
 
 watch(
   () => props.solvedContent,
@@ -23,34 +23,32 @@ watch(
 )
 
 const participants = computed(() => {
-  const grouped = new Map<string, string[]>()
-  for (const participant of [...email.value.participants].sort(
-    (left, right) => left.relation.order - right.relation.order
-  )) {
-    const values = grouped.get(participant.relation.role) ?? []
-    const name = participant.relation.display_name
-    const address = participant.address.solvedContent.address
-    values.push(name ? `${name} <${address}>` : address)
-    grouped.set(participant.relation.role, values)
+  const grouped = new Map<string, SolvedEmail['participants']>()
+  for (const participant of email.value.participants) {
+    const { role } = participant.relation
+    const values = grouped.get(role) ?? []
+    values.push(participant)
+    grouped.set(role, values)
   }
-  return [...grouped.entries()]
+  return grouped
 })
 
 const sender = computed(() => {
-  const from = email.value.participants.filter(
-    (participant) => participant.relation.role === 'from'
-  )
-  const senders = from.length
-    ? from
-    : email.value.participants.filter((participant) => participant.relation.role === 'sender')
+  const senders = participants.value.get('from') ?? participants.value.get('sender') ?? []
   return senders
-    .sort((left, right) => left.relation.order - right.relation.order)
-    .map(
-      (participant) =>
-        participant.relation.display_name || participant.address.solvedContent.address
-    )
+    .map(({ relation, address }) => relation.display_name || address.solvedContent.address)
     .join(', ')
 })
+
+function formatAddresses(group: SolvedEmail['participants']): string {
+  return group
+    .map(({ relation, address }) => {
+      const name = relation.display_name
+      const value = address.solvedContent.address
+      return name ? `${name} <${value}>` : value
+    })
+    .join(', ')
+}
 const attachments = computed(() =>
   email.value.mimeParts.filter((part) => part.relation.role === 'attachment')
 )
@@ -88,22 +86,16 @@ const mailingListLabel = computed(() =>
 )
 
 async function materialize(block: number): Promise<void> {
-  if (materializing.value.has(block)) return
-  materializing.value = new Set(materializing.value).add(block)
-  const errors = new Map(materializeErrors.value)
-  errors.delete(block)
-  materializeErrors.value = errors
+  if (downloads.value.get(block)?.status === 'loading') return
+  downloads.value.set(block, { status: 'loading' })
   try {
     email.value = await props.resolver.materializeMimePart(block)
+    downloads.value.delete(block)
   } catch (cause) {
-    materializeErrors.value = new Map(materializeErrors.value).set(
-      block,
-      cause instanceof Error ? cause.message : String(cause)
-    )
-  } finally {
-    const active = new Set(materializing.value)
-    active.delete(block)
-    materializing.value = active
+    downloads.value.set(block, {
+      status: 'failed',
+      error: cause instanceof Error ? cause.message : String(cause),
+    })
   }
 }
 
@@ -121,14 +113,14 @@ function navigate(block: number): void {
         email.root.authored_at.toLocaleString()
       }}</time>
       <details
-        v-if="participants.length || email.mailboxes.length || email.flags.length"
+        v-if="participants.size || email.mailboxes.length || email.flags.length"
         class="content-email__details"
       >
         <summary>Message details</summary>
         <dl>
           <template v-for="[role, values] in participants" :key="role">
             <dt>{{ role.replace(/_/g, ' ') }}</dt>
-            <dd>{{ values.join(', ') }}</dd>
+            <dd>{{ formatAddresses(values) }}</dd>
           </template>
           <template v-if="mailboxes.length">
             <dt>Mailboxes</dt>
@@ -180,8 +172,8 @@ function navigate(block: number): void {
         <li v-for="part in attachments" :key="part.block.id" class="content-email__part">
           <MimePartItem
             :content="part.solvedContent"
-            :loading="materializing.has(part.block.id)"
-            :error="materializeErrors.get(part.block.id)"
+            :loading="downloads.get(part.block.id)?.status === 'loading'"
+            :error="downloads.get(part.block.id)?.error"
             @download="materialize(part.block.id)"
           />
         </li>
@@ -193,8 +185,8 @@ function navigate(block: number): void {
         <li v-for="part in inlineParts" :key="part.block.id" class="content-email__part">
           <MimePartItem
             :content="part.solvedContent"
-            :loading="materializing.has(part.block.id)"
-            :error="materializeErrors.get(part.block.id)"
+            :loading="downloads.get(part.block.id)?.status === 'loading'"
+            :error="downloads.get(part.block.id)?.error"
             @download="materialize(part.block.id)"
           />
         </li>

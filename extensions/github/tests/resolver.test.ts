@@ -60,6 +60,7 @@ void test('an account reads 505 related blocks in parallel and keeps relationshi
     ...owned.map((id) => edge(id, 'owns')),
     { from_: 999, to_: accountId, content: 'stars' },
   ])
+  const relations = t.mock.method(resolver, 'getRelations')
   const reads: { ids: number[]; release: () => void }[] = []
   let draining = false
   t.mock.method(Block, 'getMany', async (ids: Iterable<number>) => {
@@ -95,6 +96,10 @@ void test('an account reads 505 related blocks in parallel and keeps relationshi
     })
   })
 
+  assert.equal((await resolver.getPreviewContent()).record.login, 'fixture')
+  assert.equal(resolver.solvedContentState.value.status, 'idle')
+  assert.equal(relations.mock.callCount(), 0)
+  assert.deepEqual(reads, [])
   const pending = resolver.getSolvedContent()
   await new Promise<void>((resolve) => {
     setImmediate(resolve)

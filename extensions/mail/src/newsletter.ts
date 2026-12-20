@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify'
-import type { SolvedEmail } from './schema'
+import type { EmailPreview } from './schema'
 
 export const NEWSLETTER_HTML = 'extensions.mail.newsletter_html.v1'
 export const NEWSLETTER_TEXT = 'extensions.mail.newsletter_text.v1'
@@ -19,23 +19,17 @@ export function cleanLink(value: string): string {
     if (!['http:', 'https:'].includes(url.protocol)) return value
     if ([...url.searchParams.keys()].some((key) => signatureParameters.has(key.toLowerCase())))
       return value
-    const [withoutFragment, ...fragment] = value.split('#')
-    const queryIndex = withoutFragment!.indexOf('?')
-    if (queryIndex < 0) return value
-    const query = withoutFragment!
-      .slice(queryIndex + 1)
-      .split('&')
-      .filter((item) => {
-        const key = new URLSearchParams(item).keys().next().value?.toLowerCase() ?? ''
-        return !key.startsWith('utm_') && !trackingParameters.has(key)
-      })
-      .join('&')
-    if (query === withoutFragment!.slice(queryIndex + 1)) return value
-    return (
-      withoutFragment!.slice(0, queryIndex) +
-      (query ? `?${query}` : '') +
-      (fragment.length ? `#${fragment.join('#')}` : '')
-    )
+    // Preserve the original encoding, empty query and fragment.
+    return value.replace(/^([^?#]*)\?([^#]+)/, (_, base: string, query: string) => {
+      const kept = query
+        .split('&')
+        .filter((item) => {
+          const key = new URLSearchParams(item).keys().next().value?.toLowerCase() ?? ''
+          return !key.startsWith('utm_') && !trackingParameters.has(key)
+        })
+        .join('&')
+      return kept ? `${base}?${kept}` : base
+    })
   } catch {
     return value
   }
@@ -55,7 +49,7 @@ export function cleanNewsletterHtml(source: string): string {
         /^[01](?:px)?$/.test(element.getAttribute(size)?.trim() ?? '')
       )
     const label =
-      element.textContent?.trim() ||
+      element.textContent.trim() ||
       (element.tagName === 'A'
         ? [...element.querySelectorAll('img')].map((image) => image.alt).join(' ')
         : '')
@@ -101,10 +95,12 @@ export function htmlText(source: string, includeLinkTargets = true): string {
   for (const block of document.querySelectorAll('p,div,li,h1,h2,h3,h4,br,tr')) {
     block.append('\n')
   }
-  return document.textContent?.trim() ?? ''
+  return document.textContent.trim()
 }
 
-export function readingBodies(bodies: SolvedEmail['bodies']): SolvedEmail['bodies'] {
+export function readingBodies<T extends Pick<EmailPreview['bodies'][number], 'block' | 'relation'>>(
+  bodies: T[]
+): T[] {
   if (bodies.length && bodies.every((body) => body.relation.alternative_groups === null)) {
     const body = bodies.find((item) => HTML_BODIES.has(item.block.resolver)) ?? bodies[0]!
     return [body]
@@ -112,19 +108,18 @@ export function readingBodies(bodies: SolvedEmail['bodies']): SolvedEmail['bodie
   const ordered = [...bodies].sort((left, right) =>
     left.relation.part_id.localeCompare(right.relation.part_id, 'en', { numeric: true })
   )
-  const preferred = new Map<string, string>()
-  for (const body of ordered) {
-    for (const group of body.relation.alternative_groups ?? []) {
-      const depth = group === 'root' ? 0 : group.split('.').length
-      const branch = body.relation.part_id.split('.')[depth]!
-      if (!preferred.has(group) || HTML_BODIES.has(body.block.resolver))
-        preferred.set(group, branch)
+  const branch = (part: string, group: string) =>
+    part.split('.')[group === 'root' ? 0 : group.split('.').length]
+  const preferred = new Map<string, string | undefined>()
+  for (const { relation, block } of ordered) {
+    for (const group of relation.alternative_groups ?? []) {
+      if (!preferred.has(group) || HTML_BODIES.has(block.resolver))
+        preferred.set(group, branch(relation.part_id, group))
     }
   }
-  return ordered.filter((body) => {
-    return (body.relation.alternative_groups ?? []).every((group) => {
-      const depth = group === 'root' ? 0 : group.split('.').length
-      return body.relation.part_id.split('.')[depth] === preferred.get(group)
-    })
-  })
+  return ordered.filter(({ relation }) =>
+    (relation.alternative_groups ?? []).every(
+      (group) => branch(relation.part_id, group) === preferred.get(group)
+    )
+  )
 }

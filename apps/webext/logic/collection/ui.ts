@@ -1,17 +1,12 @@
-import { ref, onMounted, onUnmounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { collectionMessage } from './messages'
 import type { CollectionStatus } from './runtime'
 import type { CollectionSettings } from './store'
 
-export function useCollectionStatus() {
-  const status = ref<CollectionStatus>()
+export function useAction(afterSuccess?: () => Promise<void>) {
   const error = ref('')
   const feedback = ref('')
   const busy = ref(false)
-  let timer: ReturnType<typeof setInterval> | undefined
-  async function refresh() {
-    status.value = await collectionMessage<CollectionStatus>({ type: 'collection-status' })
-  }
   async function action(work: () => Promise<unknown>, result = '') {
     if (busy.value) return
     busy.value = true
@@ -20,31 +15,48 @@ export function useCollectionStatus() {
     try {
       await work()
       feedback.value = result
-      await refresh()
+      await afterSuccess?.()
     } catch (failure) {
       error.value = failure instanceof Error ? failure.message : String(failure)
     } finally {
       busy.value = false
     }
   }
-  async function updateSettings(config: CollectionSettings) {
-    await collectionMessage({ type: 'collection-settings', settings: config })
-    await refresh()
+  return { busy, error, feedback, action }
+}
+
+export function useCollectionStatus() {
+  const status = ref<CollectionStatus>()
+  const currentConnection = computed(() =>
+    status.value?.connections.find(
+      (target) => target.id === status.value?.config.activeConnectionId
+    )
+  )
+  async function refresh() {
+    status.value = await collectionMessage({ type: 'collection-status' })
   }
+  const actions = useAction(refresh)
+  function updateSettings(
+    settings: Partial<Omit<CollectionSettings, 'profileId' | 'renewPeerLease'>>,
+    message?: string
+  ) {
+    if (!status.value) return
+    return actions.action(
+      () => collectionMessage({ type: 'collection-settings', settings }),
+      message
+    )
+  }
+  let timer: ReturnType<typeof setInterval>
   onMounted(() => {
-    void refresh().catch((failure: unknown) => {
-      error.value = String(failure)
-    })
-    timer = setInterval(() => {
+    const poll = () =>
       void refresh().catch((failure: unknown) => {
-        error.value = String(failure)
+        actions.error.value = String(failure)
       })
-    }, 3000)
+    poll()
+    timer = setInterval(poll, 3000)
   })
-  onUnmounted(() => {
-    if (timer) clearInterval(timer)
-  })
-  return { status, error, feedback, busy, refresh, action, updateSettings }
+  onUnmounted(() => clearInterval(timer))
+  return { status, currentConnection, ...actions, updateSettings }
 }
 export const deliveryLabels = {
   pending: '已在本机等待发送',

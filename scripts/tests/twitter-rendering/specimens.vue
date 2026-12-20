@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { computed, markRaw, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { VueFlow } from '@vue-flow/core'
 import { setInfoBaseRouter, type InfoBaseRoute } from '@inkcre/core'
-import SolvedContentRenderer from '../../../apps/web/src/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
-import PreviewRenderer from '../../../apps/web/src/components/info-base/PreviewRenderer/PreviewRenderer.vue'
 import BlockNode from '../../../apps/web/src/components/info-base/BlockNode/BlockNode.vue'
 import SolvedContentPopup from '../../../apps/web/src/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
 import { specimens, blocks, resolverFor, solvedFor } from './fixtures'
@@ -28,18 +26,15 @@ setInfoBaseRouter({
     popup.value = null
   },
 })
-const resolver = computed(() => markRaw(resolverFor(selected.value)))
+const sample = computed(() => resolverFor(selected.value))
 const solved = computed(() => solvedFor(selected.value))
 const nodes = ref(
-  [100, 104, 105, 108].map((id, index) => ({
+  [100, 104, 105, 109].map((id, index) => ({
     id: String(id),
     type: 'block',
     position: { x: 50 + (index % 2) * 380, y: 40 + Math.floor(index / 2) * 350 },
     data: {
       block: blocks.get(id)!,
-      resolver: markRaw(resolverFor(id)),
-      solvedContent: solvedFor(id),
-      previewStatus: 'success',
       focal: false,
       muted: false,
     },
@@ -74,12 +69,21 @@ function changeTheme() {
     <p class="specimen-note">隔离 UI 样例 · 合成内容 / 实际 renderer 与宿主组件 · 不连接信息库</p>
     <div v-if="mode === 'comparison'" class="specimen-comparison">
       <section class="specimen-detail" aria-label="Post detail">
-        <SolvedContentRenderer :key="selected" :resolver="resolver" :solved-content="solved" />
+        <component
+          :is="sample.reader.solvedContentRenderer"
+          :key="selected"
+          :resolver="sample.resolver"
+          :solved-content="solved"
+        />
       </section>
       <aside>
         <p class="specimen-caption">Block preview · 288px</p>
         <div class="specimen-preview">
-          <PreviewRenderer :resolver="resolver" :solved-content="solved" />
+          <component
+            :is="sample.reader.previewRenderer"
+            :resolver="sample.resolver"
+            :solved-content="solved"
+          />
         </div>
       </aside>
     </div>

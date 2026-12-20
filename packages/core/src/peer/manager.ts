@@ -8,7 +8,6 @@ import {
   DuplicatePeerRegistrationError,
   type JsonValue,
   type PeerOutbound,
-  PeerOutcomeUnknown,
   PeerProtocolConfigurationError,
   PeerRequestNotExecuted,
 } from './contracts'
@@ -73,12 +72,8 @@ export class PeerManager {
           try {
             return await outbound.execute(payload, active)
           } catch (error) {
-            if (error instanceof PeerRequestNotExecuted) {
-              if (routeToPeer !== null) break
-              continue
-            }
-            if (error instanceof PeerOutcomeUnknown) throw error
-            throw error
+            if (!(error instanceof PeerRequestNotExecuted)) throw error
+            if (routeToPeer !== null) break
           }
         }
         throw new CapabilityDelegationUnavailable(
@@ -97,7 +92,7 @@ export class PeerManager {
       .gt('lease_expires_at', 'now')
       .order('name', { ascending: true })
     if (result.error) throw new APIError(result.error.message, result.status, result.error)
-    return (result.data ?? []).map((row) => Peer.parse(row))
+    return result.data.map((row) => Peer.parse(row))
   }
 
   private static async candidates(
@@ -114,7 +109,7 @@ export class PeerManager {
     if (result.error) throw new APIError(result.error.message, result.status, result.error)
 
     const candidates: Candidate[] = []
-    for (const row of result.data ?? []) {
+    for (const row of result.data) {
       try {
         const peer = Peer.parse(row)
         const advertisement = peer

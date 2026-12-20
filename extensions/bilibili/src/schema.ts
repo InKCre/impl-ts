@@ -6,7 +6,6 @@ export const resolverTypes = {
   user: 'extensions.bilibili.user.v1',
   folder: 'extensions.bilibili.folder.v1',
   video: 'extensions.bilibili.video.v1',
-  membership: 'extensions.bilibili.membership.v1',
 } as const
 
 export const NativeIdSchema = z.string().regex(/^[1-9]\d*$/)
@@ -42,6 +41,14 @@ export const MembershipSchema = z.strictObject({
   favored_at: instant.optional(),
   observed_at: instant,
 })
+export const favoriteType = 'extensions.bilibili.favorite.v1'
+const FavoriteSchema = MembershipSchema.extend({ schema: z.literal(favoriteType) })
+
+export function readMembership(content: string): Membership {
+  const { schema: _schema, ...membership } = FavoriteSchema.parse(JSON.parse(content))
+  return membership
+}
+
 export const SourceConfigSchema = z.strictObject({
   provider: z.uuid(),
   account_mid: NativeIdSchema,
@@ -90,7 +97,10 @@ export type BilibiliRecord =
   | { kind: 'user'; record: User }
   | { kind: 'folder'; record: Folder }
   | { kind: 'video'; record: Video }
-  | { kind: 'membership'; record: Membership }
+
+export function recordDescription(value: BilibiliRecord) {
+  return value.kind === 'user' ? undefined : value.record.description
+}
 
 export function recordTitle(value: BilibiliRecord): string {
   switch (value.kind) {
@@ -100,12 +110,10 @@ export function recordTitle(value: BilibiliRecord): string {
       return value.record.title || `收藏夹 ${value.record.id}`
     case 'video':
       return value.record.title || value.record.bvid || `av${value.record.aid}`
-    case 'membership':
-      return value.record.availability === 'unavailable' ? '已失效的收藏条目' : '收藏条目'
   }
 }
 
-export function parseRecord(resolver: string, content: unknown): BilibiliRecord | null {
+export function parseRecord(resolver: string, content: unknown): BilibiliRecord {
   switch (resolver) {
     case resolverTypes.user:
       return { kind: 'user', record: UserSchema.parse(content) }
@@ -113,9 +121,7 @@ export function parseRecord(resolver: string, content: unknown): BilibiliRecord 
       return { kind: 'folder', record: FolderSchema.parse(content) }
     case resolverTypes.video:
       return { kind: 'video', record: VideoSchema.parse(content) }
-    case resolverTypes.membership:
-      return { kind: 'membership', record: MembershipSchema.parse(content) }
     default:
-      return null
+      throw new Error('无法识别 B 站资料类型。')
   }
 }

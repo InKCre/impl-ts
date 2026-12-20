@@ -10,6 +10,7 @@ import RecallSearch from './components/recall/RecallSearch.vue'
 import { openRecallSearch } from './components/recall/recall-search'
 import ToastHost from './components/toast/ToastHost.vue'
 import { useI18n } from 'vue-i18n'
+import { useQueryClient } from '@tanstack/vue-query'
 import { configStore } from '@inkcre/core'
 import {
   currentWebPeer,
@@ -31,6 +32,7 @@ const connectionNoticeKey = computed(() => {
   return 'startup.peerConnecting'
 })
 const reload = () => window.location.reload()
+const queries = useQueryClient()
 const connectionGeneration = ref(0)
 watch(
   () => [
@@ -39,6 +41,7 @@ watch(
     configStore.metaConfig.INKCRE_PEER_ID,
   ],
   () => {
+    queries.clear()
     connectionGeneration.value += 1
   }
 )
@@ -66,9 +69,7 @@ watch([startupState, extensionHostConnectionReady], ([startup, connectionReady])
   })
 })
 
-const pageLabel = computed(() =>
-  t(typeof route.meta.titleKey === 'string' ? route.meta.titleKey : 'sidePanel.home')
-)
+const pageLabel = computed(() => t(route.meta.titleKey ?? 'sidePanel.home'))
 provide(INK_ROUTER_KEY, createInkRouterAdapter(router, route))
 watchEffect(() => {
   const parts: string[] = []
@@ -82,11 +83,11 @@ watchEffect(() => {
   else if (route.params.block || route.params.relation) {
     const kind = route.params.relation
       ? 'relation'
-      : String(route.name).endsWith('SolvedContent')
+      : route.meta.info?.page === 'solved-content'
         ? 'content'
         : 'block'
     parts.push(`${t(`navigation.${kind}`)} #${route.params.relation || route.params.block}`)
-    if (route.path.startsWith('/info-base/graph')) parts.push(t('navigation.graph'))
+    if (route.meta.info?.view === 'graph') parts.push(t('navigation.graph'))
   } else if (route.name !== 'InfoBaseListOverview' && route.name) parts.push(pageLabel.value)
   else if (
     configStore.metaConfig.INKCRE_PGREST_URL &&
@@ -192,7 +193,10 @@ const connectionNoticeVisible = computed(
       </button>
     </div>
     <div class="app-content">
-      <router-view v-if="startupState === 'ready'" />
+      <router-view
+        v-if="startupState === 'ready'"
+        :key="route.name === 'Settings' ? 'settings' : connectionGeneration"
+      />
       <main v-else class="app-startup">
         <InkLoading v-if="startupState === 'loading'" :label="t('startup.loading')" />
         <p v-else role="alert">{{ t('startup.failed') }}</p>

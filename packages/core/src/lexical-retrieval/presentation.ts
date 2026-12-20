@@ -1,10 +1,4 @@
-import {
-  type Block,
-  Resolver,
-  ResolverCache,
-  UnknownResolverError,
-  type RecallTarget,
-} from '../info-base'
+import { type Block, Resolver, UnknownResolverError, type RecallTarget } from '../info-base'
 import type {
   CompactLexicalRecallResult,
   LexicalRecallMatch,
@@ -45,13 +39,23 @@ export async function presentRecallGroups(
   )
 }
 
-async function openTarget(block: Block, match: LexicalRecallMatch, targets?: readonly Block[]) {
+async function openTarget(
+  block: Block,
+  match: LexicalRecallMatch,
+  targets?: readonly Block[],
+  localTargets?: readonly Block[]
+) {
+  // A search result may be a different revision of a block still on screen.
+  let resolver: Resolver | undefined
   try {
-    const resolver = await ResolverCache.getResolver(block)
-    return await resolver.getRecallTarget(match, targets)
+    const Reader = Resolver.getClass(block.resolver)
+    resolver = new Reader(block)
+    return await resolver.getRecallTarget(match, targets, localTargets)
   } catch (error) {
     if (error instanceof UnknownResolverError) return null
     throw error
+  } finally {
+    await resolver?.dispose()
   }
 }
 
@@ -59,12 +63,13 @@ export async function presentLexicalMatches(
   matches: LexicalRetrievalMatch[]
 ): Promise<RecallGroup[]> {
   const owners = await Resolver.collectRecallOwners(matches)
+  const candidates = matches.map(({ block }) => owners.get(block.id) ?? block)
   // Keep the excerpt of the first hit. Resolve each reading target only once.
   const pending = new Map<number, Promise<RecallTarget | null>>()
   const targets = await Promise.all(
-    matches.map((match) => {
-      const block = owners.get(match.block.id) ?? match.block
-      const target = pending.get(block.id) ?? openTarget(block, match)
+    matches.map((match, index) => {
+      const block = candidates[index]!
+      const target = pending.get(block.id) ?? openTarget(block, match, undefined, candidates)
       pending.set(block.id, target)
       return target
     })

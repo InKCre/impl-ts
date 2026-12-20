@@ -8,7 +8,7 @@ import {
   ExtensionRegistryOriginResolver,
   DEFAULT_EXTENSION_REGISTRY_ORIGIN,
   getGitHubExtensionRelease,
-  supportsGitHubExtensionSdk,
+  type GitHubExtensionRelease,
   localStorageAdapter,
   registerCoreResolvers,
   TextResolver,
@@ -30,12 +30,14 @@ import {
   type ExtensionModule,
   type ExtensionSetupContribution,
 } from '@inkcre/core'
+import { satisfies } from 'semver'
 import { createInstance } from '@module-federation/runtime'
 import {
   ExtensionManager,
   RegistryReleaseReader,
   HostSdkCompatibilityError,
   type WebExtensionModule,
+  type ReleaseRecord,
 } from '@inkcre/extension-runtime-web'
 import * as InKCreCore from '@inkcre/core'
 import * as InKCreUi from '@inkcre/ui-web'
@@ -87,53 +89,46 @@ export const WEB_PEER_IDENTITY = {
   defaultName: defaultWebPeerName(),
 }
 
+export const hasConnectedConfig = Vue.computed(() =>
+  Boolean(configStore.metaConfig.INKCRE_PGREST_URL && configStore.metaConfig.INKCRE_JWT_SECRET)
+)
 export const currentWebPeer = Vue.shallowRef<Pick<Peer, 'id' | 'name'> | null>(null)
 
 export async function refreshCurrentWebPeer(): Promise<void> {
-  const peerId = configStore.metaConfig.INKCRE_PEER_ID
-  const origin = configStore.metaConfig.INKCRE_PGREST_URL
+  const meta = { ...configStore.metaConfig }
   currentWebPeer.value = null
   try {
     const peer = await Peer.getSelf()
-    if (
-      peerId === configStore.metaConfig.INKCRE_PEER_ID &&
-      origin === configStore.metaConfig.INKCRE_PGREST_URL
-    ) {
+    if (sameConnection(meta, configStore.metaConfig)) {
       currentWebPeer.value = { id: peer.id, name: peer.name }
     }
   } catch {}
 }
 
 export function setupResolvers(): void {
-  MarkdownResolver.previewRenderer = ContentPreview
-  MarkdownResolver.solvedContentRenderer = ContentHtml
-  TextResolver.previewRenderer = ContentPreview
-  SourceResolver.previewRenderer = ContentPreview
-  AudioResolver.previewRenderer = ContentPreview
-  EpubResolver.previewRenderer = ContentPreview
-  FileResolver.previewRenderer = ContentPreview
-  ImageResolver.previewRenderer = ContentPreview
-  PdfResolver.previewRenderer = ContentPreview
-  VideoResolver.previewRenderer = ContentPreview
-  HtmlResolver.previewRenderer = ContentPreview
-  ZipResolver.previewRenderer = ContentPreview
-  TextResolver.solvedContentRenderer = ContentText
-  SourceResolver.solvedContentRenderer = ContentText
-  AudioResolver.solvedContentRenderer = ContentAudio
-  EpubResolver.solvedContentRenderer = ContentFile
-  FileResolver.solvedContentRenderer = ContentFile
-  ImageResolver.solvedContentRenderer = ContentImage
-  PdfResolver.solvedContentRenderer = ContentFile
-  VideoResolver.solvedContentRenderer = ContentVideo
-  HtmlResolver.solvedContentRenderer = ContentHtml
-  ZipResolver.solvedContentRenderer = ContentFile
+  for (const [resolver, renderer] of [
+    [TextResolver, ContentText],
+    [SourceResolver, ContentText],
+    [MarkdownResolver, ContentHtml],
+    [HtmlResolver, ContentHtml],
+    [ImageResolver, ContentImage],
+    [AudioResolver, ContentAudio],
+    [VideoResolver, ContentVideo],
+    [EpubResolver, ContentFile],
+    [PdfResolver, ContentFile],
+    [ZipResolver, ContentFile],
+    [FileResolver, ContentFile],
+  ] as const) {
+    resolver.previewRenderer = ContentPreview
+    resolver.solvedContentRenderer = renderer
+  }
   registerCoreResolvers()
 
   console.log('[Core] Resolver components registered')
 }
 
 type AppExtensionModule = WebExtensionModule & ExtensionModule
-type AppExtensionManager = ExtensionManager<AppExtensionModule>
+export type AppExtensionManager = ExtensionManager<AppExtensionModule>
 
 let extensionHost: AppExtensionManager | null = null
 let extensionHostStartup: Promise<void> | null = null
@@ -241,9 +236,13 @@ export function getExtensionRegistry(): RegistryReleaseReader {
 }
 
 export function isCompatibleWithCurrentWebSdk(
-  release: Parameters<typeof supportsGitHubExtensionSdk>[0]
+  release: GitHubExtensionRelease | ReleaseRecord
 ): boolean {
-  return supportsGitHubExtensionSdk(release, '@inkcre/core', corePackageJson.version)
+  const target = 'descriptor' in release ? release.descriptor : release.module_federation
+  return (
+    target?.host_sdk === '@inkcre/core' &&
+    satisfies(corePackageJson.version, target.host_sdk_version.replace(/,/g, ' '))
+  )
 }
 
 export function getExtensionRegistryOrigin(): Promise<string> {
@@ -266,13 +265,26 @@ export async function adoptWebPeerRuntime(runtime: WebPeerRuntime): Promise<void
   await applyWebPeerParticipation(runtime, { ...configStore.metaConfig })
 }
 
-function prepareLocalExtensionHost(meta: MetaConfig): void {
-  if (
-    extensionHostConnection?.INKCRE_PEER_ID !== meta.INKCRE_PEER_ID ||
-    extensionHostConnection?.INKCRE_PGREST_URL !== meta.INKCRE_PGREST_URL ||
-    extensionHostConnection?.INKCRE_JWT_SECRET !== meta.INKCRE_JWT_SECRET
+function sameConnection(left: MetaConfig | null, right: MetaConfig): boolean {
+  return (
+    left?.INKCRE_PEER_ID === right.INKCRE_PEER_ID &&
+    left.INKCRE_PGREST_URL === right.INKCRE_PGREST_URL &&
+    left.INKCRE_JWT_SECRET === right.INKCRE_JWT_SECRET
   )
-    initializeExtensionHost()
+}
+
+export function captureExtensionHost() {
+  const host = getExtensionHost()
+  const meta = { ...configStore.metaConfig }
+  return {
+    host,
+    meta,
+    isCurrent: () => extensionHost === host && sameConnection(meta, configStore.metaConfig),
+  }
+}
+
+function prepareLocalExtensionHost(meta: MetaConfig): void {
+  if (!sameConnection(extensionHostConnection, meta)) initializeExtensionHost()
   extensionHostConnectionReady.value = true
 }
 
@@ -281,15 +293,9 @@ async function applyWebPeerParticipation(runtime: WebPeerRuntime, meta: MetaConf
   prepareLocalExtensionHost(meta)
   if (meta.peer_lease_renew_interval_seconds === 0) {
     webPeerConnectionState.value = 'connecting'
-    await JobManager.stopWorker()
-    if (!ownsWebPeerConnection(runtime, meta)) return
-    await webPeerTelemetryInitialization?.catch(() => {
-      console.error('[Core] Optional telemetry initialization failed during shutdown.')
-    })
-    if (!ownsWebPeerConnection(runtime, meta)) return
-    await shutdownTelemetry()
-    if (!ownsWebPeerConnection(runtime, meta)) return
-    webPeerConnectionState.value = 'disabled'
+    const ownsConnection = () => ownsWebPeerConnection(runtime, meta)
+    await stopWorkerAndTelemetry(ownsConnection)
+    if (ownsConnection()) webPeerConnectionState.value = 'disabled'
     return
   }
   webPeerConnectionState.value = 'ready'
@@ -309,9 +315,7 @@ function ownsWebPeerConnection(runtime: WebPeerRuntime, meta: MetaConfig): boole
   const current = configStore.metaConfig
   return (
     webPeerRuntime === runtime &&
-    current.INKCRE_PEER_ID === meta.INKCRE_PEER_ID &&
-    current.INKCRE_PGREST_URL === meta.INKCRE_PGREST_URL &&
-    current.INKCRE_JWT_SECRET === meta.INKCRE_JWT_SECRET &&
+    sameConnection(current, meta) &&
     current.peer_lease_renew_interval_seconds === meta.peer_lease_renew_interval_seconds
   )
 }
@@ -319,7 +323,6 @@ function ownsWebPeerConnection(runtime: WebPeerRuntime, meta: MetaConfig): boole
 async function finishWebPeerConnection(runtime: WebPeerRuntime, meta: MetaConfig): Promise<void> {
   try {
     await runtime.start()
-    if (!ownsWebPeerConnection(runtime, meta)) return
     await applyWebPeerParticipation(runtime, meta)
   } catch (error) {
     if (webPeerRuntime !== runtime) return
@@ -336,14 +339,16 @@ async function stopWebPeerBackgroundRuntime(): Promise<void> {
   webPeerRuntime?.stop()
   webPeerRuntime = null
   webPeerConnectionState.value = 'idle'
+  await stopWorkerAndTelemetry(() => webPeerRuntime === null)
+}
+
+async function stopWorkerAndTelemetry(stillCurrent: () => boolean): Promise<void> {
   await JobManager.stopWorker()
-  if (webPeerRuntime !== null) return
+  if (!stillCurrent()) return
   await webPeerTelemetryInitialization?.catch(() => {
     console.error('[Core] Optional telemetry initialization failed during shutdown.')
   })
-  if (webPeerRuntime !== null) return
-  await shutdownTelemetry()
-  if (webPeerRuntime !== null) return
+  if (stillCurrent()) await shutdownTelemetry()
 }
 
 export async function stopWebPeerRuntime(): Promise<void> {
@@ -361,22 +366,12 @@ export async function stopWebPeerRuntime(): Promise<void> {
 }
 
 export async function prepareWebPeerConfigurationChange(next: MetaConfig): Promise<void> {
-  const current = configStore.metaConfig
-  const sameConnection =
-    next.INKCRE_PGREST_URL === current.INKCRE_PGREST_URL &&
-    next.INKCRE_PEER_ID === current.INKCRE_PEER_ID &&
-    next.INKCRE_JWT_SECRET === current.INKCRE_JWT_SECRET
-  if (!sameConnection) await stopWebPeerRuntime()
+  if (!sameConnection(next, configStore.metaConfig)) await stopWebPeerRuntime()
   else if (next.peer_lease_renew_interval_seconds === 0) await stopWebPeerBackgroundRuntime()
 }
 
 export async function startConfiguredWebPeerRuntime(): Promise<void> {
-  if (
-    webPeerRuntime ||
-    !configStore.metaConfig.INKCRE_PGREST_URL ||
-    !configStore.metaConfig.INKCRE_JWT_SECRET
-  )
-    return
+  if (webPeerRuntime || !hasConnectedConfig.value) return
   const meta = { ...configStore.metaConfig }
   const candidate = WebPeerRuntime.forConnection(meta, WEB_PEER_IDENTITY)
   webPeerRuntime = candidate
@@ -395,70 +390,25 @@ export async function startConfiguredWebPeerRuntime(): Promise<void> {
   }
 }
 
+function singleton(version: string, lib: () => object, requiredVersion: string | false = false) {
+  return { version, lib, shareConfig: { singleton: true, requiredVersion } }
+}
+
 export function initializeModuleFederation(): void {
+  const deps = packageJson.dependencies
   moduleFederation = createInstance({
     name: 'host',
     remotes: [],
     shared: {
-      '@inkcre/ui-web': {
-        version: packageJson.dependencies['@inkcre/ui-web'],
-        lib: () => InKCreUi,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: packageJson.dependencies['@inkcre/ui-web'],
-        },
-      },
-      zod: {
-        version: packageJson.dependencies.zod,
-        lib: () => Zod,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: packageJson.dependencies.zod,
-        },
-      },
-      vue: {
-        version: packageJson.dependencies.vue,
-        lib: () => Vue,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      pinia: {
-        version: packageJson.dependencies.pinia,
-        lib: () => Pinia,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      'vue-router': {
-        version: packageJson.dependencies['vue-router'],
-        lib: () => VueRouter,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      '@vueuse/core': {
-        version: packageJson.dependencies['@vueuse/core'],
-        lib: () => VueUse,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
-      '@inkcre/core': {
-        version: corePackageJson.version,
-        lib: () => InKCreCore,
-        shareConfig: {
-          singleton: true,
-          requiredVersion: false,
-        },
-      },
+      '@inkcre/ui-web': singleton(deps['@inkcre/ui-web'], () => InKCreUi, deps['@inkcre/ui-web']),
+      zod: singleton(deps.zod, () => Zod, deps.zod),
+      vue: singleton(deps.vue, () => Vue),
+      pinia: singleton(deps.pinia, () => Pinia),
+      'vue-router': singleton(deps['vue-router'], () => VueRouter),
+      '@vueuse/core': singleton(deps['@vueuse/core'], () => VueUse),
+      '@inkcre/core': singleton(corePackageJson.version, () => InKCreCore),
     },
   })
-
   console.log('[Core] Module Federation initialized')
 }
 
@@ -467,37 +417,17 @@ export function shouldLoadPeerConfigAtBootstrap(pathname: string): boolean {
 }
 
 export async function initializeCore(options: { loadPeerConfig?: boolean } = {}): Promise<void> {
-  await configStore.initializeMeta(localStorageAdapter)
-  await configStore.saveMeta()
-  let preparedMeta: MetaConfig | null = null
-  const requirePeerConnection = options.loadPeerConfig ?? true
-  if (
-    requirePeerConnection &&
-    configStore.metaConfig.INKCRE_PGREST_URL &&
-    configStore.metaConfig.INKCRE_JWT_SECRET
-  ) {
-    const meta = { ...configStore.metaConfig }
-    const candidate = WebPeerRuntime.forConnection(meta, WEB_PEER_IDENTITY)
-    webPeerRuntime = candidate
-    webPeerConnectionState.value = 'connecting'
-    try {
-      const peer = await candidate.prepare()
-      if (!ownsWebPeerConnection(candidate, meta)) return
-      configStore.peerConfig = PeerConfigSchema.parse(peer.config)
-      currentWebPeer.value = { id: peer.id, name: peer.name }
-      preparedMeta = meta
-      void finishWebPeerConnection(candidate, meta)
-    } catch (error) {
-      candidate.stop()
-      if (webPeerRuntime === candidate) webPeerConnectionState.value = 'failed'
-      throw error
-    }
+  try {
+    await configStore.initializeMeta(localStorageAdapter, { persistPeerIds: true })
+  } catch (error) {
+    // The Settings route can repair local data without starting a Peer.
+    if (options.loadPeerConfig !== false) throw error
   }
   PeerManager.setupBuiltinOutbounds()
   setupResolvers()
   initializeModuleFederation()
   initializeExtensionHost()
-  if (preparedMeta) prepareLocalExtensionHost(preparedMeta)
+  if (options.loadPeerConfig !== false) await startConfiguredWebPeerRuntime()
   console.log('[Core] Initialization complete')
 }
 

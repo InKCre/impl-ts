@@ -24,14 +24,16 @@ export const ConnectionSettingsSchema = z
   })
 export type ConnectionSettings = z.infer<typeof ConnectionSettingsSchema>
 
-export function readConnectionSettings(input: unknown, current: MetaConfig): ConnectionSettings {
+export function readConnectionSettings(input: unknown, current?: MetaConfig): ConnectionSettings {
   if (typeof input === 'object' && input !== null && 'connections' in input) {
     return ConnectionSettingsSchema.parse(input)
   }
+  current ??= MetaConfigSchema.parse(input)
   if (!current.INKCRE_PGREST_URL || !current.INKCRE_JWT_SECRET) {
     return { connections: [], activeConnectionId: null }
   }
-  const id = crypto.randomUUID()
+  // A legacy single connection has no separate local id until it is saved.
+  const id = current.INKCRE_PEER_ID
   return {
     activeConnectionId: id,
     connections: [{ id, name: new URL(current.INKCRE_PGREST_URL).host, config: current }],

@@ -4,9 +4,10 @@ import { DBAPIClient } from '../base/db-api'
 import { BlockRefZ, type BlockRef } from './block'
 import { makeNumberProp, makeObjectProp } from '../utils/vue-props'
 
+type Endpoint = 'from_' | 'to_' | 'both'
 export type RelationRef = number
-export const makeRelationProp = (v?: any) => makeObjectProp<Relation>(v)
-export const makeRelationRefProp = (v?: any) => makeNumberProp<RelationRef>(v)
+export const makeRelationProp = (value?: Relation) => makeObjectProp(value)
+export const makeRelationRefProp = (value?: RelationRef) => makeNumberProp(value)
 export const RelationRefZ = z.number()
 
 export class Relation extends Z.class({
@@ -31,36 +32,32 @@ export class Relation extends Z.class({
   }
 
   static async find(id: RelationRef): Promise<Relation | null> {
-    const result = await this.dbApi.from().select().eq('id', id).maybeSingle()
-    if (result.error) throw result.error
-    return result.data ? Relation.parse(result.data) : null
+    const { data } = await this.dbApi.from().select().eq('id', id).maybeSingle().throwOnError()
+    return data ? Relation.parse(data) : null
   }
 
   static async getAll(): Promise<Relation[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((item) => Relation.parse(item))
+    const { data } = await this.dbApi.from().select().throwOnError()
+    return data.map((item) => Relation.parse(item))
   }
 
   static async getEndpointPage(options: {
     blockIds: Iterable<BlockRef>
-    endpoint: 'from_' | 'to_'
+    endpoint: Endpoint
     contents?: Iterable<string>
     cursor?: RelationRef
     limit: number
   }): Promise<Relation[]> {
     const blockIds = [...new Set(options.blockIds)]
     if (blockIds.length === 0 || options.limit <= 0) return []
-    let query = this.dbApi
-      .from()
-      .select()
-      .in(options.endpoint, blockIds)
+    let query = this.forBlocks(blockIds, options.endpoint)
       .order('id', { ascending: false })
       .limit(options.limit)
-    const contents = [...new Set(options.contents ?? [])]
+    const contents = [...new Set(options.contents)]
     if (contents.length > 0) query = query.in('content', contents)
     if (options.cursor !== undefined) query = query.lt('id', options.cursor)
-    const result = await query
-    if (result.error) throw result.error
-    return (result.data ?? []).map((item) => Relation.parse(item))
+    const { data } = await query.throwOnError()
+    return data.map((item) => Relation.parse(item))
   }
 
   /**
@@ -68,8 +65,8 @@ export class Relation extends Z.class({
    * @param blockId - The block ID to find relations for
    */
   static async getByBlock(blockId: BlockRef): Promise<Relation[]> {
-    const result = await this.dbApi.from().select().or(`from_.eq.${blockId},to_.eq.${blockId}`)
-    return (result.data ?? []).map((item) => Relation.parse(item))
+    const { data } = await this.forBlocks([blockId]).throwOnError()
+    return data.map((item) => Relation.parse(item))
   }
 
   /**
@@ -78,16 +75,19 @@ export class Relation extends Z.class({
    * @param pattern - The content pattern to match (prefix match)
    */
   static async getByPattern(blockId: BlockRef, pattern: string): Promise<Relation[]> {
-    const result = await this.dbApi
-      .from()
-      .select()
-      .or(`from_.eq.${blockId},to_.eq.${blockId}`)
-      .like('content', `${pattern}%`)
-    return (result.data ?? []).map((item) => Relation.parse(item))
+    const { data } = await this.forBlocks([blockId]).like('content', `${pattern}%`).throwOnError()
+    return data.map((item) => Relation.parse(item))
+  }
+
+  private static forBlocks(ids: BlockRef[], endpoint: Endpoint = 'both') {
+    const query = this.dbApi.from().select()
+    if (endpoint !== 'both') return query.in(endpoint, ids)
+    const filter = `in.(${ids.join(',')})`
+    return query.or(`from_.${filter},to_.${filter}`)
   }
 
   public async update(): Promise<Relation> {
-    return Relation.dbApi.first(await Relation.dbApi.upsert(this).select())
+    return Relation.dbApi.first(await Relation.dbApi.upsert(this).select().throwOnError())
   }
 }
 
@@ -96,6 +96,6 @@ export class RelationForm extends Z.class({
   id: z.undefined(),
 }) {
   public async create() {
-    return Relation.parse((await Relation.dbApi.insert(this).select()).data?.[0])
+    return Relation.dbApi.first(await Relation.dbApi.insert(this).select().throwOnError())
   }
 }

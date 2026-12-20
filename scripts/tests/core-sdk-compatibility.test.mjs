@@ -1,9 +1,13 @@
+import { resolveObjectURL } from 'node:buffer'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import {
   authStore,
   Block,
+  GraphNavigationRetrievalManager as graph,
+  PdfResolver,
+  Relation,
   BlockForm,
   configStore,
   databaseRuntimeContract,
@@ -19,6 +23,7 @@ import {
   PeerOutcomeUnknown,
   presentRecallGroups,
   Resolver,
+  ResolverCache,
   TextResolver,
   DBAPIClient,
   PostgreSQLBinaryStorage,
@@ -183,24 +188,99 @@ void test('stored file wrappers preserve legacy and malformed content at the sto
   )
 })
 
-void test('optional recall APIs preserve an ordinary resolver and its original match', async () => {
+void test('recall keeps the original match and leaves mounted previews alone', async (t) => {
   TextResolver.previewRenderer = { render: () => null }
   TextResolver.solvedContentRenderer = { render: () => null }
   Resolver.register(TextResolver.type, TextResolver)
-  const block = Block.parse({
-    id: 1,
-    resolver: TextResolver.type,
-    content: 'article',
-    storage: null,
-    updated_at: '2026-10-21T00:00:00Z',
-  })
+  const article = { id: 1, resolver: TextResolver.type, content: 'article', storage: null }
+  const block = Block.parse({ ...article, updated_at: '2026-10-21T00:00:00Z' })
   const match = { block, label: 'Article', excerpt: 'article', evidence: 'text_substring', rank: 1 }
-  const resolver = new TextResolver(block)
-  assert.equal(await resolver.getRecallTarget(match), null)
+  const preview = await ResolverCache.getResolver(
+    Block.parse({ ...article, updated_at: new Date(0) })
+  )
+  t.after(() => ResolverCache.invalidate(block.id))
+  const dispose = t.mock.method(TextResolver.prototype, 'dispose')
+  assert.equal(await preview.getRecallTarget(match), null)
   const [group] = await presentLexicalMatches([match])
+  assert.equal(dispose.mock.callCount(), 1)
+  assert.equal(dispose.mock.calls[0].this.block, block)
+  assert.equal(await ResolverCache.getResolver(preview.block), preview)
   assert.equal(group.block, block)
   assert.equal(group.readable, false)
   assert.equal(group.matches[0], match)
+})
+
+void test('file previews use stored sizes including zero, without reading storage', async (t) => {
+  const block = Block.parse({
+    id: 42,
+    storage: -4,
+    resolver: PdfResolver.type,
+    content: encodeBlockFileContent('ptr', { size: 0 }),
+  })
+  const read = t.mock.method(block, 'getHydratedContent', async () => new Uint8Array())
+  const pdf = new PdfResolver(block)
+  assert.deepEqual(await pdf.getPreviewContent(), { byte_size: 0 })
+  assert.equal(read.mock.callCount(), 0)
+  assert.equal(pdf.solvedContentState.value.status, 'idle')
+  await pdf.getSolvedContent()
+  assert.equal(read.mock.callCount(), 1)
+  await pdf.dispose()
+})
+
+void test('a legacy PDF preview measures bytes without allocating an object URL', async (t) => {
+  const create = t.mock.method(URL, 'createObjectURL')
+  const pdf = new PdfResolver({ getHydratedContent: async () => Uint8Array.of(37, 80, 68, 70) })
+  assert.deepEqual(await pdf.getPreviewContent(), { byte_size: 4 })
+  assert.equal(create.mock.callCount(), 0)
+  const first = await pdf.getSolvedContent()
+  assert.equal(resolveObjectURL(first.objectUrl).type, 'application/pdf')
+  assert.equal(await pdf.getSolvedContent(), first)
+  const next = await pdf.getSolvedContent({ refresh: true })
+  assert.equal(resolveObjectURL(first.objectUrl), undefined)
+  assert.equal(resolveObjectURL(next.objectUrl).size, 4)
+  await pdf.dispose()
+  assert.equal(resolveObjectURL(next.objectUrl), undefined)
+})
+
+void test('neighborhood pagination retains the cursor when an endpoint is missing', async (t) => {
+  const rows = [4, 3, 2].map((id) => Relation.parse({ id, from_: 1, to_: id, content: 'link' }))
+  const page = t.mock.method(Relation, 'getEndpointPage', async () => rows)
+  t.mock.method(Block, 'getMany', async () =>
+    [1, 4].map((id) => Block.parse({ id, resolver: TextResolver.type, storage: null, content: '' }))
+  )
+  const result = await graph.getBlockNeighborhood(1, { limit: 2 })
+  assert.equal(page.mock.callCount(), 1)
+  assert.deepEqual(result.graph.relations, [rows[0]])
+  assert.equal(result.next_cursor, 3)
+  assert.equal(await graph.getBlockNeighborhood(3), null)
+})
+
+void test('reverse traversal retains path order and counts both search frontiers', async (t) => {
+  const edges = [
+    [1, 2],
+    [2, 3],
+    [4, 3],
+  ].map(([from_, to_], id) => Relation.parse({ id: id + 1, from_, to_, content: 'link' }))
+  t.mock.method(Block, 'count', async (ids) => ids.filter((id) => id <= 4).length)
+  const reads = t.mock.method(Block, 'getMany', async (ids) =>
+    ids.map((id) => Block.parse({ id, resolver: TextResolver.type, storage: null, content: '' }))
+  )
+  t.mock.method(Relation, 'getEndpointPage', async ({ endpoint, blockIds }) =>
+    edges.filter((edge) => blockIds.has(edge[endpoint]))
+  )
+  const reverse = (options) => graph.findPath(3, 1, { direction: 'in', ...options })
+  const result = await reverse({ maxExploredBlocks: 4 })
+  assert.deepEqual(result.block_path, [3, 2, 1])
+  assert.deepEqual(result.relation_path, [2, 1])
+  assert.deepEqual(
+    reads.mock.calls.map(({ arguments: [ids] }) => ids),
+    [[3, 2, 1]]
+  )
+  assert.equal((await graph.findPath(3, 5, { maxHops: 0 })).status, 'not_found')
+  assert.equal((await graph.findPath(3, 3, { maxHops: 0 })).status, 'found')
+  assert.equal((await reverse({ maxExploredBlocks: 3 })).status, 'limit_reached')
+  assert.equal((await reverse({ maxHops: 1 })).status, 'limit_reached')
+  assert.equal((await graph.findPath(3, 1, { direction: 'out' })).status, 'not_found')
 })
 
 void test('a recording can own both transcripts without absorbing notes or disputed parts', async () => {

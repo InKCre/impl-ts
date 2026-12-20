@@ -1,45 +1,29 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { jobCardProps, jobCardEmits } from './JobCard'
-import { JobStatus } from '@inkcre/core'
+import { type Job, JobStatus } from '@inkcre/core'
 import dayjs from 'dayjs'
 
-const props = defineProps(jobCardProps)
-const emit = defineEmits(jobCardEmits)
+const props = defineProps<{ job: Job }>()
+const emit = defineEmits<{ click: [] }>()
 const { t } = useI18n()
 
-const statusColor = computed(() => {
-  switch (props.job.status) {
-    case JobStatus.TIMED_OUT:
-    case JobStatus.FAILED:
-      return 'status--failed'
-    default:
-      return ''
-  }
-})
-
-const formatDate = (date: Date | null) => {
-  if (!date) return t('job.notAvailable')
-  return dayjs(date).format('YYYY-MM-DD HH:mm:ss')
-}
-
-const onClick = () => {
-  emit('click')
-}
+const failed = computed(
+  () => props.job.status === JobStatus.TIMED_OUT || props.job.status === JobStatus.FAILED
+)
 </script>
 
 <template>
-  <div class="job-card" @click="onClick">
+  <div class="job-card" @click="emit('click')">
     <div class="job-card__header">
       <span class="job-card__id">#{{ job.id }}</span>
-      <span class="job-card__status" :class="statusColor">
+      <span class="job-card__status" :class="{ 'status--failed': failed }">
         {{ job.status }}
       </span>
     </div>
     <div class="job-card__dates">
       <span class="job-card__date">
-        {{ t('job.createdAt') }}: {{ formatDate(job.created_at) }}
+        {{ t('job.createdAt') }}: {{ dayjs(job.created_at).format('YYYY-MM-DD HH:mm:ss') }}
       </span>
     </div>
   </div>

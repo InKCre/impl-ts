@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { parseCollection, parseResource, safeHttpUrl } from '../../src/content.ts'
 
-const resource = (text: string) => JSON.stringify({ href: 'test.ics', text })
+const resource = (text: string) => ({ href: 'test.ics', text })
 const fixture = (name: string) =>
   readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
 
@@ -86,7 +86,6 @@ void test('unsafe photos and links cannot become active content; remote photos r
       resource(`BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Test\r\nPHOTO:${photo}\r\nEND:VCARD`),
       'contact'
     )
-    assert.equal(result.kind, 'contact')
     assert.equal(result.kind, 'contact')
     assert.equal(result.photo, embedded)
     assert.equal(result.photoLink, link)

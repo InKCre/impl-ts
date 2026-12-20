@@ -16,12 +16,9 @@
   "devDependencies": {
     "@inkcre/ext-dev-utils": "workspace:*",
     "@inkcre/ui-web": "2.7.0",
-    "@module-federation/vite": "^1.1.0",
-    "@vitejs/plugin-vue": "^6.0.1",
     "@vue/tsconfig": "catalog:",
     "sass-embedded": "^1.90.0",
     "typescript": "catalog:",
-    "vite": "^7.0.6",
     "vue-tsc": "catalog:",
     "zod": "^4.6.7"
   },

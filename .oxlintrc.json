@@ -16,6 +16,10 @@
   ],
   "overrides": [
     {
+      "files": ["packages/core/src/**/*.ts", "apps/webext/**/*.{ts,vue}"],
+      "rules": { "typescript/no-unnecessary-type-assertion": "error" }
+    },
+    {
       "files": ["packages/core/src/database/database.generated.ts"],
       "rules": {
         "typescript/no-duplicate-type-constituents": "off",
@@ -30,6 +34,13 @@
         "argsIgnorePattern": "^_",
         "varsIgnorePattern": "^_"
       }
-    ]
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "no-else-return": "error",
+    "no-useless-catch": "error",
+    "no-useless-return": "error",
+    "unicorn/no-lonely-if": "error"
   }
 }

@@ -1,72 +1,84 @@
-import { computed, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, reactive, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Job, JobManager } from '@inkcre/core'
-import type { JsonEditorValidation } from '@inkcre/ui-web'
+import { useMutation, useQueryClient } from '@tanstack/vue-query'
+import { CronForm, SOURCE_COLLECT_JOB_TYPE } from '@inkcre/core'
+import { type Collection, sourceCrons, useStartCollection } from '../../../queries/sources.ts'
 
-export function useJobCreator(options: {
-  sourceId: ComputedRef<number>
-  jobs: Ref<Job[]>
-  isBusy: () => boolean
-  onCreated: (job: Job) => unknown
-}) {
+type Draft =
+  | ({ kind: 'job'; validated?: string } & Collection)
+  | { kind: 'schedule'; schedule: string }
+
+const defaultSchedule = '0 * * * *'
+
+export function useJobCreator(
+  source: number,
+  blocked: Ref<boolean>,
+  onCreated: (id: number) => void
+) {
   const { t } = useI18n()
-  const jobKind = ref<'ordinary' | 'backfill'>('ordinary')
-  const jobConfig = ref('{}')
-  const jobValidation = ref<JsonEditorValidation>()
-  const jobError = ref('')
-  const jobSaving = ref(false)
-  const newJobOpen = ref(false)
+  const client = useQueryClient()
+  const draft = ref<Draft | null>(null)
+  const job = useStartCollection(source)
+  const schedule = useMutation({
+    mutationFn: (schedule: string) =>
+      CronForm.parse({
+        schedule,
+        job_type: SOURCE_COLLECT_JOB_TYPE,
+        job_parameters: { source },
+      }).create(),
+    onSuccess: () => {
+      void client.invalidateQueries(sourceCrons(source))
+    },
+  })
+  const saving = computed(() => job.isPending.value || schedule.isPending.value)
+  const error = computed(() => {
+    if (job.isError.value) return t('source.runFailed')
+    if (schedule.isError.value) return t('source.scheduleFailed')
+    return ''
+  })
+  const dirty = computed(() => {
+    const form = draft.value
+    if (!form) return false
+    return form.kind === 'job' ? form.config !== '{}' : form.schedule !== defaultSchedule
+  })
+  const canSubmit = computed(() => {
+    const form = draft.value
+    if (!form || blocked.value || saving.value) return false
+    return form.kind === 'schedule' || form.validated === form.config
+  })
 
-  const canCreateJob = computed(
-    () => jobConfig.value.trim() !== '' && (!jobValidation.value || jobValidation.value.valid)
-  )
-
-  function onNewJob(): void {
-    jobKind.value = 'ordinary'
-    jobConfig.value = '{}'
-    jobValidation.value = undefined
-    jobError.value = ''
-    newJobOpen.value = true
+  function open(kind: Draft['kind']) {
+    job.reset()
+    schedule.reset()
+    draft.value =
+      kind === 'job'
+        ? { kind, intent: 'ordinary', config: '{}' }
+        : { kind, schedule: defaultSchedule }
   }
 
-  function onCloseJob(): void {
-    if (!newJobOpen.value || jobSaving.value) return
-    if (jobConfig.value !== '{}' && !window.confirm(t('source.discardChanges'))) return
-    newJobOpen.value = false
+  function close() {
+    if (saving.value || (dirty.value && !window.confirm(t('source.discardChanges')))) return
+    draft.value = null
   }
 
-  async function onCreateJob(): Promise<void> {
-    if (options.isBusy() || !canCreateJob.value) return
-    jobSaving.value = true
-    jobError.value = ''
-    let created: Job
-    try {
-      created = await JobManager.create(
-        jobKind.value === 'ordinary' ? 'core.source.collect.v1' : 'core.source.backfill.v1',
-        { source: options.sourceId.value, config: JSON.parse(jobConfig.value) }
-      )
-      options.jobs.value = [created, ...options.jobs.value]
-      jobConfig.value = '{}'
-      newJobOpen.value = false
-    } catch {
-      jobError.value = t('source.runFailed')
-      return
-    } finally {
-      jobSaving.value = false
+  function submit() {
+    const form = draft.value
+    if (!form || !canSubmit.value) return
+    if (form.kind === 'job') {
+      job.mutate(form, {
+        onSuccess: (created) => {
+          draft.value = null
+          onCreated(created.id)
+        },
+      })
+    } else {
+      schedule.mutate(form.schedule, {
+        onSuccess: () => {
+          draft.value = null
+        },
+      })
     }
-    await options.onCreated(created)
   }
 
-  return {
-    jobKind,
-    jobConfig,
-    jobValidation,
-    jobError,
-    jobSaving,
-    newJobOpen,
-    canCreateJob,
-    onNewJob,
-    onCloseJob,
-    onCreateJob,
-  }
+  return reactive({ draft, error, saving, dirty, canSubmit, open, close, submit })
 }

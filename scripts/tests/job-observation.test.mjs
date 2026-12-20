@@ -6,10 +6,14 @@ import { pathToFileURL } from 'node:url'
 import { Job, configStore, flushTelemetry } from '../../packages/core/dist/index.js'
 import { DatabaseClient, ObservabilityClient } from '../../packages/core/dist/sdk/sdk.js'
 import { defaultObservationWindow } from '../../apps/web/src/components/obsrv/ObservationExplorer/ObservationExplorer.ts'
+import { sourceJobs } from '../../apps/web/src/queries/sources.ts'
 import { useJobCreator } from '../../apps/web/src/views/sources/source/use-job-creator.ts'
 
 const appRequire = createRequire(new URL('../../apps/web/package.json', import.meta.url))
-const { computed, createSSRApp, ref } = await import(pathToFileURL(appRequire.resolve('vue')))
+const { QueryClient, VueQueryPlugin } = await import(
+  pathToFileURL(appRequire.resolve('@tanstack/vue-query'))
+)
+const { createSSRApp, ref } = await import(pathToFileURL(appRequire.resolve('vue')))
 const { createI18n } = await import(pathToFileURL(appRequire.resolve('vue-i18n')))
 const { renderToString } = await import(pathToFileURL(appRequire.resolve('vue/server-renderer')))
 const messages = JSON.parse(
@@ -110,7 +114,9 @@ void test('submission closes the saved draft and another Peer can read it when d
   let confirmations = 0
   let discard = false
   let navigatedJob = null
-  const jobs = ref([])
+  const queryClient = new QueryClient()
+  const history = sourceJobs(4)
+  queryClient.setQueryData(history.queryKey, [])
   const transport = async (input, init) => {
     const url = new URL(input)
     if (url.pathname === '/configs') return Response.json(null)
@@ -142,7 +148,7 @@ void test('submission closes the saved draft and another Peer can read it when d
         closed_at: null,
       }
     }
-    return Response.json(storedJob)
+    return Response.json(url.searchParams.has('parameters') ? [storedJob] : storedJob)
   }
   context.mock.method(globalThis, 'fetch', transport)
   context.mock.method(console, 'warn', () => {})
@@ -160,31 +166,33 @@ void test('submission closes the saved draft and another Peer can read it when d
   let form
   const app = createSSRApp({
     setup() {
-      form = useJobCreator({
-        sourceId: computed(() => 4),
-        jobs,
-        isBusy: () => false,
-        onCreated: (job) => {
-          navigatedJob = job.id
-        },
+      form = useJobCreator(4, ref(false), (id) => {
+        navigatedJob = id
       })
       return () => null
     },
   })
+  app.use(VueQueryPlugin, { queryClient })
   app.use(createI18n({ legacy: false, locale: 'en', messages: { en: messages } }))
   try {
     await renderToString(app)
-    form.onNewJob()
-    form.jobKind.value = 'backfill'
-    form.jobConfig.value = '{"limit":20}'
-    await form.onCreateJob()
-    form.onCloseJob()
-    assert.equal(form.newJobOpen.value, false)
-    assert.equal(form.jobConfig.value, '{}')
-    assert.equal(form.jobError.value, '')
+    form.open('job')
+    form.draft.intent = 'backfill'
+    assert.equal(form.canSubmit, false)
+    form.draft.validated = form.draft.config
+    form.draft.config = '{"limit":20}'
+    form.submit()
+    assert.equal(writes, 0)
+    form.draft.validated = form.draft.config
+    form.submit()
+    await context.waitFor(() => assert.equal(form.saving, false))
+    form.close()
+    assert.equal(form.draft, null)
+    assert.equal(form.error, '')
     assert.equal(confirmations, 0)
     assert.equal(navigatedJob, 13)
-    assert.equal(jobs.value[0].id, 13)
+    assert.equal(queryClient.getQueryData(history.queryKey), undefined)
+    assert.equal((await queryClient.fetchQuery(history))[0].id, 13)
     assert.equal(writes, 1)
     await flushTelemetry()
     assert.ok(diagnosticWrites > 0)
@@ -206,25 +214,29 @@ void test('submission closes the saved draft and another Peer can read it when d
     })
     assert.deepEqual(observations.records, [])
 
-    form.onNewJob()
-    form.jobConfig.value = '{"limit":40}'
+    form.open('job')
+    assert.equal(form.draft.config, '{}')
+    form.draft.config = '{"limit":40}'
+    form.draft.validated = form.draft.config
     rejectSubmission = true
-    await form.onCreateJob()
-    assert.equal(form.newJobOpen.value, true)
-    assert.equal(form.jobConfig.value, '{"limit":40}')
-    assert.equal(form.jobError.value, messages.source.runFailed)
-    assert.equal(form.jobSaving.value, false)
-    form.onCloseJob()
-    assert.equal(form.newJobOpen.value, true)
-    assert.equal(form.jobConfig.value, '{"limit":40}')
+    form.submit()
+    await context.waitFor(() => assert.equal(form.saving, false))
+    assert.equal(form.draft.kind, 'job')
+    assert.equal(form.draft.config, '{"limit":40}')
+    assert.equal(form.error, messages.source.runFailed)
+    assert.equal(form.saving, false)
+    form.close()
+    assert.equal(form.draft.kind, 'job')
+    assert.equal(form.draft.config, '{"limit":40}')
     assert.equal(confirmations, 1)
     discard = true
-    form.onCloseJob()
-    form.onCloseJob()
-    assert.equal(form.newJobOpen.value, false)
+    form.close()
+    form.close()
+    assert.equal(form.draft, null)
     assert.equal(confirmations, 2)
     assert.equal(writes, 1)
   } finally {
+    queryClient.clear()
     await flushTelemetry()
     Object.assign(configStore.metaConfig, priorMeta)
     if (priorWindow === undefined) delete globalThis.window

@@ -292,13 +292,6 @@
     gap: sys-var(space, sm);
   }
 
-  &__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: sys-var(space, sm);
-    justify-content: flex-end;
-  }
-
   // Job List
   &__job-list {
     display: flex;

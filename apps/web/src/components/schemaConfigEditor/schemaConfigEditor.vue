@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { parseConfig } from './parse-config'
 import {
   InkAutoForm,
   InkJsonEditor,
   InkTabs,
   canRenderJsonSchema,
-  type FormValidation,
-  type JsonEditorValidation,
   type JSONSchema,
 } from '@inkcre/ui-web'
 
@@ -20,7 +19,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: string]
-  validation: [result: JsonEditorValidation]
+  validated: [text: string | undefined]
 }>()
 const { t } = useI18n()
 const visualSchema = computed<JSONSchema | null>(() =>
@@ -31,75 +30,31 @@ const tabs = computed(() => [
   { value: 'json', label: t('common.json') },
 ])
 const mode = ref<'visual' | 'json'>('json')
-const formData = ref<Record<string, unknown>>({})
+const formData = computed(() => parseConfig(props.modelValue))
 const modeError = ref(false)
-let lastEmitted = ''
-
-function parseObject(text: string): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(text)
-    return value !== null && typeof value === 'object' && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
-}
 
 watch(
   () => props.schema,
   () => {
     modeError.value = false
-    const object = parseObject(props.modelValue)
-    formData.value = object ?? {}
-    mode.value = visualSchema.value && object ? 'visual' : 'json'
+    mode.value = visualSchema.value && formData.value ? 'visual' : 'json'
   },
   { immediate: true }
 )
-watch(
-  () => props.modelValue,
-  (text) => {
-    if (text === lastEmitted) return
-    const object = parseObject(text)
-    if (object) formData.value = object
-  }
-)
 
-function updateVisual(value: Record<string, unknown>) {
-  formData.value = value
-  lastEmitted = JSON.stringify(value, null, 2)
-  emit('update:modelValue', lastEmitted)
-}
 function updateJson(text: string) {
   modeError.value = false
-  lastEmitted = text
   emit('update:modelValue', text)
 }
-function onVisualValidation(result: FormValidation) {
-  const text = JSON.stringify(formData.value, null, 2)
-  emit('validation', {
-    text,
-    status: result.status,
-    valid: result.valid,
-    messages: [...result.rootErrors, ...Object.values(result.errors).flat()],
-  })
-}
 function selectMode(value: string) {
-  if (value === 'json') {
-    modeError.value = false
-    emit('validation', { text: props.modelValue, status: 'pending', valid: false, messages: [] })
-    mode.value = 'json'
-    return
-  }
-  const object = parseObject(props.modelValue)
-  if (!visualSchema.value || !object) {
+  if (value === mode.value) return
+  if (value === 'visual' && !formData.value) {
     modeError.value = true
     return
   }
   modeError.value = false
-  emit('validation', { text: props.modelValue, status: 'pending', valid: false, messages: [] })
-  formData.value = object
-  mode.value = 'visual'
+  emit('validated', undefined)
+  mode.value = value === 'visual' ? 'visual' : 'json'
 }
 </script>
 
@@ -116,13 +71,13 @@ function selectMode(value: string) {
       {{ t('common.fixJsonBeforeForm') }}
     </p>
     <InkAutoForm
-      v-if="mode === 'visual' && visualSchema"
+      v-if="mode === 'visual' && visualSchema && formData"
       :schema="visualSchema"
       :form-data="formData"
       :embedded="true"
       :disabled="disabled"
-      @update:form-data="updateVisual"
-      @validation="onVisualValidation"
+      @update:form-data="updateJson(JSON.stringify($event, null, 2))"
+      @validation="emit('validated', $event.valid ? modelValue : undefined)"
     />
     <InkJsonEditor
       v-else
@@ -133,7 +88,7 @@ function selectMode(value: string) {
       :rows="8"
       :disabled="disabled"
       @update:model-value="updateJson"
-      @validation="emit('validation', $event)"
+      @validation="emit('validated', $event.valid ? $event.text : undefined)"
     />
   </div>
 </template>

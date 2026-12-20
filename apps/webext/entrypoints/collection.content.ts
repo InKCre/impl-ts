@@ -23,7 +23,7 @@ export default defineContentScript({
       running = true
       try {
         routeObservation()
-        const allowed = await collectionMessage<{ allowed: boolean }>({
+        const allowed = await collectionMessage({
           type: 'collection-auto-allowed',
         })
         if (!allowed?.allowed) {

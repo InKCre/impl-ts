@@ -2,7 +2,7 @@ import {
   ExtensionModel,
   ExtensionParticipationModel,
   getGitHubExtensionRelease,
-  Peer,
+  type Peer,
   type ExtensionParticipation,
   type ExtensionRuntimeStatus,
   type NativeDistribution,
@@ -10,108 +10,83 @@ import {
 import {
   EXTENSION_MANAGEMENT_CAPABILITY,
   manageExtensionOnPeer,
-  readExtensionPeerStatus,
   type ExtensionManager,
   type RegistryReleaseReader,
 } from '@inkcre/extension-runtime-web'
 
-export { EXTENSION_MANAGEMENT_CAPABILITY }
-export type ExtensionPeerControlMode = 'current-runtime' | 'remote-host' | 'desired-state'
+export type ExtensionTarget =
+  | { mode: 'current-runtime'; id: string; manager: ExtensionManager }
+  | { mode: 'remote-host' | 'desired-state'; id: string }
 
-export function peerAdvertises(peer: Peer, capability: string): boolean {
-  try {
-    return peer.capabilitySnapshot().some((candidate) => candidate.id === capability)
-  } catch {
-    return false
-  }
-}
-
-export function extensionPeerControlMode(
+export function extensionTarget(
   peer: Peer,
   currentPeerId: string,
-  livePeerIds: ReadonlySet<string>
-): ExtensionPeerControlMode {
-  if (peer.id === currentPeerId) return 'current-runtime'
-  return livePeerIds.has(peer.id) && peerAdvertises(peer, EXTENSION_MANAGEMENT_CAPABILITY)
-    ? 'remote-host'
-    : 'desired-state'
-}
-
-export async function observeExtensionPeer(input: {
-  name: string
-  peer: Peer
-  currentPeerId: string
-  livePeerIds: ReadonlySet<string>
+  livePeerIds: ReadonlySet<string>,
   manager: ExtensionManager
-}): Promise<{
-  supported_distributions: NativeDistribution[]
-  status: ExtensionRuntimeStatus | null
-}> {
-  const mode = extensionPeerControlMode(input.peer, input.currentPeerId, input.livePeerIds)
-  if (mode === 'current-runtime') {
-    return {
-      supported_distributions: ['module_federation'],
-      status: await input.manager.getStatus(input.name, input.currentPeerId),
+): ExtensionTarget {
+  const { id } = peer
+  if (id === currentPeerId) return { mode: 'current-runtime', id, manager }
+  if (livePeerIds.has(id)) {
+    try {
+      if (peer.capabilitySnapshot().some((cap) => cap.id === EXTENSION_MANAGEMENT_CAPABILITY))
+        return { mode: 'remote-host', id }
+    } catch {
+      // An unreadable capability snapshot cannot authorize a remote command.
     }
   }
-  if (mode === 'desired-state') return { supported_distributions: [], status: null }
-  const response = await readExtensionPeerStatus(input.peer.id, input.name)
-  return {
-    supported_distributions: response.supported_distributions,
-    status: response.extensions.find((row) => row.name === input.name) ?? null,
-  }
+  return { mode: 'desired-state', id }
 }
 
-export async function setExtensionPeerEnabled(input: {
-  name: string
-  peer: Peer
-  currentPeerId: string
-  livePeerIds: ReadonlySet<string>
+export async function setExtensionPeerEnabled(
+  target: ExtensionTarget,
+  name: string,
   enabled: boolean
-  manager: ExtensionManager
-}): Promise<ExtensionParticipation | ExtensionRuntimeStatus> {
-  const mode = extensionPeerControlMode(input.peer, input.currentPeerId, input.livePeerIds)
-  if (mode === 'current-runtime') {
-    return input.enabled
-      ? input.manager.enable(input.name, input.currentPeerId)
-      : input.manager.disable(input.name, input.currentPeerId)
-  }
-  if (mode === 'desired-state') {
-    const participation = await ExtensionParticipationModel.get(input.peer.id, input.name)
-    if (!participation) throw new Error('Select a version for this Peer first.')
-    return participation.setEnabled(input.enabled)
-  }
-  return manageExtensionOnPeer(input.peer.id, {
-    action: input.enabled ? 'enable' : 'disable',
-    extension: input.name,
-  })
+) {
+  if (target.mode === 'current-runtime')
+    return enabled
+      ? target.manager.enable(name, target.id)
+      : target.manager.disable(name, target.id)
+  if (target.mode === 'remote-host')
+    return manageExtensionOnPeer(target.id, {
+      action: enabled ? 'enable' : 'disable',
+      extension: name,
+    })
+  const pin = await ExtensionParticipationModel.get(target.id, name)
+  if (!pin) throw new Error('Select a version for this Peer first.')
+  return pin.setEnabled(enabled)
 }
 
-export async function selectExtensionPeerVersion(input: {
-  name: string
-  nickname: string
-  releases: RegistryReleaseReader
-  version: string
-  sourceRepository?: string | null
-  distribution: NativeDistribution
-  peer: Peer
-  currentPeerId: string
-  livePeerIds: ReadonlySet<string>
-  manager: ExtensionManager
-}): Promise<ExtensionParticipation | ExtensionRuntimeStatus> {
+export async function removeExtensionFromPeer(target: ExtensionTarget, name: string) {
+  if (target.mode === 'current-runtime') return target.manager.uninstall(name, target.id)
+  if (target.mode === 'remote-host')
+    return manageExtensionOnPeer(target.id, { action: 'unselect', extension: name })
+  const pin = await ExtensionParticipationModel.get(target.id, name)
+  await pin?.remove()
+}
+
+export async function selectExtensionPeerVersion(
+  target: ExtensionTarget,
+  input: {
+    name: string
+    nickname: string
+    releases: RegistryReleaseReader
+    version: string
+    sourceRepository?: string | null
+    distribution: NativeDistribution
+  }
+): Promise<ExtensionParticipation | ExtensionRuntimeStatus> {
   if (input.distribution !== 'python' && input.distribution !== 'module_federation')
     throw new Error('此分发的安装方式需由对应 Peer 处理。')
-  const mode = extensionPeerControlMode(input.peer, input.currentPeerId, input.livePeerIds)
-  if (mode === 'current-runtime') {
+  if (target.mode === 'current-runtime') {
     if (input.distribution !== 'module_federation')
       throw new Error('This Peer supports Module Federation.')
-    return input.manager.install(
+    return target.manager.install(
       { name: input.name, version: input.version, sourceRepository: input.sourceRepository },
-      input.currentPeerId
+      target.id
     )
   }
-  if (mode === 'remote-host') {
-    return manageExtensionOnPeer(input.peer.id, {
+  if (target.mode === 'remote-host') {
+    return manageExtensionOnPeer(target.id, {
       action: 'select',
       extension: input.name,
       distribution: input.distribution,
@@ -119,7 +94,7 @@ export async function selectExtensionPeerVersion(input: {
       ...(input.sourceRepository !== undefined && { source_repository: input.sourceRepository }),
     })
   }
-  const previous = await ExtensionParticipationModel.get(input.peer.id, input.name)
+  const previous = await ExtensionParticipationModel.get(target.id, input.name)
   if (previous?.distribution !== input.distribution)
     throw new Error('Connect this Peer to verify its supported distributions.')
   const source =
@@ -129,7 +104,7 @@ export async function selectExtensionPeerVersion(input: {
   await ExtensionModel.install({ name: input.name, nickname: input.nickname })
   return ExtensionParticipationModel.select({
     name: input.name,
-    peerId: input.peer.id,
+    peerId: target.id,
     distribution: input.distribution,
     version: input.version,
     expectedVersion: previous.version,

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Block, Relation } from '../info-base'
-import { type JsonValue, PeerManager, PeerProtocolResponseSchema, type PeerRef } from '../peer'
+import { PeerManager, type PeerRef } from '../peer'
+import { retrievalResult } from '../peer/response'
 import { zinstance } from '../utils'
 
 export const SEMANTIC_RETRIEVAL_CAPABILITY = 'core.semantic_retrieval.v1'
@@ -53,30 +54,16 @@ export class SemanticRetrievalManager {
     request: SemanticRetrievalRequest,
     routeToPeer: PeerRef | null = null
   ): Promise<SemanticRetrievalResult> {
-    const normalized = SemanticRetrievalRequestSchema.parse(request)
     const delegated = await PeerManager.delegate(
       SEMANTIC_RETRIEVAL_CAPABILITY,
-      { body: normalized } as JsonValue,
+      { body: SemanticRetrievalRequestSchema.parse(request) },
       routeToPeer
     )
-    const response = PeerProtocolResponseSchema.safeParse(delegated)
-    if (
-      !response.success ||
-      response.data.status !== 200 ||
-      !Object.prototype.hasOwnProperty.call(response.data, 'body')
-    ) {
-      throw new SemanticRetrievalDelegationError(
-        response.success
-          ? `Semantic retrieval Peer returned HTTP ${response.data.status}`
-          : 'Semantic retrieval Peer returned an invalid response'
-      )
-    }
-    const result = SemanticRetrievalResultSchema.safeParse(response.data.body)
-    if (!result.success) {
-      throw new SemanticRetrievalDelegationError(
-        'Semantic retrieval Peer returned an invalid result'
-      )
-    }
-    return result.data
+    return retrievalResult(
+      delegated,
+      SemanticRetrievalResultSchema,
+      'Semantic retrieval',
+      SemanticRetrievalDelegationError
+    )
   }
 }

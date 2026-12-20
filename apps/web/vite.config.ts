@@ -3,22 +3,15 @@ import { fileURLToPath, URL } from 'node:url'
 import { resolve } from 'node:path'
 import vue from '@vitejs/plugin-vue'
 import UnoCSS from 'unocss/vite'
-import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite'
+import { defineConfig, loadEnv, mergeConfig, type UserConfig } from 'vite'
 import type { ViteDevServer } from 'vite'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import vueJsx from '@vitejs/plugin-vue-jsx'
-import {
-  createUiSourceAliases,
-  isPathInside,
-  resolveUiSourceForVite,
-  uiSourceDedupe,
-} from '../../scripts/ui-source.mjs'
-import { useExtensionDevServer } from './vite-plugins/joint-dev-extension'
+import { uiSourceForVite } from '../../scripts/ui-source'
+import { uiViteConfig } from '../../scripts/ui-vite'
+import { extensionDevServer } from './vite-plugins/joint-dev-extension'
 
 const appRoot = fileURLToPath(new URL('.', import.meta.url))
-const appScssRoots = ['components', 'views', 'extensions'].map((directory) =>
-  fileURLToPath(new URL(`./src/${directory}`, import.meta.url))
-)
 
 export default defineConfig(async ({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -26,21 +19,13 @@ export default defineConfig(async ({ command, mode }) => {
   const devTarget = process.env.INKCRE_DEV_TARGET ?? 'web'
   const devPort = Number.parseInt(process.env.PORT ?? '', 10)
   const portlessUrl = process.env.PORTLESS_URL
-  const uiSource = await resolveUiSourceForVite(command)
-  const uiSourceComponents = uiSource ? resolve(uiSource.root, 'src/components') : null
+  const uiSource = uiSourceForVite(command)
 
-  const toDebugExtensions = env.DEBUG_EXTENSIONS
-    ? env.DEBUG_EXTENSIONS.split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-    : []
-
-  const { plugin: extensionDevPlugin } = await useExtensionDevServer({
-    active: toDebugExtensions,
-    dir: '../../extensions',
-  })
-
-  return {
+  const active = (env.DEBUG_EXTENSIONS ?? '')
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
+  const config: UserConfig = {
     plugins: [
       {
         name: 'inkcre-dev-identity',
@@ -74,7 +59,8 @@ export default defineConfig(async ({ command, mode }) => {
           })
         },
       },
-      extensionDevPlugin,
+      command === 'serve' &&
+        (await extensionDevServer(resolve(appRoot, '../../extensions'), active)),
       vue(),
       vueJsx(),
       vueDevTools(),
@@ -82,7 +68,6 @@ export default defineConfig(async ({ command, mode }) => {
     ],
     resolve: {
       alias: [
-        ...(uiSource ? createUiSourceAliases(uiSource) : []),
         {
           find: '@',
           replacement: fileURLToPath(new URL('./src', import.meta.url)),
@@ -92,10 +77,9 @@ export default defineConfig(async ({ command, mode }) => {
           replacement: fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url)),
         },
       ],
-      ...(uiSource ? { dedupe: uiSourceDedupe } : {}),
     },
     optimizeDeps: {
-      exclude: ['@inkcre/extension-runtime-web', ...(uiSource ? ['@inkcre/ui-web'] : [])],
+      exclude: ['@inkcre/extension-runtime-web'],
     },
     server: {
       host: '127.0.0.1',
@@ -106,33 +90,12 @@ export default defineConfig(async ({ command, mode }) => {
           }
         : {}),
       ...(portlessUrl ? { origin: portlessUrl } : {}),
-      ...(uiSource
-        ? {
-            fs: {
-              allow: [searchForWorkspaceRoot(appRoot), uiSource.root],
-            },
-          }
-        : {}),
     },
     build: {
       target: 'esnext',
       sourcemap: true,
     },
-    css: {
-      devSourcemap: true,
-      preprocessorOptions: {
-        scss: {
-          additionalData: (source: string, file: string) => {
-            if (appScssRoots.some((root) => isPathInside(root, file))) {
-              return `@use "@inkcre/ui-web/styles/mixins" as *;@use "@inkcre/ui-web/styles/functions" as *;@use "@/styles/index.scss" as *;${source}`
-            }
-            if (uiSourceComponents && isPathInside(uiSourceComponents, file)) {
-              return `@use "@inkcre/ui-web/styles/mixins" as *;@use "@inkcre/ui-web/styles/functions" as *;${source}`
-            }
-            return source
-          },
-        },
-      },
-    },
+    css: { devSourcemap: true },
   }
+  return mergeConfig(config, uiViteConfig(appRoot, uiSource, 'web'))
 })

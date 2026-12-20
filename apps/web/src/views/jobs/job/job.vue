@@ -1,52 +1,37 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useAsyncState, useIntervalFn } from '@vueuse/core'
+import { useQuery } from '@tanstack/vue-query'
+import { jobQuery, runningInterval, sourceQuery } from '@/queries/sources'
 import { InkLoading, InkButton, InkField, InkSkeleton } from '@inkcre/ui-web'
-import LogsViewer from '@/components/obsrv/LogsViewer/LogsViewer.vue'
-import { formatTypeId } from '@/utils/format'
-import { APIError, Job, JobStatus, Source, telemetryDiagnosticsUrl } from '@inkcre/core'
+import ObservationExplorer from '@/components/obsrv/ObservationExplorer/ObservationExplorer.vue'
+import { errorMessage, formatTypeId } from '@/utils/format'
+import { APIError, JobStatus, telemetryDiagnosticsUrl } from '@inkcre/core'
 import dayjs from 'dayjs'
 
 const route = useRoute()
 const { t } = useI18n()
 
 const jobId = computed(() => Number(route.params.id))
-const pollingInterval = computed(() => (isRunning.value ? 1500 : 5000))
-
 const {
-  state: job,
-  isLoading: jobLoading,
+  data: job,
+  isFetching: jobLoading,
   error: jobError,
-  executeImmediate: refetchJob,
-} = useAsyncState(() => Job.get(jobId.value), null, {
-  immediate: false,
-  resetOnExecute: false,
-  onError: () => {},
-})
+  refetch: refetchJob,
+} = useQuery(() => jobQuery(jobId.value))
 const jobMissing = computed(
   () => jobError.value instanceof APIError && jobError.value.status === 404
 )
-
 const {
-  state: source,
-  executeImmediate: refetchSource,
-  isLoading: sourceLoading,
+  data: source,
+  refetch: refetchSource,
+  isFetching: sourceLoading,
   error: sourceError,
-} = useAsyncState(
-  async () => {
-    const sourceRef = job.value?.parameters.source
-    if (typeof sourceRef === 'number') {
-      return await Source.get(sourceRef)
-    }
-    return null
-  },
-  null,
-  { immediate: false, onError: () => {} }
-)
-
-const enableLogsPolling = computed(() => isRunning.value)
+} = useQuery(() => {
+  const id = job.value?.parameters.source
+  return sourceQuery(typeof id === 'number' ? id : undefined)
+})
 
 const isRunning = computed(() => job.value?.status === JobStatus.RUNNING)
 
@@ -58,54 +43,10 @@ const jobFailureDetails = computed(() => {
   return typeof error === 'string' ? error : null
 })
 
-const statusColor = computed(() => {
-  if (!job.value) return ''
-  switch (job.value.status) {
-    case JobStatus.PENDING:
-      return 'status--pending'
-    case JobStatus.RUNNING:
-      return 'status--running'
-    case JobStatus.FINISHED:
-      return 'status--finished'
-    case JobStatus.FAILED:
-      return 'status--failed'
-    default:
-      return ''
-  }
-})
-
 const formatDate = (date: Date | null) => {
   if (!date) return t('job.notAvailable')
   return dayjs(date).format('YYYY-MM-DD HH:mm:ss')
 }
-
-watch(
-  () => job.value?.parameters.source,
-  () => void refetchSource(),
-  { immediate: true }
-)
-
-const { pause: pausePolling, resume: resumePolling } = useIntervalFn(
-  () => {
-    if (!jobLoading.value) void refetchJob()
-  },
-  pollingInterval,
-  { immediate: false }
-)
-
-watch([job, jobError], () => {
-  if (job.value && !job.value.isTerminal && !jobError.value) resumePolling()
-  else pausePolling()
-})
-
-watch(
-  jobId,
-  () => {
-    job.value = null
-    void refetchJob()
-  },
-  { immediate: true }
-)
 </script>
 
 <template>
@@ -126,7 +67,7 @@ watch(
       <span>{{ jobMissing ? t('job.notFound') : t('job.loadFailed') }}</span>
       <details v-if="!jobMissing">
         <summary>{{ t('common.errorDetails') }}</summary>
-        <p>{{ jobError instanceof Error ? jobError.message : String(jobError) }}</p>
+        <p>{{ errorMessage(jobError) }}</p>
       </details>
       <InkButton
         :text="t('common.retry')"
@@ -158,7 +99,7 @@ watch(
 
         <InkField :label="t('job.currentStatus')">
           <div class="flex items-center gap-2" :aria-busy="jobLoading">
-            <span class="metadata__value" :class="statusColor">
+            <span class="metadata__value" :class="`status--${job.status}`">
               {{ job.status }}
             </span>
             <InkLoading v-if="jobLoading" variant="spinner" size="xs" aria-hidden="true" />
@@ -213,14 +154,14 @@ watch(
 
       <section class="job-view__logs">
         <h2 class="job-view__logs__title">{{ t('observability.records') }}</h2>
-        <LogsViewer
-          v-if="job"
+        <ObservationExplorer
+          embedded
           class="flex-1 w-full"
           :job-id="job.id"
-          :created-at="job.created_at.toISOString()"
-          :closed-at="job.closed_at?.toISOString()"
-          :enable-polling="enableLogsPolling"
-          :polling-interval="pollingInterval"
+          :job-created-at="job.created_at.toISOString()"
+          :job-closed-at="job.closed_at?.toISOString()"
+          :enable-polling="isRunning"
+          :polling-interval="runningInterval"
         />
       </section>
     </template>

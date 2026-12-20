@@ -7,7 +7,7 @@ import { PeerCapabilitySnapshotSchema } from './contracts'
 
 export type PeerRef = string
 export const PeerRefSchema = z.uuid()
-export const makePeerProp = (value?: Peer) => makeObjectProp<Peer>(value as Peer)
+export const makePeerProp = (value?: Peer) => makeObjectProp(value)
 export const makePeerRefProp = (value?: PeerRef) => makeStringProp<PeerRef>(value)
 
 export class Peer extends Z.class({
@@ -25,13 +25,13 @@ export class Peer extends Z.class({
   static dbApi: DBAPIClient<'peers', Peer> = new DBAPIClient<'peers', Peer>('peers', Peer)
 
   static async get(id: PeerRef): Promise<Peer> {
-    return Peer.parse((await Peer.dbApi.from().select().eq('id', id).single()).data)
+    return Peer.parse((await Peer.dbApi.from().select().eq('id', id).single().throwOnError()).data)
   }
 
   static async list(): Promise<Peer[]> {
     const result = await Peer.dbApi.from().select().order('name', { ascending: true })
     if (result.error) throw new APIError(result.error.message, result.status, result.error)
-    return (result.data ?? []).map((item) => Peer.parse(item))
+    return result.data.map((item) => Peer.parse(item))
   }
 
   static async listAsOptions(): Promise<Array<{ label: string; value: PeerRef }>> {
@@ -51,18 +51,36 @@ export class Peer extends Z.class({
     return PeerCapabilitySnapshotSchema.parse(this.capabilities)
   }
 
-  async save(): Promise<void> {
-    await Peer.dbApi
-      .update({ name: this.name, labels: this.labels, config: this.config })
-      .eq('id', this.id)
-      .throwOnError()
+  save(): Promise<void> {
+    return updatePeer(this.id, { name: this.name, labels: this.labels, config: this.config })
   }
 
-  async saveConfig(): Promise<void> {
-    await Peer.dbApi.update({ config: this.config }).eq('id', this.id).throwOnError()
+  saveName(name = this.name): Promise<void> {
+    return updatePeer(this.id, { name })
+  }
+
+  saveConfig(config = this.config): Promise<void> {
+    return updatePeer(this.id, { config })
+  }
+
+  async deleteIfOffline(): Promise<boolean> {
+    // PostgreSQL removes this Peer's installations in the same transaction.
+    const { data } = await Peer.dbApi
+      .from()
+      .delete()
+      .eq('id', this.id)
+      .or('lease_expires_at.is.null,lease_expires_at.lte.now')
+      .select('id')
+      .throwOnError()
+    return data.length > 0
   }
 
   async delete(): Promise<void> {
     await Peer.dbApi.from().delete().eq('id', this.id).throwOnError()
   }
+}
+
+async function updatePeer(id: PeerRef, changes: Partial<Pick<Peer, 'name' | 'labels' | 'config'>>) {
+  const { data } = await Peer.dbApi.update(changes).eq('id', id).select('id').throwOnError()
+  if (!data.length) throw new APIError('Device not found. Refresh the device list.', 404)
 }

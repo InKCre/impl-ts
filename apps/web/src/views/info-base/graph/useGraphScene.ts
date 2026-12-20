@@ -1,95 +1,75 @@
-import { computed, onUnmounted, ref, shallowRef, watch, type ShallowRef } from 'vue'
+import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Block,
   CapabilityDelegationUnavailable,
-  configStore,
-  UnknownResolverError,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
-  LexicalRetrievalManager,
   presentLexicalMatches,
-  type LexicalRetrievalResult,
-  ResolverCache,
-  type Block,
   type GraphDirection,
   type GraphModel,
-  type Relation,
 } from '@inkcre/core'
 
-import { extensionHostRestoreState, getExtensionHost } from '@/core'
-import { blockNode, relationEdge, type BlockNode, type RelationEdge } from './graph-model'
-import { layoutNewNodes, type LayoutAlgorithm } from './graph-layouts'
+import { useLexicalRecall } from '@/queries/recall'
+import { blockNodes, relationEdge, type BlockNode, type RelationEdge } from './graph-model'
+import type { LayoutAlgorithm } from './graph-layouts'
 
-export type { LayoutAlgorithm }
+const SCALE_LIMITS = { compact: 8, standard: 20, broad: 50 }
+export const graphChoices = {
+  scale: Object.keys(SCALE_LIMITS),
+  direction: ['both', 'in', 'out'] satisfies GraphDirection[],
+  expansion: ['smooth', 'incremental'],
+  layout: ['radial', 'force', 'hierarchical'] satisfies LayoutAlgorithm[],
+} as const
 
-export type SceneScale = 'compact' | 'standard' | 'broad'
-export type SceneStatus =
-  | 'loading'
-  | 'ready'
-  | 'empty'
-  | 'missing'
-  | 'not-found'
-  | 'limit'
-  | 'error'
-export type ExpansionMode = 'smooth' | 'incremental'
+export const sceneMessages = {
+  empty: ['emptyTitle', 'emptyHint'],
+  missing: ['missingTitle', 'emptyHint'],
+  'not-found': ['notFoundTitle', 'notFoundHint'],
+  limit: ['limitTitle', 'limitHint'],
+  error: ['errorTitle', 'genericHint'],
+  unavailable: ['errorTitle', 'delegationUnavailableHint'],
+} as const
 
-export type SceneAddress =
-  | { type: 'path'; from: number; to: number }
-  | { type: 'relation'; relation: number }
-  | { type: 'block'; block: number }
+type SceneStatus = 'loading' | 'ready' | keyof typeof sceneMessages
+
+type SceneAddress = SceneQuery | { type: 'random' }
+type SceneQuery =
   | { type: 'recall'; query: string }
-  | { type: 'random' }
+  | { type: 'path'; from: number; to: number }
+  | Focus
 
-const SCALE_LIMITS: Record<SceneScale, number> = { compact: 8, standard: 20, broad: 50 }
-const EXPANSION_MODE_KEY = 'inkcre.graph.expansionMode'
-const LAYOUT_KEY = 'inkcre.graph.layout'
+type Focus = { type: 'relation'; relation: number } | { type: 'block'; block: number }
+type Layout = (merge?: { ids: Set<string>; focus: number | null }) => void
 
-export interface GraphSceneHooks {
-  layoutAndRoute: () => void
-  layoutMergedAndRoute: (newBlockIds: number[], focusBlock: number | null) => void
+function preference<T extends string>(key: string, values: readonly T[], fallback: T) {
+  const saved = localStorage.getItem(key)
+  const value = shallowRef(values.find((option) => option === saved) ?? fallback)
+  watch(value, (selected) => localStorage.setItem(key, selected))
+  return value
 }
 
-interface PendingPreview {
-  block: Block
-  relations: Relation[]
-  owns: () => boolean
-}
-
-export function useGraphScene(hooks: GraphSceneHooks) {
+export function useGraphScene(layout: Layout) {
   const { t } = useI18n()
   const infoBaseRouter = getInfoBaseRouter()
-  const currentRoute = computed(() => infoBaseRouter.current.value)
+  const currentRoute = infoBaseRouter.current
 
-  const nodes: ShallowRef<BlockNode[]> = shallowRef([])
-  const edges: ShallowRef<RelationEdge[]> = shallowRef([])
+  const nodes = shallowRef<BlockNode[]>([])
+  const edges = shallowRef<RelationEdge[]>([])
   const status = ref<SceneStatus>('loading')
-  const delegationUnavailable = ref(false)
-  const scale = ref<SceneScale>('standard')
+  const scale = ref<keyof typeof SCALE_LIMITS>('standard')
   const direction = ref<GraphDirection>('both')
-  const expansionMode = ref<ExpansionMode>(
-    (localStorage.getItem(EXPANSION_MODE_KEY) as ExpansionMode) || 'smooth'
-  )
-  const layoutAlgorithm = ref<LayoutAlgorithm>(
-    (localStorage.getItem(LAYOUT_KEY) as LayoutAlgorithm) || 'radial'
-  )
-  const previewReady = ref(false)
+  const expansionMode = preference('inkcre.graph.expansionMode', graphChoices.expansion, 'smooth')
+  const layoutAlgorithm = preference('inkcre.graph.layout', graphChoices.layout, 'radial')
+  const focusing = ref<number | null>(null)
   const pendingCamera = ref(false)
-  const transitioning = ref(false)
   const skipLayout = ref(false)
   const selectedBlock = ref<number | null>(null)
 
   const positionCache = new Map<string, { x: number; y: number }>()
   const draggedNodes = new Set<string>()
 
-  let generation = 0
   const epoch = ref(0)
-
-  watch(expansionMode, (mode) => {
-    localStorage.setItem(EXPANSION_MODE_KEY, mode)
-  })
-  watch(layoutAlgorithm, (algorithm) => {
-    localStorage.setItem(LAYOUT_KEY, algorithm)
-  })
 
   const sceneAddress = computed<SceneAddress | null>(() => {
     const route = currentRoute.value
@@ -111,7 +91,6 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     return { type: 'random' }
   })
 
-  const sceneKey = computed(() => JSON.stringify(sceneAddress.value))
   const focalBlock = computed(() => {
     const address = sceneAddress.value
     return address?.type === 'block' ? address.block : null
@@ -133,385 +112,207 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     return t('infoBase.graph.scene.default')
   })
 
-  let pendingRecall: LexicalRetrievalResult | undefined
-  watch(extensionHostRestoreState, (state) => {
-    if (
-      pendingRecall &&
-      ['restored', 'failed'].includes(state) &&
-      sceneAddress.value?.type === 'recall'
-    ) {
-      void loadScene(pendingRecall)
+  const recall = useLexicalRecall(
+    () => (sceneAddress.value?.type === 'recall' ? sceneAddress.value.query : ''),
+    async (result) => {
+      const groups =
+        'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
+      return groups.map((group) => group.block)
     }
-  })
-
-  function activeRelation(relation: Relation): boolean {
-    if (direction.value === 'both') return true
-    if (focalRelation.value === relation.id) return true
-    if (focalBlock.value === null) return true
-    return direction.value === 'out'
-      ? relation.from_ === focalBlock.value
-      : relation.to_ === focalBlock.value
-  }
+  )
 
   function applyPresentation(): void {
-    const activeBlocks = new Set<number>()
-    if (focalBlock.value !== null) activeBlocks.add(focalBlock.value)
-    for (const edge of edges.value) {
-      if (activeRelation(edge.data.relation)) {
-        activeBlocks.add(edge.data.relation.from_)
-        activeBlocks.add(edge.data.relation.to_)
+    const focal = focalBlock.value
+    const active = new Set<number>()
+    if (focal !== null) active.add(focal)
+    edges.value = edges.value.map((edge) => {
+      const { relation } = edge.data
+      const selected = relation.id === focalRelation.value
+      const muted =
+        direction.value !== 'both' &&
+        !selected &&
+        focal !== null &&
+        (direction.value === 'out' ? relation.from_ : relation.to_) !== focal
+      if (!muted) {
+        active.add(relation.from_)
+        active.add(relation.to_)
       }
-    }
-    edges.value = edges.value.map((edge) => ({
-      ...edge,
-      data: {
-        ...edge.data,
-        focal: edge.data.relation.id === focalRelation.value,
-        muted: !activeRelation(edge.data.relation),
-      },
-    }))
+      return { ...edge, data: { ...edge.data, focal: selected, muted } }
+    })
     nodes.value = nodes.value.map((node) => ({
       ...node,
       data: {
         ...node.data,
-        focal: node.data.block.id === focalBlock.value,
-        muted: direction.value !== 'both' && !activeBlocks.has(node.data.block.id),
+        focal: node.data.block.id === focal,
+        muted: direction.value !== 'both' && !active.has(node.data.block.id),
       },
     }))
   }
 
   function setGraph(graph: GraphModel): void {
-    const incident = new Map<number, Relation[]>()
-    for (const relation of graph.relations) {
-      incident.set(relation.from_, [...(incident.get(relation.from_) ?? []), relation])
-      incident.set(relation.to_, [...(incident.get(relation.to_) ?? []), relation])
-    }
-    nodes.value = graph.blocks.map((block) =>
-      blockNode(block, {
-        focal: block.id === focalBlock.value,
-        muted: false,
-        position: positionCache.get(String(block.id)),
-      })
-    )
-    edges.value = graph.relations.map((relation) =>
-      relationEdge(relation, {
-        focal: relation.id === focalRelation.value,
-        muted: false,
-      })
-    )
+    const current = epoch.value
+    focusing.value = null
+    nodes.value = blockNodes(graph.blocks, positionCache)
+    edges.value = graph.relations.map(relationEdge)
     applyPresentation()
-    void loadPreviews(graph.blocks, incident, generation)
     setTimeout(() => {
-      hooks.layoutAndRoute()
+      if (current === epoch.value) layout()
     }, 100)
   }
 
-  const pendingPreviews = shallowRef<PendingPreview[]>([])
+  function mergeGraph(graph: GraphModel, target: Focus): void {
+    const current = epoch.value
+    const blockIds = new Set(nodes.value.map((node) => node.data.block.id))
+    const relationIds = new Set(edges.value.map((edge) => edge.data.relation.id))
+    const blocks = graph.blocks.filter((block) => !blockIds.has(block.id))
+    const relations = graph.relations.filter((relation) => !relationIds.has(relation.id))
+    const focus = target.type === 'block' ? target.block : null
 
-  function updatePreviewReady(): void {
-    previewReady.value = nodes.value.every((node) => node.data.previewStatus !== 'loading')
-  }
-
-  async function resolvePreview(entry: PendingPreview, allowRestoreRetry: boolean): Promise<void> {
-    if (!entry.owns()) return
-    const lookupBeforeRestore =
-      allowRestoreRetry && ['idle', 'restoring'].includes(extensionHostRestoreState.value)
-    try {
-      const resolver = await ResolverCache.getResolver(entry.block, entry.relations)
-      const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
-      if (!entry.owns()) return
-      nodes.value = nodes.value.map((node) =>
-        node.data.block.id === entry.block.id
-          ? { ...node, data: { ...node.data, resolver, solvedContent, previewStatus: 'success' } }
-          : node
-      )
-    } catch (cause) {
-      if (!entry.owns()) return
-      if (lookupBeforeRestore && cause instanceof UnknownResolverError) {
-        pendingPreviews.value = [...pendingPreviews.value, entry]
-        return
-      }
-      console.error(`[InfoBase] Failed to resolve preview for Block ${entry.block.id}.`, cause)
-      nodes.value = nodes.value.map((node) =>
-        node.data.block.id === entry.block.id
-          ? { ...node, data: { ...node.data, previewStatus: 'error' } }
-          : node
-      )
-    }
-    if (entry.owns()) updatePreviewReady()
-  }
-
-  watch([extensionHostRestoreState, pendingPreviews], ([state]) => {
-    if (!['restored', 'failed'].includes(state) || pendingPreviews.value.length === 0) return
-    const pending = pendingPreviews.value
-    pendingPreviews.value = []
-    for (const entry of pending) void resolvePreview(entry, false)
-  })
-  onUnmounted(() => {
-    generation += 1
-    epoch.value = generation
-    pendingPreviews.value = []
-  })
-
-  async function loadPreviews(
-    blocks: Block[],
-    incident: Map<number, Relation[]>,
-    current: number
-  ): Promise<void> {
-    previewReady.value = false
-    const meta = { ...configStore.metaConfig }
-    const host = getExtensionHost()
-    const owns = () =>
-      current === generation &&
-      getExtensionHost() === host &&
-      configStore.metaConfig.INKCRE_PEER_ID === meta.INKCRE_PEER_ID &&
-      configStore.metaConfig.INKCRE_PGREST_URL === meta.INKCRE_PGREST_URL &&
-      configStore.metaConfig.INKCRE_JWT_SECRET === meta.INKCRE_JWT_SECRET
-    let index = 0
-    async function worker(): Promise<void> {
-      while (index < blocks.length) {
-        const block = blocks[index++]!
-        await resolvePreview({ block, relations: incident.get(block.id) ?? [], owns }, true)
-      }
-    }
-    await Promise.all(Array.from({ length: Math.min(4, blocks.length) }, () => worker()))
-    if (owns()) updatePreviewReady()
-  }
-
-  async function loadScene(restored?: LexicalRetrievalResult): Promise<void> {
-    pendingRecall = undefined
-    const current = ++generation
-    epoch.value = current
-    pendingPreviews.value = []
-    const isFirstLoad = nodes.value.length === 0
-    if (isFirstLoad) {
-      status.value = 'loading'
-    }
-    delegationUnavailable.value = false
-    previewReady.value = false
-    pendingCamera.value = true
-    try {
-      const address = sceneAddress.value
-      if (!address) return
-
-      if (address.type === 'random') {
-        const block = await GraphNavigationRetrievalManager.getRandomBlock()
-        if (current !== generation) return
-        if (!block) {
-          nodes.value = []
-          edges.value = []
-          status.value = 'empty'
-          return
-        }
-        await infoBaseRouter.push({ name: 'overview', focal_block: block.id })
-        return
-      }
-
-      let graph: GraphModel | null = null
-      let nextStatus: SceneStatus = 'empty'
-      if (address.type === 'block') {
-        const result = await GraphNavigationRetrievalManager.getBlockNeighborhood(address.block, {
-          direction: 'both',
-          limit: SCALE_LIMITS[scale.value],
-        })
-        graph = result?.graph ?? null
-        if (!graph) nextStatus = 'missing'
-      } else if (address.type === 'relation') {
-        const result = await GraphNavigationRetrievalManager.getRelationNeighborhood(
-          address.relation
-        )
-        graph = result?.graph ?? null
-        if (!graph) nextStatus = 'missing'
-      } else if (address.type === 'path') {
-        const result = await GraphNavigationRetrievalManager.findPath(address.from, address.to)
-        if (result.status === 'found') graph = result.graph
-        else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
-      } else {
-        const result =
-          restored ??
-          (await LexicalRetrievalManager.retrieveCompactRecall({ query: address.query, limit: 20 }))
-        if (current !== generation) return
-        if (
-          'matches' in result &&
-          ['idle', 'restoring'].includes(extensionHostRestoreState.value)
-        ) {
-          pendingRecall = result
-        }
-        const groups =
-          'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
-        graph = { blocks: groups.map((group) => group.block), relations: [] }
-      }
-      if (current !== generation) return
-      transitioning.value = false
-      if (graph) {
-        setGraph(graph)
-        status.value = graph.blocks.length > 0 ? 'ready' : 'empty'
-      } else {
-        status.value = nextStatus
-        nodes.value = []
-        edges.value = []
-      }
-    } catch (cause) {
-      if (current !== generation) return
-      console.error('[InfoBase] Failed to load Graph scene.', cause)
-      nodes.value = []
-      edges.value = []
-      delegationUnavailable.value = cause instanceof CapabilityDelegationUnavailable
-      status.value = 'error'
-      transitioning.value = false
-    }
-  }
-
-  function setNodeFocusing(blockId: number | null): void {
-    nodes.value = nodes.value.map((node) => ({
-      ...node,
-      data: {
-        ...node.data,
-        focusing: blockId !== null && node.data.block.id === blockId,
-      },
-    }))
-  }
-
-  function focusBlock(block: number): void {
-    transitioning.value = true
-    selectedBlock.value = block
-    setNodeFocusing(block)
-    if (expansionMode.value === 'incremental') {
-      void loadIncrementalBlock(block).finally(() => {
-        transitioning.value = false
-        setNodeFocusing(null)
-      })
+    if (blocks.length || relations.length) {
+      const block = focus ?? focalBlock.value
+      const relation = target.type === 'relation' ? target.relation : focalRelation.value
+      nodes.value = [...nodes.value, ...blockNodes(blocks)].map((node) => ({
+        ...node,
+        data: { ...node.data, focal: node.data.block.id === block },
+      }))
+      edges.value = [...edges.value, ...relations.map(relationEdge)].map((edge) => ({
+        ...edge,
+        data: { ...edge.data, focal: edge.data.relation.id === relation },
+      }))
+      skipLayout.value = true
     } else {
-      void infoBaseRouter.push({ name: 'overview', focal_block: block })
-    }
-  }
-
-  function focusRelation(relation: number): void {
-    transitioning.value = true
-    setNodeFocusing(null)
-    if (expansionMode.value === 'incremental') {
-      void loadIncrementalRelation(relation).finally(() => {
-        transitioning.value = false
-      })
-    } else {
-      void infoBaseRouter.push({ name: 'overview', focal_relation: relation })
-    }
-  }
-
-  async function loadIncrementalBlock(block: number): Promise<void> {
-    const current = generation
-    try {
-      const result = await GraphNavigationRetrievalManager.getBlockNeighborhood(block, {
-        direction: 'both',
-        limit: SCALE_LIMITS[scale.value],
-      })
-      if (current !== generation || !result?.graph) return
-      mergeGraph(result.graph, block)
-      void infoBaseRouter.push({ name: 'overview', focal_block: block })
-    } catch (cause) {
-      console.error('[InfoBase] Failed to load incremental neighborhood.', cause)
-    }
-  }
-
-  async function loadIncrementalRelation(relation: number): Promise<void> {
-    const current = generation
-    try {
-      const result = await GraphNavigationRetrievalManager.getRelationNeighborhood(relation)
-      if (current !== generation || !result?.graph) return
-      mergeGraph(result.graph, null, relation)
-      void infoBaseRouter.push({ name: 'overview', focal_relation: relation })
-    } catch (cause) {
-      console.error('[InfoBase] Failed to load incremental relation.', cause)
-    }
-  }
-
-  function mergeGraph(
-    graph: GraphModel,
-    newFocalBlock: number | null,
-    newFocalRelation?: number
-  ): void {
-    const existingBlockIds = new Set(nodes.value.map((node) => node.data.block.id))
-    const existingRelationIds = new Set(edges.value.map((edge) => edge.data.relation.id))
-
-    const newBlocks = graph.blocks.filter((block) => !existingBlockIds.has(block.id))
-    const newRelations = graph.relations.filter((relation) => !existingRelationIds.has(relation.id))
-
-    if (newBlocks.length === 0 && newRelations.length === 0) {
       applyPresentation()
-      if (newFocalBlock !== null) {
-        setTimeout(() => {
-          hooks.layoutMergedAndRoute([], newFocalBlock)
-        }, 100)
-      }
-      return
+      if (focus === null) return
     }
-
-    const incident = new Map<number, Relation[]>()
-    for (const relation of graph.relations) {
-      incident.set(relation.from_, [...(incident.get(relation.from_) ?? []), relation])
-      incident.set(relation.to_, [...(incident.get(relation.to_) ?? []), relation])
-    }
-
-    const newNodes = newBlocks.map((block) =>
-      blockNode(block, {
-        focal: block.id === newFocalBlock,
-        muted: false,
-        position: { x: 0, y: 0 },
-      })
-    )
-    const newEdges = newRelations.map((relation) =>
-      relationEdge(relation, {
-        focal: relation.id === newFocalRelation,
-        muted: false,
-      })
-    )
-
-    nodes.value = [...nodes.value, ...newNodes]
-    edges.value = [...edges.value, ...newEdges]
-
-    const targetFocal = newFocalBlock ?? focalBlock.value
-    const targetFocalRelation = newFocalRelation ?? focalRelation.value
-    nodes.value = nodes.value.map((node) => ({
-      ...node,
-      data: {
-        ...node.data,
-        focal: node.data.block.id === targetFocal,
-      },
-    }))
-    edges.value = edges.value.map((edge) => ({
-      ...edge,
-      data: {
-        ...edge.data,
-        focal: edge.data.relation.id === targetFocalRelation,
-      },
-    }))
-
-    void loadPreviews(newBlocks, incident, generation)
-
-    skipLayout.value = true
     setTimeout(() => {
-      hooks.layoutMergedAndRoute(
-        newBlocks.map((block) => block.id),
-        newFocalBlock
-      )
+      if (current !== epoch.value) return
+      layout({ ids: new Set(blocks.map((block) => String(block.id))), focus })
       setTimeout(() => {
         skipLayout.value = false
       }, 200)
     }, 100)
   }
 
+  onUnmounted(() => {
+    epoch.value++
+  })
+
+  function neighborhood(address: Focus) {
+    return address.type === 'block'
+      ? GraphNavigationRetrievalManager.getBlockNeighborhood(address.block, {
+          direction: 'both',
+          limit: SCALE_LIMITS[scale.value],
+        })
+      : GraphNavigationRetrievalManager.getRelationNeighborhood(address.relation)
+  }
+
+  async function readScene(
+    address: SceneQuery
+  ): Promise<GraphModel | 'not-found' | 'limit' | 'missing' | 'loading'> {
+    if (address.type === 'recall') {
+      const state = recall.state.value
+      if (state.status === 'error') throw state.error
+      return state.status === 'success' ? { blocks: state.items, relations: [] } : 'loading'
+    }
+    if (address.type === 'path') {
+      const result = await GraphNavigationRetrievalManager.findPath(address.from, address.to)
+      if (result.status === 'found') return result.graph
+      return result.status === 'not_found' ? 'not-found' : 'limit'
+    }
+    const result = await neighborhood(address)
+    return result ? result.graph : 'missing'
+  }
+
+  function clearScene(reason: keyof typeof sceneMessages | 'loading'): void {
+    nodes.value = []
+    edges.value = []
+    status.value = reason
+  }
+
+  async function loadScene(): Promise<void> {
+    const current = ++epoch.value
+    skipLayout.value = false
+    if (!nodes.value.length) status.value = 'loading'
+    pendingCamera.value = true
+    try {
+      const address = sceneAddress.value
+      if (!address) return
+
+      if (address.type === 'random') {
+        const focal_block = await Block.getRandomId()
+        if (current !== epoch.value) return
+        if (focal_block === null) return clearScene('empty')
+        await infoBaseRouter.push({ name: 'overview', focal_block })
+        return
+      }
+
+      const graph = await readScene(address)
+      if (current !== epoch.value) return
+      if (typeof graph === 'string') return clearScene(graph)
+      setGraph(graph)
+      status.value = graph.blocks.length ? 'ready' : 'empty'
+    } catch (cause) {
+      if (current !== epoch.value) return
+      console.error('[InfoBase] Failed to load Graph scene.', cause)
+      clearScene(cause instanceof CapabilityDelegationUnavailable ? 'unavailable' : 'error')
+    }
+  }
+
+  watch(
+    () =>
+      sceneAddress.value?.type === 'recall'
+        ? recall.state.value
+        : JSON.stringify([sceneAddress.value, scale.value]),
+    () => {
+      if (
+        sceneAddress.value?.type !== 'recall' &&
+        expansionMode.value === 'incremental' &&
+        status.value === 'ready'
+      )
+        return
+      void loadScene()
+    },
+    { immediate: true }
+  )
+
+  function refresh(): void {
+    if (sceneAddress.value?.type === 'recall') void recall.refetch()
+    else void loadScene()
+  }
+
+  async function focus(address: Focus): Promise<void> {
+    const target =
+      address.type === 'block'
+        ? { focal_block: address.block }
+        : { focal_relation: address.relation }
+    focusing.value = target.focal_block ?? null
+    if (address.type === 'block') selectedBlock.value = address.block
+    if (expansionMode.value === 'incremental') {
+      const current = epoch.value
+      try {
+        const result = await neighborhood(address)
+        if (current !== epoch.value || !result) return
+        mergeGraph(result.graph, address)
+      } catch (cause) {
+        console.error('[InfoBase] Failed to expand Graph scene.', cause)
+        return
+      } finally {
+        focusing.value = null
+      }
+    }
+    void infoBaseRouter.push({ name: 'overview', ...target })
+  }
+
   return {
     nodes,
     edges,
     status,
-    delegationUnavailable,
+    focusing,
     scale,
     direction,
     expansionMode,
     layoutAlgorithm,
-    previewReady,
     pendingCamera,
-    transitioning,
     skipLayout,
     selectedBlock,
     positionCache,
@@ -519,16 +320,11 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     epoch,
     currentRoute,
     sceneAddress,
-    sceneKey,
     focalBlock,
     focalRelation,
     sceneDescription,
     applyPresentation,
-    loadScene,
-    focusBlock,
-    focusRelation,
-    setNodeFocusing,
-    mergeGraph,
-    layoutNewNodes,
+    refresh,
+    focus,
   }
 }

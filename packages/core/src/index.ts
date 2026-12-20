@@ -4,37 +4,7 @@ export * from './browser-automation'
 export { APIError, DBAPIClient, rawPostgrestFetch } from './base'
 export type { RawPostgrestRequestOptions, DatabaseTokenProvider } from './base/db-api'
 
-export {
-  ExtensionNameSchema,
-  ExtensionVersionSchema,
-  InstalledExtensionSchema,
-  InstallExtensionInputSchema,
-  ExtensionModel,
-  NativeDistributionSchema,
-  ExtensionParticipationSchema,
-  ExtensionParticipationModel,
-  ExtensionRuntimeStatusSchema,
-  type NativeDistribution,
-  type ExtensionParticipation,
-  type ExtensionRuntimeStatus,
-  ExtensionPersistenceError,
-  type ExtensionModule,
-  type ExtensionSetupContribution,
-  type InstalledExtension,
-  type InstallExtensionInput,
-  type ExtensionModelInstallInput,
-  ExtensionRegistryOriginResolver,
-  DEFAULT_EXTENSION_REGISTRY_ORIGIN,
-  getGitHubExtensionDocumentation,
-  getGitHubExtensionRelease,
-  getGitHubPythonSetupRelease,
-  listGitHubExtensionReleases,
-  normalizeExtensionSourceRepository,
-  searchGitHubExtensionRepositories,
-  supportsGitHubExtensionSdk,
-  type GitHubExtensionDistribution,
-  type GitHubExtensionRelease,
-} from './extension'
+export * from './extension'
 
 export {
   Peer,
@@ -62,40 +32,8 @@ export {
   makePeerRefProp,
 } from './peer'
 
-export {
-  SemanticRetrievalManager,
-  SemanticRetrievalDelegationError,
-  SemanticRetrievalRequestSchema,
-  SemanticRetrievalResultSchema,
-  VectorRetrievalOptionsSchema,
-  SEMANTIC_RETRIEVAL_CAPABILITY,
-  type SemanticRetrievalRequest,
-  type SemanticRetrievalResult,
-} from './semantic-retrieval'
-export {
-  LexicalRetrievalManager,
-  presentLexicalMatches,
-  presentRecallGroups,
-  type CompactLexicalRecallResult,
-  type LexicalRecallMatch,
-  type LexicalRecallResult,
-  LEXICAL_TARGETS_CAPABILITY,
-  LexicalTargetsResultSchema,
-  type LexicalTargetsResult,
-  type RecallGroup,
-  LexicalRetrievalDelegationError,
-  LexicalRetrievalRequestSchema,
-  LexicalRetrievalResultSchema,
-  LexicalRetrievalMatchSchema,
-  LexicalEvidenceSchema,
-  LEXICAL_RETRIEVAL_CAPABILITY,
-  LEXICAL_INDEX_JOB_TYPES,
-  LexicalIndexReportSchema,
-  type LexicalRetrievalRequest,
-  type LexicalRetrievalResult,
-  type LexicalRetrievalMatch,
-  type LexicalEvidence,
-} from './lexical-retrieval'
+export * from './semantic-retrieval'
+export * from './lexical-retrieval'
 export {
   GraphNavigationRetrievalManager,
   GraphDirectionSchema,
@@ -109,11 +47,7 @@ export {
   type RelationNeighborhood,
   type PathResult,
 } from './graph-navigation-retrieval'
-export {
-  OrganizationManager,
-  OrganizationDelegationError,
-  RUMINATION_CAPABILITY,
-} from './organization'
+export * from './organization'
 
 export {
   Source,
@@ -155,78 +89,7 @@ export {
   telemetryDiagnosticsUrl,
 } from './obsrv'
 
-export {
-  Block,
-  BlockForm,
-  Relation,
-  RelationForm,
-  decodeBlockFileContent,
-  encodeBlockFileContent,
-  getBlockStoragePointer,
-  type BlockFileMetadata,
-  type BlockRef,
-  type RelationRef,
-  makeBlockProp,
-  makeBlockRefProp,
-  makeRelationProp,
-  makeRelationRefProp,
-  type ResolverContentState,
-  type RecallTarget,
-  type SolvedContentRendererProps,
-  type InfoBaseRoute,
-  type InfoBaseSceneAddress,
-  type InfoBaseRouter,
-  setInfoBaseRouter,
-  getInfoBaseRouter,
-  Resolver,
-  ResolverCache,
-  CORE_RESOLVER_IDS,
-  DuplicateResolverRegistrationError,
-  ResolverContractError,
-  ResolverContentError,
-  UnknownResolverError,
-  UnsupportedResolverCapability,
-  type CoreResolverId,
-  type ProjectionOptions,
-  type TextProjectionContext,
-  TextResolver,
-  MarkdownResolver,
-  AudioResolver,
-  EpubResolver,
-  FileResolver,
-  ImageResolver,
-  PdfResolver,
-  VideoResolver,
-  HtmlResolver,
-  ZipResolver,
-  registerCoreResolvers,
-  type AudioSolvedContent,
-  type ByteSolvedContent,
-  type EpubSolvedContent,
-  type FileSolvedContent,
-  type HtmlRawContent,
-  type ImageSolvedContent,
-  type PdfSolvedContent,
-  type VideoSolvedContent,
-  type ZipSolvedContent,
-  Storage,
-  WritableStorage,
-  StorageType,
-  type StorageTypeRef,
-  StorageTypeRefZ,
-  type StorageRef,
-  StorageRefZ,
-  type IStorageBlock,
-  HttpStorage,
-  StorageContentTooLargeError,
-  PostgreSQLBinaryStorage,
-  S3BlobStorage,
-  WebDAVBlobStorage,
-  type S3StorageConfig,
-  type WebDAVStorageConfig,
-  type HttpStorageConfig,
-  type PostgreSQLBlobPointer,
-} from './info-base'
+export * from './info-base'
 
 export {
   configStore,
@@ -262,20 +125,4 @@ export {
 
 export { authStore, signDatabaseToken } from './auth'
 
-export {
-  unknownProp,
-  numericProp,
-  truthProp,
-  makeRequiredProp,
-  makeArrayProp,
-  makeBooleanProp,
-  makeNumberProp,
-  makeNumericProp,
-  makeStringProp,
-  makeObjectProp,
-  useOptionalVModel,
-  type XOR,
-  zinstance,
-} from './utils'
-
-export * from './libs/ai'
+export * from './utils'

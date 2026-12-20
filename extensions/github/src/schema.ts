@@ -1,3 +1,4 @@
+import type { SolvedContentRendererProps } from '@inkcre/core'
 import { z } from 'zod'
 
 export const AccountSchema = z.strictObject({
@@ -40,10 +41,15 @@ export interface RelatedGroup {
   title: string
   blocks: RelatedBlock[]
 }
-export interface SolvedGitHub<Content> {
-  record: Content
+export interface GitHubPreview<T> {
+  record: T
+}
+export interface SolvedGitHub<T> extends GitHubPreview<T> {
   groups: RelatedGroup[]
 }
+export type GitHubView<T> =
+  | (SolvedContentRendererProps<GitHubPreview<T>> & { compact: true })
+  | (SolvedContentRendererProps<SolvedGitHub<T>> & { compact?: false })
 
 export function safeWebUrl(value: string | null): string | null {
   if (!value) return null

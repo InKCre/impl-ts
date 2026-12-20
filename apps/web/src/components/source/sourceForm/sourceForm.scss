@@ -6,6 +6,12 @@
     margin: 0;
     @include apply-font(body-sm);
   }
+  &__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: sys-var(space, sm);
+    justify-content: flex-end;
+  }
   &__error {
     display: flex;
     flex-wrap: wrap;

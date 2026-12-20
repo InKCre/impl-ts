@@ -29,45 +29,40 @@ export class StorageType extends Z.class({
   >('storage_types', StorageType)
 
   static async get(id: StorageTypeRef): Promise<StorageType> {
-    return StorageType.parse((await this.dbApi.from().select().eq('id', id).single()).data)
+    return StorageType.parse(
+      (await this.dbApi.from().select().eq('id', id).single().throwOnError()).data
+    )
   }
 
   static async getAll(): Promise<StorageType[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((item) => StorageType.parse(item))
+    return (await this.dbApi.from().select().throwOnError()).data.map((item) =>
+      StorageType.parse(item)
+    )
   }
 }
 
-/**
- * Storage class - provides registry pattern, interface, and DB persistence.
- *
- * Subclasses implement _getRawContent to provide mechanics-specific byte retrieval.
- *
- * @template RawContentT - The type of content this storage returns
- */
+type StorageOptions = {
+  id?: StorageRef
+  type: StorageTypeRef
+  nickname?: string | null
+  config?: Record<string, unknown>
+}
+type StorageHandler = new (data: StorageOptions) => Storage
+
 export class Storage<RawContentT = unknown> {
   readonly id?: StorageRef
   readonly type: StorageTypeRef
   readonly nickname: string | null
   readonly config: Record<string, unknown>
 
-  private static storageClasses: Map<StorageTypeRef, new (data: any) => Storage<any>> = new Map()
+  private static storageClasses: Map<StorageTypeRef, StorageHandler> = new Map()
   private static dbApi: DBAPIClient<'storages'> = new DBAPIClient<'storages'>('storages')
 
-  /**
-   * Register a storage handler for a specific type.
-   * @param type - The storage type identifier
-   * @param handler - The handler class
-   */
-  static register(type: StorageTypeRef, handler: new (data: any) => Storage<any>): void {
+  static register(type: StorageTypeRef, handler: StorageHandler): void {
     this.storageClasses.set(type, handler)
   }
 
-  /**
-   * Get a registered handler by type.
-   * @param type - The storage type identifier
-   * @returns The handler class or undefined if not found
-   */
-  static getHandler(type: StorageTypeRef): (new (data: any) => Storage<any>) | undefined {
+  static getHandler(type: StorageTypeRef): StorageHandler | undefined {
     return this.storageClasses.get(type)
   }
 
@@ -85,7 +80,7 @@ export class Storage<RawContentT = unknown> {
   }
 
   static async getAll(): Promise<Storage[]> {
-    return ((await this.dbApi.from().select()).data ?? []).map((row) => Storage.fromRow(row))
+    return (await this.dbApi.from().select().throwOnError()).data.map((row) => Storage.fromRow(row))
   }
 
   private static fromRow(row: RelationRow<'storages'> | null): Storage {
@@ -96,38 +91,19 @@ export class Storage<RawContentT = unknown> {
     })
   }
 
-  constructor(data: {
-    id?: StorageRef
-    type: StorageTypeRef
-    nickname?: string | null
-    config?: Record<string, unknown>
-  }) {
+  constructor(data: StorageOptions) {
     this.id = data.id
     this.type = data.type
     this.nickname = data.nickname ?? null
     this.config = data.config ?? {}
   }
 
-  /**
-   * Retrieve raw content for a block.
-   * This method delegates to _getRawContent.
-   *
-   * @param block - The block to retrieve content for
-   * @returns The raw content
-   */
   async getRawContent(block: IStorageBlock): Promise<RawContentT> {
     const pointer = getBlockStoragePointer(block)
     return this._getRawContent(pointer === block.content ? block : { ...block, content: pointer })
   }
 
-  /**
-   * Internal method to retrieve raw content.
-   * Subclasses override this to provide type-specific content retrieval.
-   * Base instances are catalog projections and cannot hydrate block content.
-   *
-   * @param block - The block to retrieve content for
-   * @returns The raw content
-   */
+  // Unbound catalog entries have no byte driver.
   protected async _getRawContent(block: IStorageBlock): Promise<RawContentT> {
     throw new Error(
       `Storage type ${this.type} does not implement byte hydration for block ${block.id}.`

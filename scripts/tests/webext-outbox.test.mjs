@@ -37,10 +37,8 @@ function fixture(failure) {
     command,
   }
   const submitted = []
-  const receipt = { request_id: command.request_id }
+  const receipt = { request_id: command.request_id, mode: command.mode }
   const modules = {
-    './schema': {},
-    'wxt/browser': {},
     './permissions': {},
     './store': {
       outbox: async () => [structuredClone(item)],
@@ -114,5 +112,19 @@ for (const status of [400, 401, 403, 404, 409, 422]) {
     assert.deepEqual(run.current().command, run.command)
     assert.equal(await run.deliverBatch(new Set()), 0)
     assert.deepEqual(run.submitted, [run.command])
+    await run.retryBlocked(run.current())
+    assert.equal(run.current().state, 'sending')
+    await run.deliverBatch(new Set())
+    assert.equal(run.current().state, 'confirmed')
+    assert.deepEqual(run.submitted, [run.command, run.command])
   })
 }
+
+void test('a mismatched receipt cannot retire captured material', async () => {
+  const run = fixture(new Error('offline'))
+  await run.deliverBatch(new Set())
+  run.receipt.request_id = 'another-save'
+  await run.deliverBatch(new Set())
+  assert.equal(run.current().state, 'sending')
+  assert.deepEqual(run.current().command, run.command)
+})

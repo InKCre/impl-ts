@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
-import type { ArchivePostContentModel } from '../../resolver'
+import type { ArchivePostPreviewModel } from '../../resolver'
 import { visibleText } from './presentation'
 import TweetPreview from './tweetPreview.vue'
 
-const props = defineProps<SolvedContentRendererProps<ArchivePostContentModel>>()
+const props = defineProps<SolvedContentRendererProps<ArchivePostPreviewModel>>()
 const post = computed(() =>
   'authorId' in props.solvedContent.post ? props.solvedContent.post : null
 )

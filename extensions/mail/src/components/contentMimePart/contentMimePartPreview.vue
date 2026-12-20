@@ -4,7 +4,7 @@ import type { SolvedContentRendererProps } from '@inkcre/core'
 import type { MailMimePartResolver } from '../../resolver'
 import type { SolvedMimePart } from '../../schema'
 
-defineProps<SolvedContentRendererProps<SolvedMimePart, MailMimePartResolver>>()
+defineProps<SolvedContentRendererProps<Pick<SolvedMimePart, 'root'>, MailMimePartResolver>>()
 </script>
 
 <template>

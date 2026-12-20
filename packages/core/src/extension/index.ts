@@ -5,6 +5,7 @@ export {
   ExtensionRuntimeStatusSchema,
   type NativeDistribution,
   type ExtensionParticipation,
+  type ExtensionInstallation,
   type ExtensionRuntimeStatus,
   ExtensionNameSchema,
   ExtensionVersionSchema,
@@ -22,8 +23,6 @@ export {
 
 export {
   DEFAULT_EXTENSION_REGISTRY_ORIGIN,
-  EXTENSION_REGISTRY_CONFIG_KEY,
-  EXTENSION_REGISTRY_CONFIG_SCHEMA,
   ExtensionRegistryOriginResolver,
 } from './registry-origin'
 

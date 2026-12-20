@@ -9,10 +9,4 @@
     @include apply-font(title-sm);
     margin: 0;
   }
-  &__actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: sys-var(space, sm);
-    justify-content: flex-end;
-  }
 }

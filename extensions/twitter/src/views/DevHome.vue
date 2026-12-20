@@ -4,7 +4,7 @@
     <p>This is a development environment for the Twitter extension.</p>
     <div class="dev-info">
       <h2>Registered Resolvers</h2>
-      <p>The TweetResolver is registered for type: <code>extensions.twitter.tweet.v1</code></p>
+      <p>Archived posts, authors and media</p>
     </div>
   </div>
 </template>

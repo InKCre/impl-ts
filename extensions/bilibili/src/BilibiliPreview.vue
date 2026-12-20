@@ -1,15 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
-import { recordTitle } from './schema.ts'
+import { recordDescription, recordTitle } from './schema.ts'
 import type { SolvedBilibili } from './resolver.ts'
-const props = defineProps<SolvedContentRendererProps<SolvedBilibili>>()
+const props = defineProps<SolvedContentRendererProps<Pick<SolvedBilibili, 'value'>>>()
 const value = computed(() => props.solvedContent.value)
-const description = computed(() =>
-  value.value.kind === 'video' || value.value.kind === 'folder'
-    ? value.value.record.description
-    : undefined
-)
+const description = computed(() => recordDescription(value.value))
 </script>
 
 <template>
@@ -20,10 +16,7 @@ const description = computed(() =>
     <small v-else-if="value.kind === 'video'">{{
       value.record.bvid || `av${value.record.aid}`
     }}</small>
-    <small v-else-if="value.kind === 'user'">UID {{ value.record.mid }}</small>
-    <small v-else>{{
-      value.record.availability === 'unavailable' ? '来源条目已失效' : 'B 站收藏条目'
-    }}</small>
+    <small v-else>UID {{ value.record.mid }}</small>
   </article>
 </template>
 

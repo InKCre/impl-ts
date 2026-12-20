@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { SolvedContentRendererProps } from '@inkcre/core'
-import { safeWebUrl, type Repository, type SolvedGitHub } from '../schema'
+import { safeWebUrl, type Repository, type GitHubView } from '../schema'
 import RelatedBlocks from './RelatedBlocks.vue'
 import './content.scss'
-const props = defineProps<
-  SolvedContentRendererProps<SolvedGitHub<Repository>> & { compact?: boolean }
->()
+const props = defineProps<GitHubView<Repository>>()
 const repository = computed(() => props.solvedContent.record)
 const repositoryUrl = computed(() => safeWebUrl(repository.value.url))
 const homepageUrl = computed(() => safeWebUrl(repository.value.homepage_url))
@@ -36,6 +33,6 @@ const homepageUrl = computed(() => safeWebUrl(repository.value.homepage_url))
         >Homepage</a
       >
     </nav>
-    <RelatedBlocks v-if="!compact" :groups="solvedContent.groups" />
+    <RelatedBlocks v-if="!props.compact" :groups="props.solvedContent.groups" />
   </article>
 </template>

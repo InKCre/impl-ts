@@ -1,47 +1,32 @@
-import corePackage from '../../../packages/core/package.json'
 import {
   ExtensionModel,
   ExtensionRegistryOriginResolver,
   DBAPIClient,
-  configStore,
-  PeerManager,
-  PeerProtocolResponseSchema,
   type ExtensionRuntimeStatus,
   type Peer,
 } from '@inkcre/core'
-import * as core from '@inkcre/core'
 import {
   listAdvertisedExtensionManagementPeers,
   manageExtensionOnPeer,
-  readExtensionPeerStatus,
-  RegistryReleaseReader,
-  sortPublishedReleases,
 } from '@inkcre/extension-runtime-web'
-
 import {
-  configuredRegistry,
-  generatePassword,
-  runtimeFailed,
-  runtimeReady,
-  savedPassword,
-  waitingForRuntime,
-} from './setup-state'
+  ConnectionError,
+  readPeerConnection,
+  readPythonCandidate,
+  selectPythonRelease,
+  type PythonCandidate,
+} from '@inkcre/ext-dev-utils/python-setup'
+import { configuredRegistry, generatePassword, runtimeState, savedPassword } from './setup-state'
 
 export const extensionName = 'inkcre/caldav'
-export interface Candidate {
-  peer: Peer
-  status: ExtensionRuntimeStatus | null
-}
 
-export async function readCandidates(): Promise<{ candidates: Candidate[]; unavailable: number }> {
+export async function readCandidates(): Promise<{
+  candidates: PythonCandidate[]
+  unavailable: number
+}> {
   const peers = await listAdvertisedExtensionManagementPeers()
   const results = await Promise.allSettled(
-    peers.map(async (peer) => {
-      const current = await readExtensionPeerStatus(peer.id, extensionName)
-      return current.supported_distributions.includes('python')
-        ? { peer, status: current.extensions.find((row) => row.name === extensionName) ?? null }
-        : null
-    })
+    peers.map((peer) => readPythonCandidate(peer, extensionName))
   )
   return {
     candidates: results.flatMap((result) =>
@@ -51,55 +36,13 @@ export async function readCandidates(): Promise<{ candidates: Candidate[]; unava
   }
 }
 
-export class ConnectionError extends Error {
-  constructor(readonly status: number) {
-    super('Unable to read DAV connection details.')
-  }
+export async function readConnection(peerId: string) {
+  const { server_url, username } = await readPeerConnection('caldav.connection.v1', peerId)
+  if (username !== 'inkcre') throw new ConnectionError(502)
+  return { server_url, username }
 }
 
-export async function readConnection(
-  peerId: string
-): Promise<{ server_url: string; username: string }> {
-  const response = PeerProtocolResponseSchema.parse(
-    await PeerManager.delegate('caldav.connection.v1', {}, peerId)
-  )
-  if (response.status !== 200) throw new ConnectionError(response.status)
-  const body = response.body
-  if (
-    !body ||
-    typeof body !== 'object' ||
-    !('server_url' in body) ||
-    typeof body.server_url !== 'string' ||
-    !('username' in body) ||
-    body.username !== 'inkcre'
-  )
-    throw new ConnectionError(502)
-  const url = new URL(body.server_url)
-  if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new ConnectionError(502)
-  return { server_url: url.href, username: body.username }
-}
-
-async function selectPythonRelease(peer: Peer): Promise<ExtensionRuntimeStatus> {
-  const release = await core.getGitHubPythonSetupRelease?.(
-    extensionName,
-    configStore.metaConfig.INKCRE_PEER_ID
-  )
-  if (release)
-    return manageExtensionOnPeer(peer.id, {
-      action: 'select',
-      extension: extensionName,
-      distribution: 'python',
-      version: release.version,
-      source_repository: release.repository,
-    })
-
+async function caldavRegistry(peer: Peer): Promise<string> {
   const override = peer.config.extension_registry_url
   let deployment = null
   if (override == null || override === '') {
@@ -112,33 +55,24 @@ async function selectPythonRelease(peer: Peer): Promise<ExtensionRuntimeStatus> 
     deployment = result.data
   }
   const configured = configuredRegistry(override, deployment)
-  const registryOrigin = await new ExtensionRegistryOriginResolver(() => configured).resolve()
-  const reader = new RegistryReleaseReader({
-    registryOrigin,
-    hostSdk: { name: '@inkcre/core', version: corePackage.version },
-  })
-  const legacy = sortPublishedReleases(
-    (await reader.getExtension(extensionName, 'python')).releases ?? []
-  )[0]
-  if (!legacy) throw new Error('No published Python release.')
-  return manageExtensionOnPeer(peer.id, {
-    action: 'select',
-    extension: extensionName,
-    distribution: 'python',
-    version: legacy.version,
-  })
+  return new ExtensionRegistryOriginResolver(() => configured).resolve()
 }
 
 export async function prepareConnection(peer: Peer): Promise<ExtensionRuntimeStatus> {
-  const observed = await readExtensionPeerStatus(peer.id, extensionName)
-  if (!observed.supported_distributions.includes('python'))
-    throw new Error('Python is not supported.')
-  let status = observed.extensions.find((row) => row.name === extensionName) ?? null
-  if (runtimeFailed(status)) throw new Error('Recover the failed Peer operation before continuing.')
-  if (waitingForRuntime(status)) return status!
+  const candidate = await readPythonCandidate(peer, extensionName)
+  if (!candidate) throw new Error('Python is not supported.')
+  let { status } = candidate
+  const initial = runtimeState(status)
+  if (initial === 'failed') throw new Error('Recover the failed Peer operation before continuing.')
+  if (status && initial === 'waiting') return status
   if (!status?.version) {
-    status = await selectPythonRelease(peer)
-    if (runtimeFailed(status) || waitingForRuntime(status)) return status
+    status = await selectPythonRelease(
+      peer.id,
+      extensionName,
+      () => caldavRegistry(peer),
+      'No published Python release.'
+    )
+    if (['failed', 'waiting'].includes(runtimeState(status))) return status
   }
   if (status.distribution !== 'python') throw new Error('The selected distribution is not Python.')
   const extension = await ExtensionModel.get(extensionName)
@@ -153,10 +87,9 @@ export async function prepareConnection(peer: Peer): Promise<ExtensionRuntimeSta
     const saved = await ExtensionModel.get(extensionName)
     if (!saved || savedPassword(saved) !== password)
       throw new Error('Password save could not be confirmed.')
-    if (runtimeFailed(status) || waitingForRuntime(status)) return status
+    if (['failed', 'waiting'].includes(runtimeState(status))) return status
   }
-  if (!runtimeReady(status)) {
-    status = await manageExtensionOnPeer(peer.id, { action: 'enable', extension: extensionName })
-  }
-  return status
+  return runtimeState(status) === 'ready'
+    ? status
+    : manageExtensionOnPeer(peer.id, { action: 'enable', extension: extensionName })
 }

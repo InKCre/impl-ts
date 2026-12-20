@@ -1,40 +1,17 @@
-import { access, readFile, readdir } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
+import {
+  reportContract,
+  repoRoot,
+  extensionPackages,
+  filesUnder,
+  readJson,
+  exists,
+} from './contract-files.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { appTargets, devRoute, localTargets, svcSchema } from './dev-origin.mjs'
 import { inspectBrowserRuntimeSource } from './browser-runtime-contract.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
-const jsonOutput = process.argv.includes('--json')
 const errors = []
-
-async function exists(relativePath) {
-  try {
-    await access(`${repoRoot}/${relativePath}`)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function readJson(relativePath) {
-  return JSON.parse(await readFile(`${repoRoot}/${relativePath}`, 'utf8'))
-}
-
-async function sourceFiles(relativeDirectory) {
-  const directory = `${repoRoot}/${relativeDirectory}`
-  const entries = await readdir(directory, { withFileTypes: true })
-  const files = []
-
-  for (const entry of entries) {
-    const relativePath = `${relativeDirectory}/${entry.name}`
-    if (entry.isDirectory()) {
-      files.push(...(await sourceFiles(relativePath)))
-    } else if (/\.(?:js|mjs|ts|tsx|vue)$/.test(entry.name)) {
-      files.push(relativePath)
-    }
-  }
-
-  return files
-}
 
 const rootPackage = await readJson('package.json')
 const corePackage = await readJson('packages/core/package.json')
@@ -49,7 +26,6 @@ for (const name of ['vue', 'pinia', '@vueuse/core', '@inkcre/ui-web']) {
   }
 }
 const webPackage = await readJson('apps/web/package.json')
-const svcConfig = await readJson('svc.json')
 
 const nodeRuntime = rootPackage.devEngines?.runtime
 if (
@@ -83,20 +59,16 @@ for (const [path, expectedNodeFile] of [
 if (rootPackage.devDependencies?.portless !== '0.12.0') {
   errors.push('root devDependency "portless" must be exactly "0.12.0" for the Node 22 contract')
 }
-if (rootPackage.scripts?.dev !== 'node scripts/dev.mjs web') {
-  errors.push('root "dev" script must enter the declared SVC web capability')
+const commands = {
+  dev: 'node scripts/dev.mjs web',
+  'dev:ui': 'node scripts/dev.mjs web-ui',
+  'dev:all:ui': 'node scripts/dev.mjs web-ui --with-remotes',
+  'type-check:ui': 'node scripts/type-check-ui.mjs',
+  'dev:webext': 'node scripts/dev.mjs webext',
+  'dev:stop': 'node scripts/dev-stop.mjs',
 }
-if (rootPackage.scripts?.['dev:ui'] !== 'node scripts/dev-ui.mjs') {
-  errors.push('root "dev:ui" script must validate and enter the opt-in SVC web-ui capability')
-}
-if (rootPackage.scripts?.['type-check:ui'] !== 'node scripts/type-check-ui.mjs') {
-  errors.push('root "type-check:ui" script must own the temporary source-graph check')
-}
-if (rootPackage.scripts?.['dev:webext'] !== 'node scripts/dev.mjs webext') {
-  errors.push('root "dev:webext" script must enter the declared SVC webext capability')
-}
-if (rootPackage.scripts?.['dev:stop'] !== 'node scripts/dev-stop.mjs') {
-  errors.push('root "dev:stop" script must clean up only the current worktree routes')
+for (const [name, command] of Object.entries(commands)) {
+  if (rootPackage.scripts?.[name] !== command) errors.push(`${name} must run ${command}`)
 }
 
 for (const dependency of ['@cloudflare/workers-types', 'hono', 'wrangler']) {
@@ -120,25 +92,19 @@ for (const path of [
   }
 }
 
-const runtimeSources = [
-  ...(await sourceFiles('packages/core/src')),
-  ...(await sourceFiles('packages/ext-dev-utils/src')),
-  ...(await sourceFiles('apps/web/src')),
-  ...(await sourceFiles('apps/webext/components')),
-  ...(await sourceFiles('apps/webext/entrypoints')),
-  ...(await sourceFiles('apps/webext/logic')),
-  ...(
-    await Promise.all(
-      (
-        await readdir(`${repoRoot}/extensions`, { withFileTypes: true })
-      )
-        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
-        .map((entry) => sourceFiles(`extensions/${entry.name}/src`))
-    )
-  ).flat(),
-].filter((path) => !/\.(?:spec|test)\.[cm]?[jt]sx?$/.test(path))
-
-for (const path of runtimeSources) {
+const extensions = await extensionPackages()
+const sourceRoots = [
+  'packages/core/src',
+  'packages/ext-dev-utils/src',
+  'apps/web/src',
+  'apps/webext/components',
+  'apps/webext/entrypoints',
+  'apps/webext/logic',
+  ...extensions.map(({ directory }) => `extensions/${directory}/src`),
+]
+for (const path of (await Promise.all(sourceRoots.map(filesUnder))).flat()) {
+  if (!/\.(?:js|mjs|ts|tsx|vue)$/.test(path) || /\.(?:spec|test)\.[cm]?[jt]sx?$/.test(path))
+    continue
   const source = await readFile(`${repoRoot}/${path}`, 'utf8')
   errors.push(...inspectBrowserRuntimeSource(source, path))
 }
@@ -150,50 +116,45 @@ for (const legacyExport of ['httpAdapter', 'envAdapter', 'createEnvAdapter']) {
   }
 }
 
-const localTargets = svcConfig.dev?.resources
-if (svcConfig.schema_version !== 5 || !localTargets) {
-  errors.push('svc.json must declare schema 5 development resources')
-} else {
-  const expectedTargets = {
-    database: {
-      probe: ['node', 'scripts/probe-database.mjs', '${dev.instance}', '--svc'],
-      command: ['node', 'scripts/database-runtime.mjs', 'ensure', '${dev.instance}'],
-    },
-    web: {
-      probe: ['node', 'scripts/probe-dev.mjs', 'web', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'web'],
-    },
-    'web-ui': {
-      probe: ['node', 'scripts/probe-dev.mjs', 'web-ui', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'web-ui'],
-    },
-    webext: {
-      probe: ['node', 'scripts/probe-dev.mjs', 'webext', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'webext'],
-    },
-  }
+if (svcSchema !== 5) errors.push('svc.json must declare schema 5 development resources')
 
-  for (const [name, expected] of Object.entries(expectedTargets)) {
-    const target = localTargets[name]
-    if (!target) {
-      errors.push(`svc.json is missing local target "${name}"`)
-      continue
-    }
-    if (target.scope !== 'worktree') {
-      errors.push(`SVC target "${name}" must be worktree-scoped`)
-    }
-    const probe = target.observations?.ready?.probe
-    if (probe?.kind !== 'exec' || JSON.stringify(probe.argv) !== JSON.stringify(expected.probe)) {
-      errors.push(`SVC target "${name}" must use the identity probe that proves dev.instance`)
-    }
-    const ensure = target.actions?.ensure
-    if (JSON.stringify(ensure?.argv) !== JSON.stringify(expected.command)) {
-      errors.push(`SVC target "${name}" must use its declared start command`)
-    }
-    const completion = name === 'database' ? 'exit' : 'ready'
-    if (ensure?.completion !== completion || !ensure?.conditions?.includes('ready')) {
-      errors.push(`SVC target "${name}" must prove its own readiness`)
-    }
+function checkTarget(name, probeArgs, commandArgs, completion) {
+  const target = localTargets[name]
+  if (target?.scope !== 'worktree') errors.push(`SVC target "${name}" must be worktree-scoped`)
+  const probe = target?.observations?.ready?.probe
+  if (probe?.kind !== 'exec' || !isDeepStrictEqual(probe.argv, ['node', ...probeArgs])) {
+    errors.push(`SVC target "${name}" must use its worktree identity probe`)
+  }
+  const ensure = target?.actions?.ensure
+  if (!isDeepStrictEqual(ensure?.argv, ['node', ...commandArgs])) {
+    errors.push(`SVC target "${name}" must provision through ${commandArgs[0]}`)
+  }
+  if (ensure?.completion !== completion || !ensure?.conditions?.includes('ready')) {
+    errors.push(`SVC target "${name}" must prove its own readiness`)
+  }
+}
+
+checkTarget(
+  'database',
+  ['scripts/probe-database.mjs', '${dev.instance}', '--svc'],
+  ['scripts/database-runtime.mjs', 'ensure', '${dev.instance}'],
+  'exit'
+)
+
+const routes = new Set()
+for (const name of appTargets) {
+  checkTarget(
+    name,
+    ['scripts/probe-dev.mjs', name, '${dev.instance}'],
+    ['scripts/dev.mjs', name],
+    'ready'
+  )
+  try {
+    const route = devRoute(name, '0000000000000000')
+    if (routes.has(route)) errors.push(`Duplicate SVC route for ${name}`)
+    routes.add(route)
+  } catch (error) {
+    errors.push(error.message)
   }
 }
 
@@ -242,7 +203,7 @@ for (const required of [
 if (remoteCompose.includes('eval ') || !remoteCompose.includes('"$docker_bin" compose')) {
   errors.push('remote Compose runner must preserve argv without eval or shell command construction')
 }
-const committedDatabaseEnvironment = localTargets?.database?.actions?.ensure?.env
+const committedDatabaseEnvironment = localTargets.database?.actions?.ensure?.env
 if (
   committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_TARGET ||
   committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_DOCKER_BIN ||
@@ -256,40 +217,16 @@ if (!devScript.includes("'database'")) {
   errors.push('pnpm dev must ensure the worktree-scoped database capability')
 }
 
-const uiSourceHelper = await readFile(`${repoRoot}/scripts/ui-source.mjs`, 'utf8')
-for (const required of [
-  "'@inkcre/ui-web'",
-  "'@inkcre/ui-web/styles'",
-  "'@inkcre/ui-web/styles/functions'",
-  "'@inkcre/ui-web/styles/mixins'",
-  "'@inkcre/ui-web/tokens/ref'",
-  "'@inkcre/ui-web/tokens/sys'",
-  "'@inkcre/ui-web/tokens/comp'",
-  "'@inkcre/ui-web/utils'",
-  "'@inkcre/ui-web/locales'",
-  "'@inkcre/ui-web/uno'",
-  'development-only',
+for (const path of [
+  'apps/web/vite.config.ts',
+  'scripts/ui-vite.ts',
+  'scripts/ui-source.ts',
+  'extensions/remote.ts',
+  ...extensions.map(({ directory }) => `extensions/${directory}/vite.config.ts`),
 ]) {
-  if (!uiSourceHelper.includes(required)) {
-    errors.push(`UI source helper is missing contract fragment "${required}"`)
-  }
-}
-
-for (const path of ['apps/web/vite.config.ts', 'extensions/twitter/vite.config.ts']) {
   const config = await readFile(`${repoRoot}/${path}`, 'utf8')
-  for (const required of [
-    'createUiSourceAliases',
-    'isPathInside',
-    'uiSourceDedupe',
-    'searchForWorkspaceRoot',
-  ]) {
-    if (!config.includes(required)) {
-      errors.push(`${path} is missing UI source contract "${required}"`)
-    }
-  }
-  if (config.includes('/Volumes/') || config.includes('/Users/')) {
+  if (config.includes('/Volumes/') || config.includes('/Users/'))
     errors.push(`${path} must not persist a machine-specific UI source path`)
-  }
 }
 
 const wxtConfig = await readFile(`${repoRoot}/apps/webext/wxt.config.ts`, 'utf8')
@@ -303,21 +240,11 @@ if (!wxtConfig.includes('INKCRE_CHROMIUM_BINARY') || !wxtConfig.includes('disabl
   errors.push('WXT development must make automatic browser launch explicit and optional')
 }
 
-const result = {
-  ok: errors.length === 0,
-  targets: localTargets ? Object.keys(localTargets).sort() : [],
-  configAuthority: 'browser-local',
+reportContract(
   errors,
-}
-
-if (jsonOutput) {
-  console.log(JSON.stringify(result, null, 2))
-} else if (result.ok) {
-  console.log('[OK] static/browser-local runtime and worktree development contracts are explicit')
-} else {
-  for (const error of errors) {
-    console.error(`[ERROR] ${error}`)
+  ['static/browser-local runtime and worktree development contracts are explicit'],
+  {
+    targets: Object.keys(localTargets).sort(),
+    configAuthority: 'browser-local',
   }
-}
-
-process.exitCode = result.ok ? 0 : 1
+)

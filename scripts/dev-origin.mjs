@@ -1,15 +1,22 @@
 import { execFileSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
+import { repoRoot, readJson } from './contract-files.mjs'
 
-const repoRoot = fileURLToPath(new URL('..', import.meta.url))
-const routePrefixes = { web: 'client-web', 'web-ui': 'client-web-ui', webext: 'webext' }
+export const appTargets = ['web', 'web-ui', 'webext']
+const svcConfig = await readJson('svc.json')
+export const svcSchema = svcConfig.schema_version
+export const localTargets = svcConfig.dev?.resources ?? {}
+export const isDevInstance = (id) => typeof id === 'string' && /^[a-f0-9]{16}$/.test(id)
+
+export function devRoute(target, instance) {
+  const template = localTargets[target]?.access?.[0]
+  const prefix = /^https:\/\/([a-z0-9-]+)-\$\{dev\.instance\}\.localhost\//.exec(template)?.[1]
+  if (!appTargets.includes(target) || !prefix || !isDevInstance(instance))
+    throw new Error(`Invalid worktree route for ${target}`)
+  return `${prefix}-${instance}`
+}
 
 export function resolveDevOrigin(target, instance) {
-  const prefix = routePrefixes[target]
-  if (!prefix || !/^[a-f0-9]{16}$/.test(instance ?? '')) {
-    throw new Error('Invalid worktree route identity')
-  }
-  const hostname = `${prefix}-${instance}.localhost`
+  const hostname = `${devRoute(target, instance)}.localhost`
   const routes = execFileSync(`${repoRoot}/node_modules/.bin/portless`, ['list'], {
     cwd: repoRoot,
     encoding: 'utf8',

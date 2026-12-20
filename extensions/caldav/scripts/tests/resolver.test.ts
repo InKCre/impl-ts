@@ -42,7 +42,15 @@ void test('a contact reads its photo from the writable member in the Block', asy
     id: 100,
     storage: null,
     resolver: ContactResolver.type,
-    content: JSON.stringify({ href: 'contact.vcf', remainder: contact.remainder }),
+    content: JSON.stringify({
+      href: 'contact.vcf',
+      remainder: contact.remainder,
+      nextcloud: {
+        collection_path: '/addressbook/',
+        collection_url: 'https://dav.example.invalid/addressbook/',
+        href: 'contact.vcf',
+      },
+    }),
   })
   const relation = {
     from_: root.id,
@@ -135,41 +143,36 @@ void test('calendar search uses local fields and default reading still solves th
     'END:VCALENDAR',
     '',
   ].join('\r\n')
-  const { LegacyCalendarResolver, CalendarResolver } = resolvers
-  for (const Resolver of [LegacyCalendarResolver, CalendarResolver]) {
-    const legacy = Resolver === LegacyCalendarResolver
-    const root = core.Block.parse({
-      id: 10,
-      storage: null,
-      resolver: Resolver.type,
-      content: JSON.stringify({
+  const { CalendarResolver } = resolvers
+  const root = core.Block.parse({
+    id: 10,
+    storage: null,
+    resolver: CalendarResolver.type,
+    content: JSON.stringify({
+      href: 'fixture.ics',
+      remainder: wire,
+      nextcloud: {
+        collection_url: 'https://sync.invalid/cal/',
+        collection_path: 'cal',
         href: 'fixture.ics',
-        [legacy ? 'text' : 'remainder']: wire,
-        nextcloud: legacy
-          ? undefined
-          : {
-              collection_url: 'https://sync.invalid/cal/',
-              collection_path: 'cal',
-              href: 'fixture.ics',
-              job_id: 12345,
-            },
-      }),
-    })
-    const resolver = new Resolver(root)
-    const edges = t.mock.method(resolver, 'getRelations', async () => [])
-    const lexical = await resolver.getText({ context: 'lexical' })
-    assert.equal(edges.mock.callCount(), 0)
-    assert.equal(
-      lexical,
-      'task@example.org\nInKCre, review\nnotes\nroom;B\nAsia/Hong_Kong\n' +
-        '20261214T100000\n20261214T120000Z\nCOMPLETED\nFREQ=WEEKLY;BYDAY=MO,FR\n' +
-        '20261221T020000Z,20261225T020000Z\nLin: Lan\nmailto:lin@example.org\n' +
-        'task@example.org\n20261228T020000Z\nexception'
-    )
-    const full = await resolver.getText()
-    assert.match(full, /PRODID:-\/\/ProtocolOnly/)
-    assert.match(full, /DESCRIPTION:alarm-only/)
-    assert.doesNotMatch(full, /sync.invalid|12345/)
-    assert.equal(edges.mock.callCount(), legacy ? 0 : 1)
-  }
+        job_id: 12345,
+      },
+    }),
+  })
+  const resolver = new CalendarResolver(root)
+  const edges = t.mock.method(resolver, 'getRelations', async () => [])
+  const lexical = await resolver.getText({ context: 'lexical' })
+  assert.equal(edges.mock.callCount(), 0)
+  assert.equal(
+    lexical,
+    'task@example.org\nInKCre, review\nnotes\nroom;B\nAsia/Hong_Kong\n' +
+      '20261214T100000\n20261214T120000Z\nCOMPLETED\nFREQ=WEEKLY;BYDAY=MO,FR\n' +
+      '20261221T020000Z,20261225T020000Z\nLin: Lan\nmailto:lin@example.org\n' +
+      'task@example.org\n20261228T020000Z\nexception'
+  )
+  const full = await resolver.getText()
+  assert.match(full, /PRODID:-\/\/ProtocolOnly/)
+  assert.match(full, /DESCRIPTION:alarm-only/)
+  assert.doesNotMatch(full, /sync.invalid|12345/)
+  assert.equal(edges.mock.callCount(), 1)
 })

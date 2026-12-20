@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
 
-void test('bookmark imports only link existing users, lexical reads never follow the link', async (t) => {
+void test('bookmark imports reuse current posts, link only known authors and keep lexical reads local', async (t) => {
   const corePath = fileURLToPath(new URL('../../../packages/core/src/index.ts', import.meta.url))
   const vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
@@ -25,13 +25,13 @@ void test('bookmark imports only link existing users, lexical reads never follow
     content: JSON.stringify(user),
   })
   const post = {
-    id: '31',
+    id: '1987654321098765432',
     authorId: user.id,
     createdAt: '2026-01-01T00:00:00Z',
     text: { text: 'hello' },
   }
   const block = Block.parse({
-    id: 1,
+    id: 3,
     storage: null,
     resolver: ArchivePostResolver.type,
     content: JSON.stringify(post),
@@ -48,13 +48,15 @@ void test('bookmark imports only link existing users, lexical reads never follow
       async () => 'test'
     )
   }
-  let saved = false
+  const blocks: { id: number; resolver: string; content: string }[] = []
+  const relations: unknown[] = []
   const writes: unknown[] = []
   t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, options?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input)
     if (options?.method === 'GET') {
-      const users = url.searchParams.get('resolver')?.includes(ArchiveUserResolver.type)
-      return Response.json(saved && users ? [author] : [])
+      if (url.pathname === '/relations') return Response.json(relations)
+      const filter = url.searchParams.get('resolver')
+      return Response.json(blocks.filter(({ resolver }) => filter?.includes(resolver)))
     }
     assert.equal(options?.method, 'POST')
     assert.ok(typeof options.body === 'string')
@@ -71,20 +73,52 @@ void test('bookmark imports only link existing users, lexical reads never follow
   assert.deepEqual((await uidOnly.getSolvedContent()).author, { id: user.id })
   assert.equal(await uidOnly.getText(), 'author: 17\nhello')
 
-  saved = true
+  // A retired numeric ID must not claim the new post or its author edge.
+  blocks.push(
+    { id: 1, resolver: 'extensions.twitter.tweet.v1', content: `{"id":${post.id}}` },
+    author
+  )
   const edge = {
-    from_: 1,
-    to_: 2,
+    from_: block.id,
+    to_: author.id,
     content: JSON.stringify({ schema: 'extensions.twitter.reference.v1', type: 'author' }),
   }
   await importBookmarkBatch(batch)
   assert.deepEqual(writes, [postWrite, postWrite, [edge]])
-  const reader = new ArchivePostResolver(block, [edge])
+  blocks.push(block)
+  relations.push(edge)
+  await importBookmarkBatch(batch)
+  assert.equal(writes.length, 3)
+  const reader = new ArchivePostResolver(block, [
+    edge,
+    {
+      from_: block.id,
+      to_: 4,
+      content: JSON.stringify({
+        schema: 'extensions.twitter.reference.v1',
+        type: 'media',
+        position: 0,
+      }),
+    },
+    {
+      from_: block.id,
+      to_: 5,
+      content: JSON.stringify({ schema: 'extensions.twitter.reference.v1', type: 'quote' }),
+    },
+  ])
   const lookup = t.mock.method(Block, 'getMany', async () => [author])
-  const expected = 'https://x.com/i/status/31\n31\nauthor: 17\nhello'
+  const expected = `https://x.com/i/status/${post.id}\n${post.id}\nauthor: 17\nhello`
   assert.equal(await reader.getText({ context: 'lexical' }), expected)
   assert.equal(lookup.mock.callCount(), 0)
   assert.equal(await reader.getText(), 'Selected @saved\nhello')
   assert.equal(await reader.getText({ context: 'lexical' }), expected)
-  assert.equal(lookup.mock.callCount(), 1)
+  const preview = await reader.getPreviewContent()
+  assert.deepEqual(preview.author, user)
+  assert.equal(preview.references.filter(({ reference }) => reference.type === 'media').length, 1)
+  assert.equal(reader.solvedContentState.value.status, 'idle')
+  await reader.getSolvedContent()
+  assert.deepEqual(
+    lookup.mock.calls.map((call) => call.arguments[0]),
+    [[2], [2], [2, 4, 5]]
+  )
 })

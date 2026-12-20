@@ -1,12 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, useTemplateRef } from 'vue'
-import {
-  RouterLink,
-  onBeforeRouteLeave,
-  onBeforeRouteUpdate,
-  useRoute,
-  useRouter,
-} from 'vue-router'
+import { computed, reactive, ref, shallowRef, useTemplateRef } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
   InkLoading,
@@ -23,170 +18,78 @@ import SourceForm from '@/components/source/sourceForm/sourceForm.vue'
 import SchemaConfigEditor from '@/components/schemaConfigEditor/schemaConfigEditor.vue'
 import JobCard from '@/components/job/JobCard/JobCard.vue'
 import { humanizeCron } from '@/utils/cron'
-import { Source } from '@inkcre/core'
+import type { Cron, Source } from '@inkcre/core'
+import {
+  sourceCrons,
+  sourceJobs,
+  sourceQuery,
+  sourcesQuery,
+  useJobSubmission,
+} from '@/queries/sources'
 import { usePageObjectTitle } from '@/composables/use-page-object-title'
-import { useSourceDetail } from './use-source-detail'
 import { useJobCreator } from './use-job-creator'
-import { useCronManager } from './use-cron-manager'
 
-type TabId = 'overview' | 'config' | 'schedules' | 'jobs'
-
-const route = useRoute()
+const { sourceId } = defineProps<{ sourceId: number }>()
 const router = useRouter()
 const { t } = useI18n()
-const sourceId = computed(() => Number(route.params.id))
-
+const client = useQueryClient()
 const {
-  source,
-  draft,
-  sourceLoading,
-  sourceLoadError,
-  sourceSaving,
-  sourceError,
-  sourceSaved,
-  deleteOpen,
-  sourceDeleting,
-  deleteError,
-  jobs,
-  jobsLoading,
-  jobsError,
-  crons,
-  cronsLoading,
-  cronsError,
-  loadSource,
-  loadJobs,
-  loadCrons,
-  sourceTypeFull,
-  lastJob,
-  lastJobStatus,
-  lastJobTime,
-  cronCount,
-  enabledCronCount,
-  jobCount,
-  runningJob,
-} = useSourceDetail(sourceId)
+  data: source,
+  isFetching: sourceLoading,
+  error: sourceLoadError,
+  refetch: loadSource,
+} = useQuery(sourceQuery(sourceId))
+const activity = reactive(useQuery(sourceJobs(sourceId)))
+const schedules = reactive(useQuery(sourceCrons(sourceId)))
+const panels = [
+  { tab: 'jobs', query: activity, loading: 'source.jobsLoading', failed: 'source.jobsFailed' },
+  {
+    tab: 'schedules',
+    query: schedules,
+    loading: 'common.loading',
+    failed: 'source.schedulesFailed',
+  },
+] as const
+const enabledCronCount = computed(() => schedules.data?.filter((cron) => cron.enabled).length)
 
-usePageObjectTitle(
-  computed(() =>
-    source.value?.id === sourceId.value ? source.value.nickname || undefined : undefined
-  )
-)
+usePageObjectTitle(computed(() => source.value?.nickname || undefined))
 
 const editor = useTemplateRef('editor')
+const run = reactive(useJobSubmission(sourceId, (cron: Cron) => cron.runNow()))
 
-const {
-  jobKind,
-  jobConfig,
-  jobValidation,
-  jobError,
-  jobSaving,
-  newJobOpen,
-  canCreateJob,
-  onNewJob,
-  onCloseJob,
-  onCreateJob,
-} = useJobCreator({
-  sourceId,
-  jobs,
-  isBusy: () => busy.value,
-  onCreated: (job) => router.push(`/jobs/${job.id}`),
-})
-
-const {
-  cronSchedule,
-  cronCreateError,
-  cronSaving,
-  cronAction,
-  newCronOpen,
-  cronToDelete,
-  cronError,
-  onNewCron,
-  onCloseCron,
-  onCreateCron,
-  onRunCron,
-  onRequestDeleteCron,
-  onDeleteCron,
-} = useCronManager({ sourceId, crons, isBusy: () => busy.value })
-
-const busy = computed(
-  () =>
-    sourceLoading.value ||
-    sourceSaving.value ||
-    sourceDeleting.value ||
-    jobsLoading.value ||
-    cronsLoading.value ||
-    jobSaving.value ||
-    cronSaving.value ||
-    Boolean(cronAction.value)
-)
-
-const activeTab = ref<TabId>('overview')
-const tabs = computed(() => [
-  { value: 'overview' as TabId, label: t('source.tab.overview') },
-  { value: 'config' as TabId, label: t('source.tab.config') },
-  { value: 'schedules' as TabId, label: t('source.tab.schedules') },
-  { value: 'jobs' as TabId, label: t('source.tab.jobs') },
-])
-
-const baseId = `source-tabs-${Math.random().toString(36).substr(2, 9)}`
-function getTabId(value: string): string {
-  return `${baseId}-tab-${value}`
+type Deletion = { kind: 'source'; item: Source } | { kind: 'schedule'; item: Cron }
+const deletion = shallowRef<Deletion>()
+const remove = reactive(useMutation({ mutationFn: ({ item }: Deletion) => item.delete() }))
+function closeDelete() {
+  remove.reset()
+  deletion.value = undefined
 }
-
-function setTab(tab: string) {
-  activeTab.value = tab as TabId
+function onDeleted(_: void, target: Deletion) {
+  deletion.value = undefined
+  if (target.kind === 'schedule') {
+    void client.invalidateQueries(sourceCrons(sourceId))
+    return
+  }
+  client.removeQueries(sourcesQuery)
+  client.removeQueries(sourceQuery(sourceId))
+  void router.push('/sources')
 }
+const blocked = computed(() => editor.value?.saving || remove.isPending || run.isPending)
+const creator = useJobCreator(sourceId, blocked, (id) => router.push(`/jobs/${id}`))
+const busy = computed(() => blocked.value || creator.saving)
+
+const tabIds = ['overview', 'config', 'schedules', 'jobs'] as const
+const activeTab = ref<(typeof tabIds)[number]>('overview')
+const sourceTabs = useTemplateRef('sourceTabs')
+const tabs = computed(() => tabIds.map((value) => ({ value, label: t(`source.tab.${value}`) })))
 
 function canLeave(): boolean {
-  const dirty =
-    Boolean(draft.value && editor.value?.isDirty) ||
-    (newJobOpen.value && jobConfig.value !== '{}') ||
-    (newCronOpen.value && cronSchedule.value !== '0 * * * *')
+  if (remove.isSuccess && remove.variables?.kind === 'source') return true
+  const dirty = editor.value?.isDirty || creator.dirty
   return !busy.value && (!dirty || window.confirm(t('source.discardChanges')))
 }
 onBeforeRouteLeave(canLeave)
-onBeforeRouteUpdate((to) => to.params.id === route.params.id || canLeave())
-
-async function onSaveSource() {
-  if (busy.value || !draft.value || !editor.value) return
-  if (!editor.value.canSave) return
-  sourceSaving.value = true
-  sourceError.value = ''
-  sourceSaved.value = false
-  try {
-    const saved = await draft.value.save()
-    if (source.value) source.value = Source.parse(saved)
-    draft.value = Source.parse(saved)
-    sourceSaved.value = true
-  } catch {
-    sourceError.value = t('common.saveFailed')
-  } finally {
-    sourceSaving.value = false
-  }
-}
-
-function onRequestDeleteSource() {
-  if (busy.value) return
-  deleteError.value = ''
-  deleteOpen.value = true
-}
-
-async function onDeleteSource() {
-  if (busy.value || !source.value) return
-  sourceDeleting.value = true
-  deleteError.value = ''
-  try {
-    await source.value.delete()
-  } catch {
-    deleteError.value = t('source.deleteFailed')
-    return
-  } finally {
-    sourceDeleting.value = false
-  }
-  deleteOpen.value = false
-  draft.value = null
-  await router.push('/sources')
-}
+onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || canLeave())
 </script>
 
 <template>
@@ -206,34 +109,47 @@ async function onDeleteSource() {
     </div>
     <div v-else-if="sourceLoadError" class="source-view__feedback">
       <p role="alert" class="text-feedback-error">{{ t('source.detailFailed') }}</p>
-      <InkButton :text="t('source.retry')" theme="subtle" @click="loadSource" />
+      <InkButton :text="t('source.retry')" theme="subtle" @click="loadSource()" />
     </div>
-    <template v-else-if="source && draft">
+    <template v-else-if="source">
       <header class="source-view__header">
         <h1>{{ source.nickname || t('source.unnamed') }}</h1>
         <div class="source-view__metadata">
-          <code class="source-view__type">{{ sourceTypeFull }}</code>
+          <code class="source-view__type">{{ source.type }}</code>
           <span class="source-view__id">#{{ source.id }}</span>
         </div>
       </header>
 
       <InkTabs
-        ref="tabsRef"
+        ref="sourceTabs"
         v-model="activeTab"
         :tabs="tabs"
         :label="t('source.tab.overview')"
         class="source-view__tabs"
-        @update:model-value="setTab"
       />
 
       <div class="source-view__tab-content">
         <section
-          v-if="activeTab === 'overview'"
+          :id="sourceTabs?.getPanelId(activeTab)"
           class="source-view__tab-panel"
           role="tabpanel"
-          :aria-labelledby="getTabId('overview')"
+          :aria-labelledby="sourceTabs?.getTabId(activeTab)"
         >
-          <div class="source-view__overview-grid">
+          <template v-for="{ tab, query, loading, failed } in panels" :key="tab">
+            <template v-if="!query.isSuccess && (activeTab === 'overview' || activeTab === tab)">
+              <InkLoading v-if="query.isFetching" variant="spinner" size="xs" :label="t(loading)" />
+              <div v-else class="source-view__feedback">
+                <p role="alert" class="text-feedback-error">{{ t(failed) }}</p>
+                <InkButton
+                  :text="t('source.retry')"
+                  theme="subtle"
+                  size="sm"
+                  @click="query.refetch()"
+                />
+              </div>
+            </template>
+          </template>
+          <div v-if="activeTab === 'overview'" class="source-view__overview-grid">
             <div class="source-view__overview-card">
               <h3>{{ t('source.info') }}</h3>
               <dl class="source-view__overview-list">
@@ -244,7 +160,7 @@ async function onDeleteSource() {
                 <div>
                   <dt>{{ t('source.type') }}</dt>
                   <dd>
-                    <code>{{ sourceTypeFull }}</code>
+                    <code>{{ source.type }}</code>
                   </dd>
                 </div>
                 <div>
@@ -262,95 +178,84 @@ async function onDeleteSource() {
               </dl>
             </div>
 
-            <div class="source-view__overview-card">
+            <div v-if="activity.isSuccess" class="source-view__overview-card">
               <h3>{{ t('source.lastRun') }}</h3>
-              <div v-if="lastJob" class="source-view__last-job">
+              <div v-if="activity.data.lastJob" class="source-view__last-job">
                 <div class="source-view__last-job-status">
                   <span
                     class="source-view__status-dot"
-                    :class="`source-view__status-dot--${lastJobStatus?.toLowerCase()}`"
+                    :class="`source-view__status-dot--${activity.data.lastJob.status.toLowerCase()}`"
                   />
-                  <span>{{ lastJobStatus }}</span>
+                  <span>{{ activity.data.lastJob.status }}</span>
                 </div>
-                <div class="source-view__last-job-time">{{ lastJobTime?.toLocaleString() }}</div>
-                <RouterLink :to="`/jobs/${lastJob.id}`" class="source-view__last-job-link">
+                <div class="source-view__last-job-time">
+                  {{ activity.data.lastJob.created_at.toLocaleString() }}
+                </div>
+                <RouterLink
+                  :to="`/jobs/${activity.data.lastJob.id}`"
+                  class="source-view__last-job-link"
+                >
                   {{ t('source.view') }} →
                 </RouterLink>
               </div>
               <p v-else class="source-view__no-data">{{ t('source.noJobs') }}</p>
             </div>
 
-            <div class="source-view__overview-card">
+            <div v-if="schedules.isSuccess" class="source-view__overview-card">
               <h3>{{ t('source.tab.schedules') }}</h3>
               <div class="source-view__stat-row">
-                <span class="source-view__stat-value">{{ cronCount }}</span>
+                <span class="source-view__stat-value">{{ schedules.data.length }}</span>
                 <span class="source-view__stat-label">{{ t('source.schedules') }}</span>
               </div>
               <div class="source-view__stat-row">
                 <span class="source-view__stat-value">{{ enabledCronCount }}</span>
                 <span class="source-view__stat-label">{{ t('source.enabled') }}</span>
               </div>
-              <div v-if="crons.length" class="source-view__cron-preview">
-                <code>{{ crons[0].schedule }}</code>
-                <span>({{ t(`source.cronHuman.${humanizeCron(crons[0].schedule)}`) }})</span>
+              <div v-if="schedules.data[0]" class="source-view__cron-preview">
+                <code>{{ schedules.data[0].schedule }}</code>
+                <span
+                  >({{ t(`source.cronHuman.${humanizeCron(schedules.data[0].schedule)}`) }})</span
+                >
               </div>
             </div>
 
-            <div class="source-view__overview-card">
+            <div v-if="activity.isSuccess" class="source-view__overview-card">
               <h3>{{ t('source.tab.jobs') }}</h3>
               <div class="source-view__stat-row">
-                <span class="source-view__stat-value">{{ jobCount }}</span>
+                <span class="source-view__stat-value">{{ activity.data.jobs.length }}</span>
                 <span class="source-view__stat-label">{{ t('source.jobs') }}</span>
               </div>
-              <div v-if="runningJob" class="source-view__running-job">
+              <div v-if="activity.data.runningJob" class="source-view__running-job">
                 <span class="source-view__status-dot source-view__status-dot--running" />
                 <span>{{ t('source.checkOpenJob') }}</span>
-                <RouterLink :to="`/jobs/${runningJob.id}`">{{ t('source.view') }}</RouterLink>
+                <RouterLink :to="`/jobs/${activity.data.runningJob.id}`">{{
+                  t('source.view')
+                }}</RouterLink>
               </div>
             </div>
           </div>
-        </section>
 
-        <section
-          v-if="activeTab === 'config'"
-          class="source-view__tab-panel"
-          role="tabpanel"
-          :aria-labelledby="getTabId('config')"
-        >
-          <div class="source-view__config-section">
+          <div
+            v-if="activeTab === 'config' || editor?.isDirty"
+            v-show="activeTab === 'config'"
+            class="source-view__config-section"
+          >
             <h2>{{ t('source.editConfig') }}</h2>
-            <SourceForm ref="editor" :model-value="draft" :disabled="busy" @submit="onSaveSource">
-              <p v-if="sourceError" role="alert" class="text-feedback-error">{{ sourceError }}</p>
-              <p v-else-if="sourceSaved && !editor?.isDirty" role="status">
-                {{ t('source.saved') }}
-              </p>
-              <div class="source-view__actions">
-                <InkButton
-                  :text="t('source.delete')"
-                  theme="danger"
-                  size="sm"
-                  :disabled="busy"
-                  @click="onRequestDeleteSource"
-                />
-                <InkButton
-                  :text="t('common.save')"
-                  theme="primary"
-                  native-type="submit"
-                  :is-loading="sourceSaving"
-                  :disabled="!editor?.canSave || !editor?.isDirty || (busy && !sourceSaving)"
-                />
-              </div>
+            <SourceForm ref="editor" :source="source" :disabled="busy">
+              <InkButton
+                :text="t('source.delete')"
+                theme="danger"
+                size="sm"
+                :disabled="busy"
+                @click="deletion = { kind: 'source', item: source }"
+              />
             </SourceForm>
           </div>
-        </section>
 
-        <section
-          v-if="activeTab === 'schedules'"
-          class="source-view__tab-panel"
-          role="tabpanel"
-          :aria-labelledby="getTabId('schedules')"
-        >
-          <div class="source-view__schedules-section">
+          <div
+            v-if="activeTab === 'schedules' && schedules.isSuccess"
+            class="source-view__schedules-section"
+          >
             <div class="source-view__section-header">
               <h2>{{ t('source.schedules') }}</h2>
               <InkButton
@@ -358,22 +263,12 @@ async function onDeleteSource() {
                 theme="subtle"
                 size="sm"
                 :disabled="busy"
-                @click="onNewCron"
+                @click="creator.open('schedule')"
               />
             </div>
-            <InkLoading
-              v-if="cronsLoading"
-              variant="spinner"
-              size="xs"
-              :label="t('common.loading')"
-            />
-            <div v-else-if="cronsError" class="source-view__feedback">
-              <p role="alert" class="text-feedback-error">{{ t('source.schedulesFailed') }}</p>
-              <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadCrons" />
-            </div>
-            <p v-else-if="!crons.length">{{ t('source.noSchedules') }}</p>
+            <p v-if="!schedules.data.length">{{ t('source.noSchedules') }}</p>
             <div v-else class="source-view__cron-list">
-              <div v-for="cron in crons" :key="cron.id" class="source-view__cron-item">
+              <div v-for="cron in schedules.data" :key="cron.id" class="source-view__cron-item">
                 <div class="source-view__cron-info">
                   <code>{{ cron.schedule }}</code>
                   <span class="source-view__cron-human">{{
@@ -391,57 +286,40 @@ async function onDeleteSource() {
                     :text="t('source.runNow')"
                     theme="subtle"
                     size="sm"
-                    :is-loading="cronAction?.id === cron.id && cronAction.kind === 'run'"
-                    :disabled="busy && cronAction?.id !== cron.id"
-                    @click="onRunCron(cron)"
+                    :is-loading="run.isPending && run.variables?.id === cron.id"
+                    :disabled="busy"
+                    @click="run.mutate(cron)"
                   />
                   <InkButton
                     :text="t('source.delete')"
                     theme="subtle"
                     size="sm"
                     :disabled="busy"
-                    @click="onRequestDeleteCron(cron)"
+                    @click="deletion = { kind: 'schedule', item: cron }"
                   />
                 </div>
               </div>
             </div>
-            <p v-if="cronError && !cronToDelete" role="alert" class="text-feedback-error">
-              {{ cronError }}
+            <p v-if="run.isError" role="alert" class="text-feedback-error">
+              {{ t('source.runFailed') }}
             </p>
           </div>
-        </section>
 
-        <section
-          v-if="activeTab === 'jobs'"
-          class="source-view__tab-panel"
-          role="tabpanel"
-          :aria-labelledby="getTabId('jobs')"
-        >
-          <div class="source-view__jobs-section">
+          <div v-if="activeTab === 'jobs' && activity.isSuccess" class="source-view__jobs-section">
             <div class="source-view__section-header">
               <h2>{{ t('source.jobs') }}</h2>
               <InkButton
                 :text="t('source.newJob')"
                 theme="subtle"
                 size="sm"
-                :disabled="busy || !sourceTypeFull"
-                @click="onNewJob"
+                :disabled="busy || !source.type"
+                @click="creator.open('job')"
               />
             </div>
-            <InkLoading
-              v-if="jobsLoading"
-              variant="spinner"
-              size="xs"
-              :label="t('source.jobsLoading')"
-            />
-            <div v-else-if="jobsError" class="source-view__feedback">
-              <p role="alert" class="text-feedback-error">{{ t('source.jobsFailed') }}</p>
-              <InkButton :text="t('source.retry')" theme="subtle" size="sm" @click="loadJobs" />
-            </div>
-            <p v-else-if="!jobs.length">{{ t('source.noJobs') }}</p>
+            <p v-if="!activity.data.jobs.length">{{ t('source.noJobs') }}</p>
             <div v-else class="source-view__job-list">
               <RouterLink
-                v-for="job in jobs"
+                v-for="job in activity.data.jobs"
                 :key="job.id"
                 :to="`/jobs/${job.id}`"
                 class="source-view__job-link"
@@ -454,83 +332,71 @@ async function onDeleteSource() {
     </template>
 
     <InkDialog
-      v-model="deleteOpen"
-      :title="t('source.deleteConfirmTitle')"
+      :model-value="!!deletion"
+      @update:model-value="closeDelete"
+      :title="
+        t(deletion?.kind === 'schedule' ? 'source.deleteSchedule' : 'source.deleteConfirmTitle')
+      "
       :confirm-text="t('source.delete')"
       :cancel-text="t('common.cancel')"
-      :is-loading="sourceDeleting"
-      @confirm="onDeleteSource"
+      :is-loading="remove.isPending"
+      @confirm="deletion && remove.mutate(deletion, { onSuccess: onDeleted })"
     >
-      <p>{{ t('source.deleteConfirmMessage') }}</p>
-      <p v-if="deleteError" role="alert" class="text-feedback-error">{{ deleteError }}</p>
+      <p>
+        {{
+          t(
+            deletion?.kind === 'schedule'
+              ? 'source.deleteScheduleMessage'
+              : 'source.deleteConfirmMessage'
+          )
+        }}
+      </p>
+      <p v-if="remove.isError" role="alert" class="text-feedback-error">
+        {{ t('source.deleteFailed') }}
+      </p>
     </InkDialog>
 
     <InkPopup
-      :open="newJobOpen"
-      :title="t('source.newJobTitle')"
-      @update:open="!$event && onCloseJob()"
+      :open="!!creator.draft"
+      :title="t(creator.draft?.kind === 'job' ? 'source.newJobTitle' : 'source.addSchedule')"
+      @update:open="!$event && creator.close()"
     >
-      <InkForm @submit="onCreateJob">
-        <p class="source-view__popup-description">{{ t('source.newJobDescription') }}</p>
-        <InkDropdown
-          v-model="jobKind"
-          :label="t('source.collectionIntent')"
-          :options="[
-            { value: 'ordinary', label: t('source.ordinary') },
-            { value: 'backfill', label: t('source.backfill') },
-          ]"
-        />
-        <SchemaConfigEditor
-          v-model="jobConfig"
-          :label="t('source.config')"
-          @validation="jobValidation = $event"
-        />
-        <p v-if="jobError" role="alert" class="text-feedback-error">{{ jobError }}</p>
-        <div class="source-view__popup-actions">
-          <InkButton :text="t('common.cancel')" theme="subtle" @click="onCloseJob" />
-          <InkButton
-            :text="t('source.createJob')"
-            theme="primary"
-            native-type="submit"
-            :is-loading="jobSaving"
-            :disabled="!canCreateJob || busy"
+      <InkForm v-if="creator.draft" @submit="creator.submit">
+        <template v-if="creator.draft.kind === 'job'">
+          <p class="source-view__popup-description">{{ t('source.newJobDescription') }}</p>
+          <InkDropdown
+            v-model="creator.draft.intent"
+            :label="t('source.collectionIntent')"
+            :options="[
+              { value: 'ordinary', label: t('source.ordinary') },
+              { value: 'backfill', label: t('source.backfill') },
+            ]"
           />
-        </div>
-      </InkForm>
-    </InkPopup>
-
-    <InkPopup v-model:open="newCronOpen" :title="t('source.addSchedule')" @close="onCloseCron">
-      <InkForm @submit="onCreateCron">
+          <SchemaConfigEditor
+            v-model="creator.draft.config"
+            :label="t('source.config')"
+            @validated="creator.draft?.kind === 'job' && (creator.draft.validated = $event)"
+          />
+        </template>
         <InkInput
-          v-model="cronSchedule"
+          v-else
+          v-model="creator.draft.schedule"
           :label="t('source.cronSchedule')"
           placeholder="0 * * * *"
         />
-        <p v-if="cronCreateError" role="alert" class="text-feedback-error">{{ cronCreateError }}</p>
+        <p v-if="creator.error" role="alert" class="text-feedback-error">{{ creator.error }}</p>
         <div class="source-view__popup-actions">
-          <InkButton :text="t('common.cancel')" theme="subtle" @click="onCloseCron" />
+          <InkButton :text="t('common.cancel')" theme="subtle" @click="creator.close" />
           <InkButton
-            :text="t('source.addSchedule')"
+            :text="t(creator.draft.kind === 'job' ? 'source.createJob' : 'source.addSchedule')"
             theme="primary"
             native-type="submit"
-            :is-loading="cronSaving"
-            :disabled="busy"
+            :is-loading="creator.saving"
+            :disabled="!creator.canSubmit"
           />
         </div>
       </InkForm>
     </InkPopup>
-
-    <InkDialog
-      :model-value="cronToDelete !== null"
-      :title="t('source.deleteSchedule')"
-      :confirm-text="t('source.delete')"
-      :cancel-text="t('common.cancel')"
-      @confirm="onDeleteCron"
-      @update:model-value="cronToDelete = null"
-    >
-      <p>{{ t('source.deleteScheduleMessage') }}</p>
-      <p v-if="cronError" role="alert" class="text-feedback-error">{{ cronError }}</p>
-    </InkDialog>
   </main>
 </template>
 

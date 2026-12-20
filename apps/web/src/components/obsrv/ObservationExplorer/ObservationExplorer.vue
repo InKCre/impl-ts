@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { computed, reactive, ref, watch } from 'vue'
+import { useAsyncState, useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { InkButton, InkDropdown, InkForm, InkInput, InkLoading } from '@inkcre/ui-web'
 import {
   configStore,
   createObservabilityClient,
   OBSERVATION_MAX_WINDOW_MS,
-  type ObservationPage,
   type ObservationQuery,
   type ObservationRecord,
-  type ObservabilityStatus,
 } from '@inkcre/core'
 import { defaultObservationWindow, type ObservationExplorerProps } from './ObservationExplorer'
 
@@ -20,32 +18,48 @@ const props = withDefaults(defineProps<ObservationExplorerProps>(), {
   pollingInterval: 5000,
 })
 const { t, locale } = useI18n()
-const hours = ref<string | number>(1)
-const severity = ref<string | number>(0)
-const kind = ref<string | number>('')
-const text = ref('')
-const job = ref('')
-const peer = ref('')
-const trace = ref('')
-const operation = ref('')
+const hours = ref(1)
+const severity = ref(0)
+const kind = ref<ObservationRecord['kind'] | ''>('')
+const filters = reactive({
+  text: '',
+  job: '',
+  peer: '',
+  trace: '',
+  operation: '',
+  since: '',
+  until: '',
+})
 const chronological = ref(false)
-const customSince = ref('')
-const customUntil = ref('')
-const page = ref<ObservationPage | null>(null)
-const windowLimited = ref(false)
-const status = ref<ObservabilityStatus | null>(null)
-const loading = ref(false)
-const error = ref(false)
-const statusError = ref(false)
 const validationError = ref('')
 const expanded = ref<string | null>(null)
-const hasLoaded = ref(false)
-let generation = 0
-let client: ReturnType<typeof createObservabilityClient> | null = null
+const client = computed(createObservabilityClient)
 let applied: Omit<ObservationQuery, 'since' | 'until'> = { limit: 200 }
-let appliedHours = 1
-let appliedSince: string | null = null
-let appliedUntil: string | null = null
+let range: number | ReturnType<typeof defaultObservationWindow> = 1
+const readOptions = { immediate: false, resetOnExecute: false, onError: () => undefined }
+const {
+  state: page,
+  error,
+  isLoading: querying,
+  executeImmediate: readPage,
+} = useAsyncState(
+  async () => {
+    const { since, until, limited } =
+      typeof range === 'number'
+        ? defaultObservationWindow(Date.now(), range, props.jobCreatedAt, props.jobClosedAt)
+        : range
+    return { ...(await client.value.query({ ...applied, since, until })), limited }
+  },
+  null,
+  readOptions
+)
+const {
+  state: status,
+  error: statusError,
+  isLoading: readingStatus,
+  executeImmediate: readStatus,
+} = useAsyncState(async () => client.value.status(), null, readOptions)
+const loading = computed(() => querying.value || readingStatus.value)
 
 const records = computed(() => {
   const entries = page.value?.records ?? []
@@ -68,7 +82,6 @@ const meanDuration = computed(() =>
     ? Math.round(durations.value.reduce((sum, value) => sum + value, 0) / durations.value.length)
     : null
 )
-const history = computed(() => status.value?.history)
 const partialJobWindow = computed(() => {
   if (!page.value || !props.jobCreatedAt) return false
   const created = Date.parse(props.jobCreatedAt)
@@ -107,109 +120,70 @@ function relatedJob(record: ObservationRecord): number | null {
   return legacy ? Number(legacy[1]) : null
 }
 
-async function refresh(): Promise<void> {
-  if (loading.value) return
-  if (client === null) {
-    try {
-      client = createObservabilityClient()
-    } catch {
-      error.value = true
-      statusError.value = true
-      hasLoaded.value = true
-      return
-    }
-  }
-  const current = generation
-  const defaultWindow = defaultObservationWindow(
-    Date.now(),
-    appliedHours,
-    props.jobCreatedAt,
-    props.jobClosedAt
-  )
-  const since = appliedSince ?? defaultWindow.since
-  const until = appliedUntil ?? defaultWindow.until
-  loading.value = true
-  error.value = false
-  statusError.value = false
-  const [queryResult, statusResult] = await Promise.allSettled([
-    client.query({ ...applied, since, until }),
-    client.status(),
-  ])
-  if (current !== generation) return
-  loading.value = false
-  hasLoaded.value = true
-  if (queryResult.status === 'fulfilled') {
-    page.value = queryResult.value
-    windowLimited.value = appliedSince === null && defaultWindow.limited
-  } else error.value = true
-  if (statusResult.status === 'fulfilled') status.value = statusResult.value
-  else statusError.value = true
+function refresh() {
+  void readPage()
+  void readStatus()
 }
 
 function apply(): void {
-  const jobValue = props.jobId ?? (job.value.trim() ? Number(job.value) : undefined)
-  if (jobValue !== undefined && (!Number.isSafeInteger(jobValue) || jobValue < 1)) {
+  const jobId = props.jobId ?? (filters.job.trim() ? Number(filters.job) : undefined)
+  if (jobId !== undefined && (!Number.isSafeInteger(jobId) || jobId < 1)) {
     validationError.value = t('observability.invalidJob')
     return
   }
-  const start = Date.parse(customSince.value)
-  const end = Date.parse(customUntil.value)
-  if (
-    (customSince.value || customUntil.value) &&
-    (!Number.isFinite(start) ||
-      !Number.isFinite(end) ||
-      start >= end ||
-      end - start > OBSERVATION_MAX_WINDOW_MS)
-  ) {
-    validationError.value = t('observability.invalidWindow')
-    return
-  }
-  appliedSince = customSince.value ? new Date(start).toISOString() : null
-  appliedUntil = customUntil.value ? new Date(end).toISOString() : null
-  appliedHours = Number(hours.value)
+  if (filters.since || filters.until) {
+    const start = Date.parse(filters.since)
+    const end = Date.parse(filters.until)
+    const duration = end - start
+    if (!(duration > 0 && duration <= OBSERVATION_MAX_WINDOW_MS)) {
+      validationError.value = t('observability.invalidWindow')
+      return
+    }
+    range = {
+      since: new Date(start).toISOString(),
+      until: new Date(end).toISOString(),
+      limited: false,
+    }
+  } else range = Number(hours.value)
   validationError.value = ''
   applied = {
     limit: 200,
-    ...(jobValue === undefined ? {} : { job_id: jobValue }),
-    ...(props.traceId || trace.value.trim()
-      ? { trace_id: props.traceId || trace.value.trim() }
-      : {}),
-    ...(peer.value.trim() ? { peer_id: peer.value.trim() } : {}),
-    ...(operation.value.trim() ? { operation: operation.value.trim() } : {}),
-    ...(text.value.trim() ? { text: text.value.trim() } : {}),
-    ...(Number(severity.value) ? { severity_min: Number(severity.value) } : {}),
-    ...(kind.value ? { kind: kind.value as ObservationQuery['kind'] } : {}),
+    job_id: jobId,
+    trace_id: props.traceId || filters.trace.trim() || undefined,
+    peer_id: filters.peer.trim() || undefined,
+    operation: filters.operation.trim() || undefined,
+    text: filters.text.trim() || undefined,
+    severity_min: Number(severity.value) || undefined,
+    kind: kind.value || undefined,
   }
-  generation++
-  loading.value = false
-  hasLoaded.value = false
   page.value = null
   expanded.value = null
-  void refresh()
+  refresh()
 }
 
-function correlate(record: ObservationRecord, field: 'trace' | 'peer' | 'operation'): void {
-  if (field === 'trace') trace.value = record.trace_id ?? ''
-  if (field === 'peer') peer.value = String(record.attributes['inkcre.peer.id'] ?? '')
-  if (field === 'operation') operation.value = String(record.attributes['inkcre.operation'] ?? '')
+function correlate(field: 'peer' | 'trace' | 'operation', value: unknown) {
+  filters[field] = String(value)
   apply()
+}
+
+function correlations(record: ObservationRecord) {
+  return (
+    [
+      { field: 'trace', label: 'sameTrace', value: record.trace_id },
+      { field: 'peer', label: 'samePeer', value: record.attributes['inkcre.peer.id'] },
+      { field: 'operation', label: 'sameOperation', value: record.attributes['inkcre.operation'] },
+    ] as const
+  ).filter((item) => item.value)
 }
 
 const { pause, resume } = useIntervalFn(
   () => {
-    if (!error.value && !validationError.value) void refresh()
+    if (!loading.value && !error.value && !validationError.value) refresh()
   },
   () => props.pollingInterval,
   { immediate: false }
 )
-watch(
-  () => props.jobClosedAt,
-  () => {
-    generation++
-    loading.value = false
-    void refresh()
-  }
-)
+watch(() => props.jobClosedAt, refresh)
 watch(
   () => props.enablePolling,
   (enabled) => (enabled ? resume() : pause()),
@@ -225,23 +199,15 @@ watch(
     props.jobCreatedAt,
   ],
   () => {
-    generation++
+    filters.since = ''
+    filters.until = ''
     page.value = null
     expanded.value = null
-    loading.value = false
-    hasLoaded.value = false
-    customSince.value = ''
-    customUntil.value = ''
     status.value = null
-    client = null
     apply()
   },
   { immediate: true }
 )
-onUnmounted(() => {
-  generation++
-  pause()
-})
 </script>
 
 <template>
@@ -283,7 +249,7 @@ onUnmounted(() => {
             <dd>{{ status.dropped ?? t('observability.notObserved') }}</dd>
           </div>
         </dl>
-        <p v-if="history">{{ history }}</p>
+        <p v-if="status.history">{{ status.history }}</p>
         <p v-if="status.error" class="observation-explorer__warning">{{ status.error }}</p>
       </template>
       <p v-if="statusError" role="status">{{ t('observability.statusFailed') }}</p>
@@ -304,20 +270,20 @@ onUnmounted(() => {
           :options="severityOptions"
         />
         <InkDropdown v-model="kind" :label="t('observability.kind')" :options="kindOptions" />
-        <InkInput v-model="text" :label="t('observability.search')" />
+        <InkInput v-model="filters.text" :label="t('observability.search')" />
       </div>
       <details class="observation-explorer__correlation">
         <summary>{{ t(embedded ? 'observability.timeRange' : 'observability.correlate') }}</summary>
         <div v-if="!embedded" class="observation-explorer__filters">
           <InkInput
-            v-model="job"
+            v-model="filters.job"
             :label="t('observability.jobId')"
             native-type="number"
             :error="validationError"
           />
-          <InkInput v-model="peer" :label="t('observability.peerId')" />
-          <InkInput v-model="trace" :label="t('observability.traceId')" />
-          <InkInput v-model="operation" :label="t('observability.operation')" />
+          <InkInput v-model="filters.peer" :label="t('observability.peerId')" />
+          <InkInput v-model="filters.trace" :label="t('observability.traceId')" />
+          <InkInput v-model="filters.operation" :label="t('observability.operation')" />
         </div>
         <p class="observation-explorer__hint">{{ t('observability.absoluteWindow') }}</p>
         <p v-if="jobCreatedAt" class="observation-explorer__hint">
@@ -325,12 +291,12 @@ onUnmounted(() => {
         </p>
         <div class="observation-explorer__filters">
           <InkInput
-            v-model="customSince"
+            v-model="filters.since"
             native-type="datetime-local"
             :label="t('observability.since')"
           />
           <InkInput
-            v-model="customUntil"
+            v-model="filters.until"
             native-type="datetime-local"
             :label="t('observability.until')"
           />
@@ -341,7 +307,11 @@ onUnmounted(() => {
       </p>
       <div class="observation-explorer__actions">
         <InkButton native-type="submit" theme="primary" :text="t('observability.apply')" />
-        <InkButton :text="t('common.refresh')" :is-loading="loading" @click="refresh" />
+        <InkButton
+          :text="t('common.refresh')"
+          :is-loading="loading"
+          @click="!loading && refresh()"
+        />
         <InkButton
           :text="t(chronological ? 'observability.newestFirst' : 'observability.timeline')"
           :aria-pressed="chronological"
@@ -377,7 +347,7 @@ onUnmounted(() => {
         </div>
       </dl>
       <p>{{ t('observability.sampleNote') }}</p>
-      <p v-if="windowLimited" class="observation-explorer__warning" role="status">
+      <p v-if="page.limited" class="observation-explorer__warning" role="status">
         {{ t('observability.windowLimited') }}
       </p>
       <p v-else-if="partialJobWindow" class="observation-explorer__warning" role="status">
@@ -391,14 +361,14 @@ onUnmounted(() => {
     <div v-if="error" class="observation-explorer__error" role="alert">
       <p>{{ t('observability.loadFailed') }}</p>
       <p v-if="page">{{ t('observability.keptResults') }}</p>
-      <InkButton :text="t('common.retry')" @click="refresh" />
+      <InkButton :text="t('common.retry')" @click="!loading && refresh()" />
     </div>
     <InkLoading v-if="loading" variant="spinner" size="sm" :label="t('logs.loading')" />
     <p v-else-if="enablePolling && !error" class="observation-explorer__hint">
       {{ t('logs.autoUpdating') }}
     </p>
     <div
-      v-if="hasLoaded && !loading && !error && records.length === 0"
+      v-if="page && !loading && !error && records.length === 0"
       class="observation-explorer__empty"
       role="status"
     >
@@ -448,22 +418,11 @@ onUnmounted(() => {
             >
             <template v-if="!embedded">
               <InkButton
-                v-if="record.trace_id"
+                v-for="{ field, label, value } in correlations(record)"
+                :key="field"
                 size="sm"
-                :text="t('observability.sameTrace')"
-                @click="correlate(record, 'trace')"
-              />
-              <InkButton
-                v-if="record.attributes['inkcre.peer.id']"
-                size="sm"
-                :text="t('observability.samePeer')"
-                @click="correlate(record, 'peer')"
-              />
-              <InkButton
-                v-if="record.attributes['inkcre.operation']"
-                size="sm"
-                :text="t('observability.sameOperation')"
-                @click="correlate(record, 'operation')"
+                :text="t(`observability.${label}`)"
+                @click="correlate(field, value)"
               />
             </template>
           </div>

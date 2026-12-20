@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import pLimit from 'p-limit'
 import { VueFlow, useNodesInitialized, useVueFlow, type NodeDragEvent } from '@vue-flow/core'
 import { InkButton, InkDropdown, InkForm, InkLoading, InkPlaceholder } from '@inkcre/ui-web'
-import { getInfoBaseRouter, type InfoBaseRoute } from '@inkcre/core'
+import { getInfoBaseRouter } from '@inkcre/core'
 
 import BlockNodeComponent from '@/components/info-base/BlockNode/BlockNode.vue'
 import RelationEdgeComponent from '@/components/info-base/RelationEdge/RelationEdge.vue'
@@ -11,7 +12,6 @@ import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/Bloc
 import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopup/RelationInspectorPopup.vue'
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
 import { openRecallSearch } from '@/components/recall/recall-search'
-import type { BlockNode, RelationEdge } from './graph-model'
 import {
   layoutForce,
   layoutHierarchical,
@@ -19,36 +19,17 @@ import {
   layoutRadial,
   type MeasuredNode,
 } from './graph-layouts'
-import { useGraphScene } from './useGraphScene'
+import { useGraphScene, graphChoices, sceneMessages } from './useGraphScene'
 
 const { t } = useI18n()
 const container = ref<HTMLElement | null>(null)
+const limitPreviews = pLimit(4)
 
-const scene = useGraphScene({
-  layoutAndRoute: () => {
-    layoutMeasuredNodes()
-    updateNodeInternals(nodes.value.map((node) => node.id))
-    void nextTick(() => routeEdges())
-  },
-  layoutMergedAndRoute: (newBlockIds: number[], focusBlock: number | null) => {
-    const laidOut = layoutNewNodes(layoutContext(), new Set(newBlockIds.map(String)))
-    if (laidOut) {
-      nodes.value = laidOut
-    } else {
-      layoutMeasuredNodes()
-    }
-    updateNodeInternals(nodes.value.map((node) => node.id))
-    void nextTick(() => {
-      routeEdges()
-      if (focusBlock !== null) focusCameraOnNode(focusBlock)
-    })
-  },
-})
 const {
   nodes,
   edges,
   status,
-  delegationUnavailable,
+  focusing,
   scale,
   direction,
   expansionMode,
@@ -59,35 +40,39 @@ const {
   positionCache,
   draggedNodes,
   currentRoute,
-  sceneKey,
   focalBlock,
   focalRelation,
   sceneDescription,
   applyPresentation,
-  loadScene,
-  focusBlock,
-  focusRelation,
-} = scene
+  refresh,
+  focus,
+  epoch,
+  sceneAddress,
+} = useGraphScene((merge) => {
+  const added = merge && layoutNewNodes(layoutContext(), merge.ids)
+  if (added) nodes.value = added
+  else layoutMeasuredNodes()
+  updateNodeInternals(nodes.value.map((node) => node.id))
+  void nextTick(() => {
+    routeEdges()
+    if (merge?.focus != null) focusCameraOnNode(merge.focus)
+  })
+})
 
-const scaleOptions = computed(() => [
-  { value: 'compact', label: t('infoBase.graph.scale.compact') },
-  { value: 'standard', label: t('infoBase.graph.scale.standard') },
-  { value: 'broad', label: t('infoBase.graph.scale.broad') },
-])
-const directionOptions = computed(() => [
-  { value: 'both', label: t('infoBase.graph.direction.both') },
-  { value: 'in', label: t('infoBase.graph.direction.in') },
-  { value: 'out', label: t('infoBase.graph.direction.out') },
-])
-const expansionModeOptions = computed(() => [
-  { value: 'smooth', label: t('infoBase.graph.expansion.smooth') },
-  { value: 'incremental', label: t('infoBase.graph.expansion.incremental') },
-])
-const layoutAlgorithmOptions = computed(() => [
-  { value: 'radial', label: t('infoBase.graph.layout.radial') },
-  { value: 'force', label: t('infoBase.graph.layout.force') },
-  { value: 'hierarchical', label: t('infoBase.graph.layout.hierarchical') },
-])
+function options(key: keyof typeof graphChoices) {
+  return graphChoices[key].map((value) => ({ value, label: t(`infoBase.graph.${key}.${value}`) }))
+}
+
+const placeholder = computed(() => {
+  const key = status.value
+  if (key === 'loading' || key === 'ready') return null
+  const [title, hint] = sceneMessages[key]
+  return {
+    title: t(`infoBase.graph.${title}`),
+    description: t(`infoBase.graph.${hint}`),
+    state: key === 'error' || key === 'unavailable' ? 'error' : 'empty',
+  } as const
+})
 
 const {
   fitView,
@@ -104,19 +89,11 @@ onMoveStart(() => {
   pendingCamera.value = false
 })
 
-function measuredNodes(): MeasuredNode[] {
-  return getNodes.value.map((node) => ({
-    id: node.id,
-    position: node.position,
-    dimensions: node.dimensions,
-  }))
-}
-
 function layoutContext() {
   return {
     nodes: nodes.value,
     edges: edges.value,
-    measured: measuredNodes(),
+    measured: getNodes.value,
     dragged: draggedNodes,
   }
 }
@@ -132,16 +109,12 @@ function layoutMeasuredNodes(): void {
   }
 }
 
+function center({ position, dimensions }: MeasuredNode) {
+  return { x: position.x + dimensions.width / 2, y: position.y + dimensions.height / 2 }
+}
+
 function routeEdges(): void {
-  const centers = new Map(
-    getNodes.value.map((node) => [
-      node.id,
-      {
-        x: node.position.x + node.dimensions.width / 2,
-        y: node.position.y + node.dimensions.height / 2,
-      },
-    ])
-  )
+  const centers = new Map(getNodes.value.map((node) => [node.id, center(node)]))
   edges.value = edges.value.map((edge) => {
     const source = centers.get(edge.source)
     const target = centers.get(edge.target)
@@ -160,20 +133,19 @@ function routeEdges(): void {
   })
 }
 
-const realizing = ref(false)
+let realizing = false
 let realizationRequested = false
 
 function focusCameraOnNode(blockId: number): void {
   const node = getNodes.value.find((n) => n.id === String(blockId))
   if (!node) return
-  const centerX = node.position.x + node.dimensions.width / 2
-  const centerY = node.position.y + node.dimensions.height / 2
+  const { x, y } = center(node)
   const rect = container.value?.querySelector('.vue-flow')?.getBoundingClientRect()
   const currentZoom = getViewport()?.zoom ?? 1
   void setViewport(
     {
-      x: (rect?.width ?? 800) / 2 - centerX * currentZoom,
-      y: (rect?.height ?? 600) / 2 - centerY * currentZoom,
+      x: (rect?.width ?? 800) / 2 - x * currentZoom,
+      y: (rect?.height ?? 600) / 2 - y * currentZoom,
       zoom: currentZoom,
     },
     {
@@ -183,51 +155,38 @@ function focusCameraOnNode(blockId: number): void {
 }
 
 async function realizeScene(): Promise<void> {
-  if (realizing.value) {
+  if (realizing) {
     realizationRequested = true
     return
   }
-  realizing.value = true
-  const current = scene.epoch.value
+  realizing = true
+  const current = epoch.value
   try {
     updateNodeInternals(nodes.value.map((node) => node.id))
-    setTimeout(() => {
-      if (current !== scene.epoch.value) {
-        realizing.value = false
-        return
-      }
-      if (!skipLayout.value) {
-        layoutMeasuredNodes()
-      }
-      routeEdges()
-      if (!pendingCamera.value) {
-        realizing.value = false
-        return
-      }
-      pendingCamera.value = false
-      const narrow = (container.value?.clientWidth ?? 0) < 640
-      const focalId =
-        focalBlock.value ??
-        (scene.sceneAddress.value?.type === 'path' ? scene.sceneAddress.value.from : null)
-      const visibleNodes =
-        narrow && focalId !== null ? [String(focalId)] : nodes.value.map((node) => node.id)
-      void fitView({
-        nodes: visibleNodes,
-        minZoom: 0.05,
-        maxZoom: 1,
-        padding: 0.3,
-        duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260,
-      }).finally(() => {
-        realizing.value = false
-        if (realizationRequested) {
-          realizationRequested = false
-          void realizeScene()
-        }
-      })
-    }, 100)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    if (current !== epoch.value) return
+    if (!skipLayout.value) layoutMeasuredNodes()
+    routeEdges()
+    if (!pendingCamera.value) return
+    pendingCamera.value = false
+    const narrow = (container.value?.clientWidth ?? 0) < 640
+    const address = sceneAddress.value
+    const focalId = address?.type === 'path' ? address.from : focalBlock.value
+    await fitView({
+      nodes: narrow && focalId !== null ? [String(focalId)] : nodes.value.map((node) => node.id),
+      minZoom: 0.05,
+      maxZoom: 1,
+      padding: 0.3,
+      duration: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260,
+    })
   } catch (error) {
-    realizing.value = false
     console.error('[Graph] realizeScene error:', error)
+  } finally {
+    realizing = false
+    if (realizationRequested) {
+      realizationRequested = false
+      void realizeScene()
+    }
   }
 }
 
@@ -241,24 +200,12 @@ function onNodeDragStart(event: NodeDragEvent): void {
   draggedNodes.add(event.node.id)
 }
 
-function onNodeDrag(_event: NodeDragEvent): void {
-  routeEdges()
-}
-
 function onNodeDragStop(event: NodeDragEvent): void {
   positionCache.set(event.node.id, { ...event.node.position })
   draggedNodes.delete(event.node.id)
   routeEdges()
 }
 
-watch(
-  [sceneKey, scale],
-  () => {
-    if (expansionMode.value === 'incremental' && status.value === 'ready') return
-    void loadScene()
-  },
-  { immediate: true }
-)
 watch(direction, applyPresentation)
 watch(layoutAlgorithm, () => {
   layoutMeasuredNodes()
@@ -287,14 +234,6 @@ function inspectRelation(relation: number): void {
 }
 
 const infoBaseRouter = getInfoBaseRouter()
-
-function onRuminated(): void {
-  void loadScene()
-}
-
-function isRoute(route: InfoBaseRoute | null, name: InfoBaseRoute['name']): boolean {
-  return route?.name === name
-}
 
 const isSidePanelOpen = computed(() => {
   return currentRoute.value?.name === 'block' || currentRoute.value?.name === 'relation'
@@ -331,22 +270,22 @@ function closeSidePanel(): void {
             <InkDropdown
               v-model="scale"
               :label="t('infoBase.graph.neighborhoodSize')"
-              :options="scaleOptions"
+              :options="options('scale')"
             />
             <InkDropdown
               v-model="direction"
               :label="t('infoBase.graph.emphasizeRelations')"
-              :options="directionOptions"
+              :options="options('direction')"
             />
             <InkDropdown
               v-model="expansionMode"
               :label="t('infoBase.graph.expansionMode')"
-              :options="expansionModeOptions"
+              :options="options('expansion')"
             />
             <InkDropdown
               v-model="layoutAlgorithm"
               :label="t('infoBase.graph.layoutAlgorithm')"
-              :options="layoutAlgorithmOptions"
+              :options="options('layout')"
             />
           </InkForm>
         </details>
@@ -358,38 +297,16 @@ function closeSidePanel(): void {
       <p>{{ t('infoBase.graph.loading') }}</p>
     </div>
     <InkPlaceholder
-      v-else-if="status !== 'ready' && nodes.length === 0"
+      v-else-if="placeholder && nodes.length === 0"
       class="graph-view__placeholder"
-      :state="status === 'error' ? 'error' : 'empty'"
-      :title="
-        status === 'empty'
-          ? t('infoBase.graph.emptyTitle')
-          : status === 'missing'
-            ? t('infoBase.graph.missingTitle')
-            : status === 'not-found'
-              ? t('infoBase.graph.notFoundTitle')
-              : status === 'limit'
-                ? t('infoBase.graph.limitTitle')
-                : t('infoBase.graph.errorTitle')
-      "
-      :description="
-        status === 'empty' || status === 'missing'
-          ? t('infoBase.graph.emptyHint')
-          : status === 'limit'
-            ? t('infoBase.graph.limitHint')
-            : status === 'not-found'
-              ? t('infoBase.graph.notFoundHint')
-              : delegationUnavailable
-                ? t('infoBase.graph.delegationUnavailableHint')
-                : t('infoBase.graph.genericHint')
-      "
+      v-bind="placeholder"
     >
       <template #actions>
         <InkButton
-          v-if="status === 'error'"
+          v-if="placeholder.state === 'error'"
           :text="t('infoBase.graph.retry')"
           theme="primary"
-          @click="loadScene()"
+          @click="refresh()"
         />
         <InkButton
           v-else
@@ -411,19 +328,24 @@ function closeSidePanel(): void {
       :node-drag-threshold="0"
       :pan-on-drag="[0, 1, 2]"
       @nodeDragStart="onNodeDragStart"
-      @nodeDrag="onNodeDrag"
+      @nodeDrag="routeEdges"
       @nodeDragStop="onNodeDragStop"
     >
       <template #node-block="nodeProps">
         <BlockNodeComponent
           v-bind="nodeProps"
+          :limit="limitPreviews"
           :selected="nodeProps.data.block.id === selectedBlock"
-          @focus="focusBlock"
+          :focusing="nodeProps.data.block.id === focusing"
+          @focus="focus({ type: 'block', block: $event })"
           @inspect="inspectBlock"
         />
       </template>
       <template #edge-relation="edgeProps">
-        <RelationEdgeComponent v-bind="edgeProps" @focus="focusRelation" />
+        <RelationEdgeComponent
+          v-bind="edgeProps"
+          @focus="focus({ type: 'relation', relation: $event })"
+        />
       </template>
       <div class="graph-view__viewport-controls">
         <InkButton
@@ -453,16 +375,16 @@ function closeSidePanel(): void {
     <div v-if="isSidePanelOpen" class="graph-view__scrim" @click="closeSidePanel" />
 
     <BlockInspectorPopup
-      v-if="isRoute(currentRoute, 'block') && currentRoute?.name === 'block'"
+      v-if="currentRoute?.name === 'block'"
       :block="currentRoute.block"
-      @ruminated="onRuminated"
+      @ruminated="refresh()"
     />
     <RelationInspectorPopup
-      v-else-if="isRoute(currentRoute, 'relation') && currentRoute?.name === 'relation'"
+      v-else-if="currentRoute?.name === 'relation'"
       :relation="currentRoute.relation"
     />
     <SolvedContentPopup
-      v-else-if="isRoute(currentRoute, 'solved-content') && currentRoute?.name === 'solved-content'"
+      v-else-if="currentRoute?.name === 'solved-content'"
       :block="currentRoute.block"
     />
   </main>

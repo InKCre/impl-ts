@@ -197,9 +197,19 @@ test('optional telemetry does not delay opening a business page', async ({ page 
   }
 })
 
+async function requireRegistrationUpdate() {
+  const response = await fetch(`${postgrestUrl}peers?id=eq.00000000-0000-4000-8000-000000000001`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ config_schema: {} }),
+  })
+  expect(response.status).toBe(204)
+}
+
 test('existing Peer pages open before registration finishes and report a background failure', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -325,6 +335,7 @@ test('a pending initial lease does not block pages or admit the browser worker',
 test('reset invalidates pending registration before it can renew or start the worker', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -378,6 +389,7 @@ test('reset invalidates pending registration before it can renew or start the wo
 test('switching connections cannot renew a pending old registration against either database', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   const alternateUrl = 'https://startup-cutover.invalid/'
   const alternateSecret = 'isolated-cutover-key-at-least-32-bytes'
   let release!: () => void
@@ -611,6 +623,7 @@ test('zero participation persists, stays idle, and a custom interval resumes lea
 test('disabling while registration is pending prevents its later lease or worker', async ({
   page,
 }) => {
+  await requireRegistrationUpdate()
   let release!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -760,19 +773,19 @@ test('disabling participation drains a dispatched claim before saving configurat
     })
     expect(stoppedBeforeClaimReturned).toBe(false)
     await openSettings(page)
-    await page.getByLabel('Lease renewal and job check interval (seconds; 0 disables)').fill('0')
+    const readConfig = () => page.evaluate(() => localStorage.getItem('inkcre_app_config')!)
+    const before = await readConfig()
+    const interval = page.getByLabel('Lease renewal and job check interval (seconds; 0 disables)')
+    await expect(interval).toHaveValue('30')
+    await interval.fill('0')
     await page.getByRole('button', { name: 'Save and use connection', exact: true }).click()
     await expect(
       page.getByRole('button', { name: 'Save and use connection', exact: true })
     ).toBeDisabled()
-    expect(
-      await page.evaluate(
-        () =>
-          JSON.parse(localStorage.getItem('inkcre_app_config')!).peer_lease_renew_interval_seconds
-      )
-    ).toBe(30)
+    expect(await readConfig()).toBe(before)
     release()
     await expect(page.getByRole('status').first()).toBeVisible()
+    expect(JSON.parse(await readConfig()).peer_lease_renew_interval_seconds).toBe(0)
     await expect
       .poll(async () => {
         const closed = await fetch(`${postgrestUrl}jobs?id=eq.${id}&select=status`, { headers })
@@ -795,6 +808,23 @@ test('disabling participation drains a dispatched claim before saving configurat
   }
 })
 
+// Hold a real response so that a write commits before the old snapshot arrives.
+async function holdSnapshot(page: Page, pattern: RegExp) {
+  const captured = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await page.route(
+    pattern,
+    async (route) => {
+      const response = await route.fetch()
+      captured.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 }
+  )
+  return { captured: captured.promise, release: release.resolve }
+}
+
 test('Registry confirmation selects one Peer and offline enablement preserves other native pins', async ({
   page,
 }) => {
@@ -804,25 +834,37 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
   const peerIds = [crypto.randomUUID(), crypto.randomUUID()]
   const browserId = '00000000-0000-4000-8000-000000000001'
-  await page.route(
-    '**/v2/extensions/e2e/handoff/distributions/module_federation/releases/1.0.0',
-    (route) =>
-      route.fulfill({
-        headers: { 'Access-Control-Allow-Origin': '*' },
-        json: {
-          name: extensionName,
-          nickname: 'Handoff check',
-          version: '1.0.0',
-          distribution: 'module_federation',
-          state: 'published',
-          python: null,
-          module_federation: {
-            host_sdk: '@inkcre/core',
-            host_sdk_version: '>=0.2.0 <1.0.0',
-            manifest_url: '/extensions/e2e/handoff/1.0.0/module-federation/mf-manifest.json',
-          },
-        },
-      })
+  const release = (version: string, range = '>=0.2.0, <1.0.0') => ({
+    name: extensionName,
+    nickname: 'Handoff check',
+    version,
+    distribution: 'module_federation',
+    state: 'published',
+    python: null,
+    module_federation: {
+      host_sdk: '@inkcre/core',
+      host_sdk_version: range,
+      manifest_url: `/extensions/e2e/handoff/${version}/module-federation/mf-manifest.json`,
+    },
+  })
+  const catalog = '**/v2/extensions/e2e/handoff/distributions/module_federation'
+  const releases = [
+    release('1.0.0'),
+    release('2.0.0'),
+    release('2.1.0-beta.1'),
+    release('3.0.0', '>=99.0.0'),
+  ]
+  await page.route(catalog + '/releases/1.0.0', (route) =>
+    route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: releases[0],
+    })
+  )
+  await page.route(catalog, (route) =>
+    route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { name: extensionName, nickname: 'Handoff check', releases },
+    })
   )
   const readPins = async () => {
     const response = await fetch(`${endpoint}&select=installations`, { headers })
@@ -831,10 +873,22 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
     return body[0]?.installations ?? {}
   }
   try {
+    await page.route(
+      /\/peers\?select=\*&order=name\.asc$/,
+      async (route) => {
+        await expect(page).toHaveTitle(/Handoff check v1\.0\.0/)
+        const response = await route.fetch()
+        const peers: { id: string; name: string }[] = await response.json()
+        for (const peer of peers) if (peer.id === browserId) peer.name = 'Delayed browser'
+        await route.fulfill({ response, json: peers })
+      },
+      { times: 1 }
+    )
     await page.goto(
       '/extensions?install=e2e%2Fhandoff&distribution=module_federation&version=1.0.0'
     )
     await expect(page.getByRole('heading', { name: 'Handoff check' })).toBeVisible()
+    await expect(page.getByText('Delayed browser', { exact: true })).toBeVisible()
     expect(await readPins()).toEqual({})
     await page.getByRole('button', { name: 'Install', exact: true }).click()
     await expect(page).toHaveURL(/\/extensions$/)
@@ -847,6 +901,16 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
         source_repository: null,
       },
     })
+    await page.getByRole('button', { name: 'Change Version', exact: true }).click()
+    const picker = page.getByRole('dialog', { name: 'Change Exact Extension Version' })
+    const version = picker.getByRole('combobox', { name: 'Version' })
+    await expect(version).toHaveText('1.0.0')
+    await version.click()
+    await expect(page.getByText('3.0.0', { exact: true })).toHaveCount(0)
+    await expect(page.getByText('2.1.0-beta.1', { exact: true })).toBeVisible()
+    await page.getByText('2.0.0 (recommended)', { exact: true }).click()
+    await picker.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect((await readPins())[browserId].version).toBe('1.0.0')
     const seeded = await fetch(endpoint, {
       method: 'PATCH',
       headers,
@@ -881,7 +945,7 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
           distribution: 'python',
           version: index ? '2.0.0' : '1.0.0',
           enabled: false,
-          config_schema: null,
+          config_schema: { type: 'object', properties: { mailbox: { type: 'string' } } },
           source_repository: null,
         },
         null
@@ -890,11 +954,36 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       expect(await pin.json()).toMatchObject({ distribution: 'python', enabled: false })
     }
     await page.reload()
-    const first = page
-      .getByRole('article', { name: 'Handoff check' })
-      .getByRole('region', { name: 'E2E Peer 1' })
+    const card = page.getByRole('article', { name: 'Handoff check' })
+    await card.getByRole('button', { name: 'Edit Config' }).click()
+    const config = page.getByRole('dialog', { name: 'Edit Extension Configuration' })
+    await config.getByRole('combobox', { name: 'Configuration form' }).click()
+    await page.getByRole('option', { name: 'E2E Peer 1 · Python 1.0.0' }).click()
+    await expect(config.getByRole('textbox', { name: /mailbox/i })).toHaveValue('preserved')
+    const configRequests: string[] = []
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (
+        url.pathname.endsWith('/extensions') &&
+        url.searchParams.get('select') === 'name,nickname,config'
+      )
+        configRequests.push(request.method())
+    })
+    await config.getByRole('button', { name: 'Save' }).click()
+    await expect(config).toBeHidden()
+    expect(configRequests).toEqual(['PATCH'])
+    const pins = await holdSnapshot(
+      page,
+      /\/extensions\?select=name%2Cnickname%2Cconfig%2Cinstallations&order=name\.asc$/
+    )
+    await page.locator('.extensions-view__actions').getByRole('button', { name: 'Refresh' }).click()
+    await pins.captured
+    const first = card.getByRole('region', { name: 'E2E Peer 1' })
     await first.getByRole('button', { name: 'Enable', exact: true }).click()
     await expect.poll(async () => (await readPins())[peerIds[0]]?.enabled).toBe(true)
+    // The new installation must be visible before the old snapshot is released.
+    await expect(first.getByRole('button', { name: 'Disable', exact: true })).toBeEnabled()
+    pins.release()
     expect((await readPins())[peerIds[1]]).toMatchObject({
       distribution: 'python',
       version: '2.0.0',
@@ -913,6 +1002,37 @@ test('Registry confirmation selects one Peer and offline enablement preserves ot
       },
     ])
     expect((await readPins())[peerIds[1]]).toMatchObject({ version: '2.0.0', enabled: false })
+
+    // An offline Peer can renew while its delete dialog is open.
+    const peerEndpoint = `${postgrestUrl}peers?id=eq.${peerIds[1]}`
+    const renew = async (lease_expires_at: string | null) => {
+      const result = await fetch(peerEndpoint, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ lease_expires_at }),
+      })
+      expect(result.status).toBe(204)
+    }
+    await page.goto('/peers')
+    const device = page.locator('.peer-card', { hasText: 'E2E Peer 2' })
+    await device.getByRole('button', { name: 'Delete device' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Delete device' })
+    await renew(new Date(Date.now() + 60_000).toISOString())
+    await dialog.getByRole('button', { name: 'Delete device' }).click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    expect((await readPins())[peerIds[1]]).toMatchObject({ version: '2.0.0' })
+    await renew(null)
+    // The cards are usable while the initial online check is still pending.
+    const live = await holdSnapshot(page, /\/peers\?.*lease_expires_at=gt\.now/)
+    await page.reload()
+    await live.captured
+    await device.getByRole('button', { name: 'Delete device' }).click()
+    await page.route('**/extensions?**', (route) => route.abort())
+    await dialog.getByRole('button', { name: 'Delete device' }).click()
+    await expect(dialog).toBeHidden()
+    live.release()
+    await expect(device).toHaveCount(0)
+    await expect.poll(readPins).toEqual({ [browserId]: expect.anything() })
   } finally {
     await patchInstallation(headers, extensionName, browserId, null, { enabled: false })
     await fetch(`${postgrestUrl}peers?id=in.(${peerIds.join(',')})`, { method: 'DELETE', headers })
@@ -1011,6 +1131,8 @@ test('failed remote enablement reads back persisted intent without claiming a ru
   page,
 }) => {
   const name = `e2e/failed-intent-${Date.now()}`
+  const secondName = `${name}-other`
+  let statusReads = 0
   const peerId = crypto.randomUUID()
   const authorization = `Bearer ${await token()}`
   const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
@@ -1050,7 +1172,8 @@ test('failed remote enablement reads back persisted intent without claiming a ru
       })
       return
     }
-    expect(command.action).toBe('status')
+    expect(command).toEqual({ action: 'status' })
+    statusReads++
     const stale = holdNextStatus
     if (stale) {
       holdNextStatus = false
@@ -1112,7 +1235,10 @@ test('failed remote enablement reads back persisted intent without claiming a ru
         await fetch(`${postgrestUrl}extensions`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ name, nickname: 'Intent failure', config: {}, state: {} }),
+          body: JSON.stringify([
+            { name, nickname: 'Intent failure', config: {}, state: {} },
+            { name: secondName, nickname: 'Other extension', config: {}, state: {} },
+          ]),
         })
       ).status
     ).toBe(201)
@@ -1138,6 +1264,13 @@ test('failed remote enablement reads back persisted intent without claiming a ru
       .filter({ hasText: 'Intent failure Peer' })
     await expect(peer.getByRole('button', { name: 'Enable', exact: true })).toBeEnabled()
     await expect(card.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled()
+    const other = page.getByRole('article', { name: 'Other extension', exact: true })
+    await expect(
+      other
+        .getByRole('region', { name: 'Intent failure Peer' })
+        .getByRole('button', { name: 'Install', exact: true })
+    ).toBeEnabled()
+    expect(statusReads).toBe(1)
     holdNextStatus = true
     await card.getByRole('button', { name: 'Refresh', exact: true }).click()
     await staleRequested
@@ -1162,6 +1295,10 @@ test('failed remote enablement reads back persisted intent without claiming a ru
     releaseStaleStatus()
     await fetch(`${postgrestUrl}peers?id=eq.${peerId}`, { method: 'DELETE', headers })
     await fetch(extensionUrl, { method: 'DELETE', headers })
+    await fetch(`${postgrestUrl}extensions?name=eq.${encodeURIComponent(secondName)}`, {
+      method: 'DELETE',
+      headers,
+    })
   }
 })
 
@@ -1221,7 +1358,14 @@ test('Web Peer publishes its app identity and preserves a user name', async ({ p
       body: JSON.stringify({ name: 'My browser Peer' }),
     })
     expect(renamed.status).toBe(204)
+    let patches = 0
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && request.url().includes('/peers?')) patches++
+    })
+    const renewed = page.waitForRequest('**/rpc/renew_peer_lease')
     await page.reload()
+    await renewed
+    expect(patches).toBe(0)
     await expect
       .poll(async () => {
         const response = await fetch(`${endpoint}&select=name,application_version`, {
@@ -1338,6 +1482,7 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
   const authorization = `Bearer ${await token()}`
   const wrongAuthorization = `Bearer ${await token('ui-migration-wrong-secret-at-least-32-bytes')}`
   const endpoint = `${postgrestUrl}peers?id=eq.${id}`
+  const writeEndpoint = `${endpoint}&select=id`
   const created = await fetch(`${postgrestUrl}peers`, {
     method: 'POST',
     headers: { Authorization: authorization, 'Content-Type': 'application/json' },
@@ -1395,13 +1540,19 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await expect(editor).toHaveAttribute('aria-invalid', 'true')
     await editor.fill('{"limit":2}')
     await expect(save).toBeEnabled()
+    await dialog.getByRole('tab', { name: 'Form' }).click()
+    await expect(dialog.getByRole('textbox', { name: 'Limit' })).toHaveValue('2')
+    await expect(save).toBeEnabled()
+    await dialog.getByRole('tab', { name: 'JSON' }).click()
+    await expect(editor).toHaveText('{"limit":2}')
+    await expect(save).toBeEnabled()
 
     let releaseRequest!: () => void
     const pending = new Promise<void>((resolve) => {
       releaseRequest = resolve
     })
     let writes = 0
-    await page.route(endpoint, async (route) => {
+    await page.route(writeEndpoint, async (route) => {
       if (route.request().method() !== 'PATCH') return route.continue()
       writes += 1
       await pending
@@ -1427,7 +1578,7 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await expect(dialog.getByRole('alert')).toBeVisible()
     await expect(editor).toHaveText('{"limit":2}')
     await expect(save).toBeEnabled()
-    await page.unroute(endpoint)
+    await page.unroute(writeEndpoint)
     await save.click()
     await expect(dialog).not.toBeVisible()
 
@@ -1439,9 +1590,33 @@ test('Peer config keeps invalid and failed drafts and saves only once while pend
     await peer.getByRole('button', { name: 'Edit Config' }).click()
     await dialog.getByRole('tab', { name: 'JSON' }).click()
     await expect(editor).toContainText('2')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+    await peer.getByRole('button', { name: 'UI migration config' }).click()
+    const title = page.locator('.peer-card__title input')
+    await title.fill('Renamed device')
+    const rename = page.waitForRequest(
+      (request) => request.method() === 'PATCH' && request.url() === writeEndpoint
+    )
+    await title.press('Enter')
+    expect((await rename).postDataJSON()).toEqual({ name: 'Renamed device' })
+    const renamed = page.locator('.peer-card', { hasText: 'Renamed device' })
+    await expect(renamed.getByRole('button', { name: 'Renamed device' })).toBeVisible()
+
+    await renamed.getByRole('button', { name: 'Edit Config' }).click()
+    await dialog.getByRole('tab', { name: 'JSON' }).click()
+    await editor.fill('{"limit":3}')
+    const removed = await fetch(endpoint, {
+      method: 'DELETE',
+      headers: { Authorization: authorization },
+    })
+    expect(removed.status).toBe(204)
+    await save.click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await expect(editor).toHaveText('{"limit":3}')
   } finally {
     await page.unroute('**/peers?**')
-    await page.unroute(endpoint)
+    await page.unroute(writeEndpoint)
     const cleanup = await fetch(endpoint, {
       method: 'DELETE',
       headers: { Authorization: authorization },
@@ -1774,9 +1949,17 @@ test('semantic search opens existing content and preserves its mode', async ({ p
   })
   expect(created.status).toBe(201)
   const blocks = await created.json()
+  const restore = Promise.withResolvers<void>()
+  await page.route('**/extensions?**', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('select') === 'name,installations')
+      await restore.promise
+    await route.continue()
+  })
+  let searches = 0
   let fail = false
-  await page.route(`${coreUrl}semantic-retrieval`, (route) =>
-    route.fulfill(
+  await page.route(`${coreUrl}semantic-retrieval`, (route) => {
+    searches++
+    return route.fulfill(
       fail
         ? { status: 503, json: { detail: 'semantic unavailable' } }
         : {
@@ -1791,7 +1974,7 @@ test('semantic search opens existing content and preserves its mode', async ({ p
             },
           }
     )
-  )
+  })
   try {
     await page.goto('/')
     await page.getByRole('searchbox', { name: 'Search the info base' }).fill('remembered meaning')
@@ -1799,32 +1982,113 @@ test('semantic search opens existing content and preserves its mode', async ({ p
     await page.getByRole('option', { name: 'Semantic', exact: true }).click()
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(page.getByText(content, { exact: true })).toBeVisible()
-    await expect(
-      page.getByRole('button', { name: new RegExp(`block:${blocks[1].id}`) })
-    ).toBeVisible()
+    const unavailable = page.getByRole('button', { name: new RegExp(`block:${blocks[1].id}`) })
+    await expect(unavailable).toContainText('Loading...')
+    restore.resolve()
+    await expect(unavailable).toContainText('No preview.')
+    expect(searches).toBe(1)
     await page.reload()
     await expect(page.getByRole('combobox', { name: 'Search mode' })).toHaveText('Semantic')
     await page.getByRole('button', { name: new RegExp(`block:${blocks[0].id}`) }).click()
     await page.getByRole('button', { name: 'View content', exact: true }).click()
-    await expect(
-      page.locator('.solved-content-popup').getByText(content, { exact: true })
-    ).toBeVisible()
+    const dialog = page.getByRole('dialog', { name: 'Content', exact: true })
+    await expect(dialog.getByText(content, { exact: true })).toBeVisible()
     expect(new URL(page.url()).searchParams.get('q')).toBe('remembered meaning')
     expect(new URL(page.url()).searchParams.get('mode')).toBe('semantic')
-    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toBeHidden()
     fail = true
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     await expect(
       page.getByText('The search could not be completed.', { exact: true })
     ).toBeVisible()
     await expect(page.getByRole('searchbox')).toHaveValue('remembered meaning')
+    expect(searches).toBe(3)
   } finally {
+    restore.resolve()
     await fetch(
       `${postgrestUrl}blocks?id=in.(${blocks.map((block: { id: number }) => block.id).join(',')})`,
       { method: 'DELETE', headers }
     )
   }
 })
+
+test('startup reads saved connections even when local storage is full', async ({ page }) => {
+  const id = crypto.randomUUID()
+  const config = {
+    INKCRE_PEER_ID: crypto.randomUUID(),
+    peer_readiness_timeout_seconds: 47,
+    future: true,
+  }
+  const raw = JSON.stringify({
+    INKCRE_PEER_ID: 'obsolete',
+    activeConnectionId: id,
+    connections: [{ id, name: 'Work', config }],
+  })
+  await page.addInitScript((value) => {
+    localStorage.setItem('inkcre_app_config', value)
+    const writeSession = sessionStorage.setItem.bind(sessionStorage)
+    Storage.prototype.setItem = function (key, data) {
+      if (this === localStorage) throw new DOMException('Full', 'QuotaExceededError')
+      writeSession(key, data)
+    }
+  }, raw)
+  await page.goto('/settings')
+  await expect(page.getByLabel('Device readiness wait timeout (seconds)')).toHaveValue('47')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('inkcre_app_config'))).toBe(raw)
+})
+
+test('startup only persists missing Peer identities and preserves unfamiliar fields', async ({
+  page,
+}) => {
+  const id = crypto.randomUUID()
+  const raw = {
+    future: true,
+    activeConnectionId: id,
+    connections: [{ id, name: 'Work', config: { INKCRE_PEER_ID: '', future: 42 } }],
+  }
+  await page.goto('/settings')
+  await page.evaluate(
+    (value) => localStorage.setItem('inkcre_app_config', JSON.stringify(value)),
+    raw
+  )
+  const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('inkcre_app_config')!))
+  await page.reload()
+  await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+  const saved = await read()
+  expect(saved).toMatchObject({
+    ...raw,
+    connections: [
+      { config: { future: 42, INKCRE_PEER_ID: expect.stringMatching(/^[a-f0-9-]{36}$/) } },
+    ],
+  })
+  await page.reload()
+  await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+  expect(await read()).toEqual(saved)
+})
+
+for (const [kind, raw] of [
+  ['invalid JSON', '{"connections":'],
+  ['unsupported format', '{"connections":"unsupported"}'],
+] as const) {
+  test(`Settings can recover unreadable local data (${kind})`, async ({ page }) => {
+    await page.goto('/settings')
+    await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+    await page.evaluate((value) => localStorage.setItem('inkcre_app_config', value), raw)
+    await page.goto('/sources')
+    await expect(page.getByRole('alert')).toContainText('Unable to start InKCre')
+    await page.getByRole('link', { name: 'Settings', exact: true }).click()
+    await expect(page.getByLabel('PostgREST URL')).toBeEditable()
+    expect(await page.evaluate(() => localStorage.getItem('inkcre_app_config'))).toBe(raw)
+    await expect(page.getByRole('alert')).toContainText('saved connections')
+    await page.getByRole('button', { name: 'Reset', exact: true }).click()
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('inkcre_app_config')!))
+    expect(saved).toMatchObject({ connections: [], activeConnectionId: null })
+  })
+}
 
 test('an empty browser saves its connection across refresh and reads Peers', async ({
   browser,
@@ -2029,7 +2293,7 @@ test('Job preserves readable errors and logs and distinguishes failed and missin
       }),
     })
     expect(failedJob.status).toBe(204)
-    await page.reload()
+    // The running job must observe its own transition to a terminal state.
     const errorDetails = page.getByLabel('Error details', { exact: true })
     const state = page.getByLabel('State', { exact: true })
     await expect(errorDetails).toHaveJSProperty('textContent', failureDetails)
@@ -2068,39 +2332,226 @@ test('Job preserves readable errors and logs and distinguishes failed and missin
   }
 })
 
-test('Source titles follow saved names across navigation and refresh', async ({ page }) => {
-  const authorization = `Bearer ${await token()}`
-  const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
-  const type = `e2e.title.${crypto.randomUUID()}`
-  const initialName = 'Title history source'
-  const savedName = 'Renamed title history source'
+async function createSourceType() {
+  const headers = { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }
+  const type = `e2e.source.${crypto.randomUUID()}`
   const createdType = await fetch(`${postgrestUrl}sources_types`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
       id: type,
-      description: 'Source title regression',
-      config_schema: { type: 'object', properties: {} },
+      description: 'Source refresh regression',
+      config_schema: { type: 'object', properties: { limit: { type: 'integer' } } },
       collect_config_schema: { type: 'object', properties: {} },
     }),
   })
   expect(createdType.status).toBe(201)
-  let sourceId: number | undefined
+  async function cleanup() {
+    const removedSource = await fetch(`${postgrestUrl}sources?type=eq.${type}`, {
+      method: 'DELETE',
+      headers,
+    })
+    expect(removedSource.status).toBe(204)
+    const removedType = await fetch(`${postgrestUrl}sources_types?id=eq.${type}`, {
+      method: 'DELETE',
+      headers,
+    })
+    expect(removedType.status).toBe(204)
+  }
+  return { headers, type, cleanup }
+}
+
+test('Source card checks for an active job when the submission response is lost', async ({
+  page,
+}) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const submitted: number[] = []
   try {
     const created = await fetch(`${postgrestUrl}sources`, {
       method: 'POST',
       headers: { ...headers, Prefer: 'return=representation' },
-      body: JSON.stringify({ type, nickname: initialName, config: {} }),
+      body: JSON.stringify({ type, nickname: type, config: {} }),
+    })
+    expect(created.status).toBe(201)
+    const [{ id }] = await created.json()
+    await page.goto('/sources')
+    const card = page.locator(`#source-${id}`)
+    const run = card.getByRole('button', { name: 'Collect now' })
+    await page.route('**/jobs?**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const response = await route.fetch()
+      expect(response.status()).toBe(201)
+      submitted.push((await response.json()).id)
+      await route.abort('connectionreset')
+    })
+    await run.click()
+    const active = card.getByRole('link', { name: 'View active collection' })
+    await expect(active).toBeVisible()
+    expect(submitted).toHaveLength(1)
+    await expect(active).toHaveAttribute('href', `/jobs/${submitted[0]}`)
+    await expect(run).toHaveCount(0)
+  } finally {
+    for (const job of submitted)
+      await fetch(`${postgrestUrl}jobs?id=eq.${job}`, { method: 'DELETE', headers })
+    await cleanup()
+  }
+})
+
+test('Source creation survives a late list response and refresh updates collection status', async ({
+  page,
+}) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const snapshot = await holdSnapshot(page, /\/sources\?select=\*$/)
+  let jobs: { id: number; status: string }[] = []
+  try {
+    await page.goto('/sources')
+    await snapshot.captured
+    await page.getByRole('button', { name: 'Create source' }).click()
+    await page.getByLabel('Nickname', { exact: true }).fill(type)
+    await page.getByRole('combobox', { name: 'Type' }).click()
+    await page.getByRole('option', { name: type, exact: true }).click()
+    const saved = page.waitForResponse(
+      (res) => res.request().method() === 'POST' && res.url().startsWith(postgrestUrl + 'sources?')
+    )
+    await page.locator('.create-source').getByRole('button', { name: 'Create source' }).click()
+    const { id } = await (await saved).json()
+    const card = page.locator(`#source-${id}`)
+    await expect(card).toBeVisible()
+    snapshot.release()
+    const refresh = page.getByRole('button', { name: 'Refresh', exact: true })
+    await expect(refresh).toBeEnabled()
+    await expect(card.getByRole('button', { name: 'Collect now' })).toBeVisible()
+    // An active collection can outlive the entire recent history page.
+    const created = await fetch(`${postgrestUrl}jobs`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify(
+        Array.from({ length: 21 }, (_, index) => {
+          const at = new Date(Date.now() - (21 - index) * 1000).toISOString()
+          return {
+            type: 'core.source.collect.v1',
+            parameters: { source: id },
+            status: index ? 'finished' : 'running',
+            created_at: at,
+            started_at: at,
+            closed_at: index ? at : null,
+            timeout_seconds: 3600,
+          }
+        })
+      ),
+    })
+    expect(created.status).toBe(201)
+    jobs = await created.json()
+    const active = jobs.find((job) => job.status === 'running')!
+    await refresh.click()
+    const link = card.getByRole('link', { name: 'View active collection' })
+    await expect(link).toHaveAttribute('href', `/jobs/${active.id}`)
+    for (const table of ['jobs', 'crons']) {
+      await page.route(
+        (url) => url.pathname.endsWith('/' + table) && url.search.includes('parameters=cs.'),
+        (route) => route.fulfill({ status: 403, json: { message: 'denied' } }),
+        { times: 1 }
+      )
+    }
+    await card.getByRole('link', { name: type, exact: true }).click()
+    const panel = page.getByRole('tabpanel')
+    await expect(panel.getByRole('alert')).toHaveCount(2)
+    await expect(panel.getByText('No recent collection tasks.')).toHaveCount(0)
+    await expect(panel.locator('.source-view__stat-value')).toHaveCount(0)
+    for (const message of ['Unable to load collection tasks.', 'Unable to load schedules.']) {
+      const feedback = panel.locator('.source-view__feedback').filter({ hasText: message })
+      await feedback.getByRole('button', { name: 'Retry' }).click()
+    }
+    await expect(panel.getByRole('alert')).toHaveCount(0)
+    await expect(page.locator('.source-view__running-job a')).toHaveAttribute(
+      'href',
+      `/jobs/${active.id}`
+    )
+    await expect(page.locator('.source-view__last-job-link')).toHaveAttribute(
+      'href',
+      `/jobs/${jobs.at(-1)!.id}`
+    )
+  } finally {
+    snapshot.release()
+    if (jobs.length)
+      await fetch(`${postgrestUrl}jobs?id=in.(${jobs.map(({ id }) => id).join(',')})`, {
+        method: 'DELETE',
+        headers,
+      })
+    await cleanup()
+  }
+})
+
+test('Running a schedule supersedes a pending task history read', async ({ page }) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const snapshot = await holdSnapshot(page, /\/jobs\?.*parameters=cs\./)
+  let source: number | undefined
+  try {
+    const created = await fetch(`${postgrestUrl}sources`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify({ type, nickname: type, config: {} }),
+    })
+    expect(created.status).toBe(201)
+    source = (await created.json())[0].id
+    await page.goto(`/sources/${source}`)
+    await snapshot.captured
+    await page.getByRole('tab', { name: 'Schedules' }).click()
+    await page.getByRole('button', { name: 'Add schedule' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Add schedule' }).click()
+    await page.getByRole('button', { name: 'Collect now' }).click()
+    await page.getByRole('tab', { name: 'Jobs' }).click()
+    const jobs = page.locator('.source-view__job-link')
+    await expect(jobs).toHaveCount(1)
+    snapshot.release()
+    await page.getByRole('tab', { name: 'Schedules' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(page.getByText('No scheduled collection.')).toBeVisible()
+    await page.getByRole('tab', { name: 'Jobs' }).click()
+    await expect(jobs).toHaveCount(1)
+  } finally {
+    snapshot.release()
+    if (source !== undefined) {
+      const filter = `cs.${encodeURIComponent(JSON.stringify({ source }))}`
+      await fetch(`${postgrestUrl}crons?job_parameters=${filter}`, { method: 'DELETE', headers })
+      await fetch(`${postgrestUrl}jobs?parameters=${filter}`, { method: 'DELETE', headers })
+    }
+    await cleanup()
+  }
+})
+
+test('Source titles and edited configuration survive navigation and refresh', async ({ page }) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const initialName = 'Title history source'
+  const savedName = 'Renamed title history source'
+  const otherName = 'Other history source'
+  let releaseJobs: (() => void) | undefined
+  try {
+    const created = await fetch(`${postgrestUrl}sources`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify(
+        [initialName, otherName].map((nickname) => ({ type, nickname, config: {} }))
+      ),
     })
     expect(created.status).toBe(201)
     const [source] = await created.json()
-    sourceId = source.id
+    const sourceId = source.id
     await page.goto('/sources')
     await expect(page).toHaveTitle('Sources - InKCre')
     await page.getByRole('link', { name: initialName, exact: true }).click()
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
     await page.getByLabel('Nickname', { exact: true }).fill(savedName)
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await page.locator('.cm-content').fill('{"limit":42}')
+    await page.getByRole('tab', { name: 'Schedules' }).click()
+    await expect(page.getByRole('tabpanel')).toHaveAccessibleName('Schedules')
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
+    await page.getByRole('tab', { name: 'Form', exact: true }).click()
     const save = page.getByRole('button', { name: 'Save', exact: true })
     await expect(save).toBeEnabled()
     await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
@@ -2109,26 +2560,81 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
     await page.getByRole('link', { name: 'Back to Sources', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/sources#source-${sourceId}$`))
     await expect(page).toHaveTitle('Sources - InKCre')
-    await page.goBack()
+    await page.getByRole('link', { name: otherName }).click()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    const confirm = page.getByRole('dialog', { name: 'Delete Source' })
+    await expect(confirm).toBeVisible()
+    await page.evaluate(() => history.go(-2))
     await expect(page).toHaveURL(new RegExp(`/sources/${sourceId}$`))
     await expect(page).toHaveTitle(`${savedName} - Sources - InKCre`)
+    await expect(confirm).toBeHidden()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    const nickname = page.getByLabel('Nickname', { exact: true })
+    await nickname.fill('Unsaved')
+    const discard = page.waitForEvent('dialog')
+    await page.evaluate(() => history.go(2))
+    await (await discard).dismiss()
+    await expect(page).toHaveURL(new RegExp(`/sources/${sourceId}$`))
+    await expect(nickname).toHaveValue('Unsaved')
+    await nickname.fill(savedName)
     await page.reload()
     await expect(page).toHaveTitle(`${savedName} - Sources - InKCre`)
     await page.getByRole('tab', { name: 'Config' }).click()
     await expect(page.getByLabel('Nickname', { exact: true })).toHaveValue(savedName)
-  } finally {
-    if (sourceId !== undefined) {
-      const removedSource = await fetch(`${postgrestUrl}sources?id=eq.${sourceId}`, {
-        method: 'DELETE',
-        headers,
-      })
-      expect(removedSource.status).toBe(204)
-    }
-    const removedType = await fetch(`${postgrestUrl}sources_types?id=eq.${type}`, {
-      method: 'DELETE',
-      headers,
+    await page.getByRole('tab', { name: 'JSON', exact: true }).click()
+    await expect(page.locator('.cm-content')).toContainText(/"limit"\s*:\s*42/)
+
+    const endpoint = `${postgrestUrl}sources?id=eq.${sourceId}`
+    await page.route('**/sources_types?**', (route) => route.abort())
+    const jobsPending = new Promise<void>((resolve) => (releaseJobs = resolve))
+    await page.route('**/jobs?**', async (route) => {
+      await jobsPending
+      await route.continue()
     })
-    expect(removedType.status).toBe(204)
+    await page.reload()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await expect(page.getByLabel('Nickname', { exact: true })).toHaveValue(savedName)
+    const advanced = await fetch(endpoint, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ state: { cursor: 9 }, config: { limit: 55 } }),
+    })
+    expect(advanced.status).toBe(204)
+    await expect(page.getByLabel('Nickname', { exact: true })).toBeEditable()
+    await page.getByLabel('Nickname', { exact: true }).fill(initialName)
+    await expect(save).toBeEnabled()
+    const patch = page.waitForRequest(
+      (request) =>
+        request.method() === 'PATCH' && request.url().startsWith(postgrestUrl + 'sources?')
+    )
+    await save.click()
+    expect((await patch).postDataJSON()).toEqual({ nickname: initialName })
+    await expect(page).toHaveTitle(`${initialName} - Sources - InKCre`)
+    const [renamed] = await (await fetch(endpoint, { headers })).json()
+    expect(renamed).toMatchObject({
+      nickname: initialName,
+      state: { cursor: 9 },
+      config: { limit: 55 },
+    })
+    await expect(page.locator('.cm-content')).toContainText('55')
+    await page.locator('.cm-content').fill('{"limit":88}')
+    await expect(save).toBeDisabled()
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.getByRole('link', { name: 'Back to Sources', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/sources#source-${sourceId}$`))
+
+    await page.getByRole('link', { name: otherName }).click()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await nickname.fill('Discard this draft on deletion')
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(page).toHaveURL(/\/sources$/)
+    await expect(page.getByRole('link', { name: initialName })).toBeVisible()
+    await expect(page.getByRole('link', { name: otherName })).toHaveCount(0)
+  } finally {
+    releaseJobs?.()
+    await cleanup()
   }
 })
 

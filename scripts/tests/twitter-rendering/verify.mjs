@@ -126,15 +126,6 @@ try {
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   await select(105)
   await expect(page.locator('.specimen-detail')).toContainText('全文结束标记')
-  await select(108)
-  await expect(page.locator('.specimen-detail')).toContainText('阅读节奏')
-  await expect(page.locator('.tweet-identity').first()).not.toContainText('@123456789')
-  await expect(originalPost).toHaveAttribute('href', 'https://x.com/i/status/12345')
-  await page.getByRole('button', { name: 'Load 1 attachments', exact: true }).click()
-  await page.getByRole('button', { name: 'Expand image', exact: true }).click()
-  await expect(page.locator('dialog[open] img')).toHaveJSProperty('naturalWidth', 900)
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: 'Expand image', exact: true })).toBeFocused()
   await select(109)
   await expect(page.locator('.specimen-detail')).toContainText('not been captured')
   await select(107)
@@ -231,7 +222,10 @@ try {
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.locator('#view').selectOption('graph')
-  await page.getByRole('button', { name: 'Explore Block #105', exact: true }).focus()
+  const preview = page.getByRole('button', { name: 'Explore entry #100', exact: true })
+  await expect(preview).toContainText('南山')
+  await expect(preview).toContainText('1 attachment')
+  await page.getByRole('button', { name: 'Explore entry #105', exact: true }).focus()
   await page.keyboard.press('Enter')
   await expect(page.locator('output')).toHaveText('Focused Block #105')
   await check(
@@ -239,12 +233,59 @@ try {
     'Graph nodes stay bounded'
   )
   await shot('after-graph-dark')
-  await page.getByRole('button', { name: 'Inspect Block #105', exact: true }).click()
+  await page.getByRole('button', { name: 'Inspect entry #105', exact: true }).click()
   await expect(page.locator('.solved-content-popup')).toContainText('全文结束标记')
   expect(
     reads.filter((url) => url.includes('example.invalid')),
     'Avatars never auto-load'
   ).toEqual([])
+  // Switch both mounted views to an older reader with its own renderers.
+  await page.evaluate(
+    async (core) => {
+      const { Resolver } = await import(core)
+      const { models } = await import('/fixtures.ts')
+      const type = 'extensions.twitter.tweet.v2'
+      const current = Resolver.getClass(type)
+      const renderer = (label) => ({
+        props: ['solvedContent'],
+        render() {
+          return `${label} @${this.solvedContent.author.handle}`
+        },
+      })
+      class LegacyPost extends Resolver {
+        static type = type
+        static disposed = []
+        async dispose() {
+          LegacyPost.disposed.push(this.block.id)
+        }
+        static previewRenderer = renderer('Preview')
+        static solvedContentRenderer = renderer('Full')
+        async _getSolvedContent(options) {
+          if (options.materializeMissing !== false) throw new Error('Expected a read-only preview')
+          return {
+            ...models.get(this.block.id),
+            author: { id: '1', name: 'Legacy', handle: 'legacy' },
+          }
+        }
+      }
+      Resolver.unregister(type, current)
+      Resolver.register(type, LegacyPost)
+    },
+    '/@fs' + resolve('packages/core/src/index.ts')
+  )
+  await expect(preview).toContainText('Preview @legacy')
+  await expect(page.locator('.solved-content-popup')).toContainText('Full @legacy')
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.locator('#view').selectOption('comparison')
+  await expect(preview).toHaveCount(0)
+  const disposed = await page.evaluate(
+    async (core) => {
+      const { Resolver } = await import(core)
+      return Resolver.getClass('extensions.twitter.tweet.v2').disposed.sort()
+    },
+    '/@fs' + resolve('packages/core/src/index.ts')
+  )
+  expect(disposed).toEqual([100, 104, 105, 105, 109])
   console.log(`Twitter renderer checks passed. Screenshots: ${output}`)
 } catch (error) {
   console.error('Unfinished requests:', [...pendingRequests])

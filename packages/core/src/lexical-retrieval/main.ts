@@ -5,9 +5,9 @@ import {
   CapabilityDelegationUnavailable,
   PeerManager,
   type PeerProtocolRequest,
-  PeerProtocolResponseSchema,
   type PeerRef,
 } from '../peer'
+import { retrievalResult } from '../peer/response'
 import { zinstance } from '../utils'
 
 export const LEXICAL_RETRIEVAL_CAPABILITY = 'core.feature_retrieval.lexical.v1'
@@ -129,22 +129,6 @@ export class LexicalRetrievalManager {
       { body: normalized, ...(query && { query }) },
       routeToPeer
     )
-    const response = PeerProtocolResponseSchema.safeParse(delegated)
-    if (
-      !response.success ||
-      response.data.status !== 200 ||
-      !Object.prototype.hasOwnProperty.call(response.data, 'body')
-    ) {
-      throw new LexicalRetrievalDelegationError(
-        response.success
-          ? `Lexical retrieval Peer returned HTTP ${response.data.status}`
-          : 'Lexical retrieval Peer returned an invalid response'
-      )
-    }
-    const result = schema.safeParse(response.data.body)
-    if (!result.success) {
-      throw new LexicalRetrievalDelegationError('Lexical retrieval Peer returned an invalid result')
-    }
-    return result.data
+    return retrievalResult(delegated, schema, 'Lexical retrieval', LexicalRetrievalDelegationError)
   }
 }

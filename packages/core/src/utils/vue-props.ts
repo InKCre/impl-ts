@@ -46,7 +46,7 @@ export const makeObjectProp = <T>(defaultVal: T) => ({
 
 export function useOptionalVModel<T>(options: {
   props: Record<string, unknown>
-  emit: (...args: any[]) => void
+  emit: (event: `update:${string}`, value: T) => void
   modelName: string
   defaultValue?: T
 }) {

@@ -59,7 +59,7 @@ const ExtensionInstallationSchema = z.object({
   enabled: z.boolean(),
   config_schema: z.record(z.string(), z.unknown()).nullable(),
 })
-type ExtensionInstallation = z.infer<typeof ExtensionInstallationSchema>
+export type ExtensionInstallation = z.infer<typeof ExtensionInstallationSchema>
 const ExtensionPeerIdSchema = z.uuid().toLowerCase()
 const ExtensionInstallationsSchema = z.object({
   name: ExtensionNameSchema,
@@ -114,9 +114,19 @@ export class ExtensionModel implements InstalledExtension {
   static async list(): Promise<ExtensionModel[]> {
     const response = await this.#dbApi.from().select(EXTENSION_PROJECTION).order('name')
     assertSuccess(response, 'list')
-    return InstalledExtensionSchema.array()
-      .parse(response.data ?? [])
-      .map(this.fromRow)
+    return (response.data ?? []).map(this.fromRow)
+  }
+
+  static async listWithInstallations() {
+    const response = await this.#dbApi
+      .from()
+      .select(`${EXTENSION_PROJECTION},installations`)
+      .order('name')
+    assertSuccess(response, 'list')
+    return (response.data ?? []).map((row) => ({
+      extension: this.fromRow(row),
+      installations: ExtensionInstallationsSchema.shape.installations.parse(row.installations),
+    }))
   }
 
   static async get(name: string): Promise<ExtensionModel | null> {

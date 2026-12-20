@@ -1,15 +1,4 @@
-import { Resolver, type ExtensionModule } from '@inkcre/core'
+import { resolverLifecycle } from '@inkcre/ext-dev-utils/resolvers'
 import { AccountResolver, RepositoryResolver, ListResolver } from './resolver'
 
-const resolvers = [AccountResolver, RepositoryResolver, ListResolver]
-const extension: ExtensionModule = {
-  async initialize() {
-    for (const resolver of resolvers) Resolver.register(resolver.type, resolver)
-  },
-  async activate() {},
-  async deactivate() {},
-  async dispose() {
-    for (const resolver of resolvers) Resolver.unregister(resolver.type, resolver)
-  },
-}
-export default extension
+export default resolverLifecycle(AccountResolver, RepositoryResolver, ListResolver)

@@ -8,12 +8,14 @@ import BrowserAutomationSettings from '~/components/BrowserAutomationSettings.vu
 import logo from '@inkcre/ui-web/logo/svg/original-transparent/inkcre-original-transparent-32.svg?url'
 import reverseLogo from '@inkcre/ui-web/logo/svg/reverse-transparent/inkcre-reverse-transparent-32.svg?url'
 import { collectionMessage } from '~/logic/collection/messages'
-import { siteMatchPattern } from '~/logic/collection/permissions'
+import { requestSites } from '~/logic/collection/permissions'
+import type { CollectionStatus } from '~/logic/collection/runtime'
 import { connection } from '~/logic/collection/store'
 import { deliveryLabels, useCollectionStatus } from '~/logic/collection/ui'
 import { exportLocalData, importLocalData } from '~/logic/collection/transfer'
 
-const { status, error, feedback, busy, action, updateSettings } = useCollectionStatus()
+const { status, currentConnection, error, feedback, busy, action, updateSettings } =
+  useCollectionStatus()
 const version = browser.runtime.getManifest().version
 const transferFile = ref<HTMLInputElement>()
 async function downloadLocalData() {
@@ -38,11 +40,6 @@ async function restoreLocalData(event: Event) {
 const target = ref({ name: '我的信息库', url: '', secret: '', storageId: '-4' })
 const editingConnection = ref<string>()
 const showConnectionForm = ref(false)
-const currentConnection = computed(() =>
-  status.value?.connections.find(
-    (connection) => connection.id === status.value?.config.activeConnectionId
-  )
-)
 const origin = ref('')
 const exclusions = ref('')
 const folders = ref([{ label: '全部书签', value: '' }])
@@ -72,17 +69,12 @@ const connectionOptions = computed(
 )
 const activeConnection = computed({
   get: () => status.value?.config.activeConnectionId ?? '',
-  set: (value: string | number) => {
-    if (status.value)
-      void action(() =>
-        updateSettings({ ...status.value!.config, activeConnectionId: String(value) })
-      )
-  },
+  set: (value: string | number) => void updateSettings({ activeConnectionId: String(value) }),
 })
 async function connect() {
   const url = new URL(target.value.url)
   if (!editingConnection.value || target.value.url !== currentConnection.value?.url)
-    await browser.permissions.request({ origins: [siteMatchPattern(url.href)] })
+    await requestSites([url.href])
   await collectionMessage({
     type: 'collection-connect',
     connectionId: editingConnection.value,
@@ -105,23 +97,23 @@ async function configureConnection(edit: boolean) {
   showConnectionForm.value = true
 }
 async function checkConnection() {
-  const target = currentConnection.value!
-  if (!(await browser.permissions.request({ origins: [siteMatchPattern(target.url)] })))
+  const target = currentConnection.value
+  if (!target) return
+  if (!(await requestSites([target.url])))
     throw new Error('未取得数据库地址的访问权限；本机配置仍然保留。')
   await collectionMessage({ type: 'collection-check-connection', connectionId: target.id })
 }
 function editExclusions(event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open)
-    exclusions.value = status.value!.config.excluded.join('\n')
+  if (event.currentTarget instanceof HTMLDetailsElement && event.currentTarget.open && status.value)
+    exclusions.value = status.value.config.excluded.join('\n')
 }
 async function enableOrigin() {
   const parsed = new URL(origin.value)
-  if (!(await browser.permissions.request({ origins: [siteMatchPattern(parsed.href)] })))
-    throw new Error('未取得站点权限。')
+  if (!(await requestSites([parsed.href]))) throw new Error('未取得站点权限。')
   await collectionMessage({ type: 'collection-enable-origin', origin: parsed.origin })
   origin.value = ''
 }
-async function saveExclusions() {
+function saveExclusions() {
   const excluded = exclusions.value
     .split('\n')
     .map((value) => value.trim())
@@ -130,7 +122,7 @@ async function saveExclusions() {
       const url = new URL(value)
       return url.pathname === '/' && !url.search && !url.hash ? url.origin : url.href
     })
-  await updateSettings({ ...status.value!.config, excluded })
+  return updateSettings({ excluded }, '排除规则已生效。')
 }
 async function preview() {
   if (
@@ -154,18 +146,14 @@ async function preview() {
     },
   })
 }
-async function controlImport(id: string, command: 'start' | 'pause' | 'resume' | 'retry') {
-  const run = status.value!.imports.find((run) => run.id === id)!
-  if (
-    command !== 'pause' &&
-    run.fetchContent &&
-    run.origins.length &&
-    !(await browser.permissions.request({
-      origins: [...new Set(run.origins.map(siteMatchPattern))],
-    }))
-  )
+async function controlImport(
+  run: CollectionStatus['imports'][number],
+  command: 'start' | 'pause' | 'resume' | 'retry'
+) {
+  const origins = command === 'retry' ? run.retryOrigins : run.origins
+  if (command !== 'pause' && run.fetchContent && origins.length && !(await requestSites(origins)))
     throw new Error('未取得原站访问权限。也可以重新预览并选择只导入记录。')
-  await collectionMessage({ type: 'collection-control-import', id, action: command })
+  await collectionMessage({ type: 'collection-control-import', id: run.id, action: command })
 }
 async function read(connectionId: string, blockId: number) {
   reader.value = await collectionMessage({ type: 'collection-read', connectionId, blockId })
@@ -329,9 +317,7 @@ onMounted(() => {
             :model-value="status.config.paused"
             aria-label="暂停自动采集"
             :is-switching="busy"
-            @update:model-value="
-              (value) => action(() => updateSettings({ ...status!.config, paused: value }))
-            "
+            @update:model-value="(value) => updateSettings({ paused: value })"
           />
         </div>
       </div>
@@ -353,18 +339,15 @@ onMounted(() => {
           size="sm"
           :disabled="busy"
           @click="
-            action(() =>
-              updateSettings({
-                ...status!.config,
-                origins: status!.config.origins.filter((origin) => origin !== allowed),
-              })
-            )
+            updateSettings({
+              origins: status.config.origins.filter((origin) => origin !== allowed),
+            })
           "
         />
       </div>
       <details @toggle="editExclusions">
         <summary>排除页面或站点</summary>
-        <InkForm layout="col" @submit="action(saveExclusions, '排除规则已生效。')"
+        <InkForm layout="col" @submit="saveExclusions"
           ><p class="muted">每行一个页面或站点地址。</p>
           <InkTextarea v-model:value="exclusions" label="排除规则" :rows="4" /><InkButton
             native-type="submit"
@@ -448,22 +431,22 @@ onMounted(() => {
             theme="primary"
             text="确认导入"
             :disabled="busy"
-            @click="action(() => controlImport(run.id, 'start'))"
+            @click="action(() => controlImport(run, 'start'))"
           /><InkButton
             v-if="run.state === 'running'"
             text="停止剩余工作"
             :disabled="busy"
-            @click="action(() => controlImport(run.id, 'pause'))"
+            @click="action(() => controlImport(run, 'pause'))"
           /><InkButton
             v-if="run.state === 'paused'"
             text="继续"
             :disabled="busy"
-            @click="action(() => controlImport(run.id, 'resume'))"
+            @click="action(() => controlImport(run, 'resume'))"
           /><InkButton
             v-if="run.failuresCount"
             text="只重试需补采的条目"
             :disabled="busy || run.state === 'running'"
-            @click="action(() => controlImport(run.id, 'retry'))"
+            @click="action(() => controlImport(run, 'retry'))"
           />
         </div>
         <details v-if="run.failures.length">
@@ -490,13 +473,13 @@ onMounted(() => {
           }}</span>
         </div>
         <span class="item-url">{{ item.url }}</span>
-        <p v-if="item.error" class="muted">{{ item.error }}</p>
+        <p v-if="item.state !== 'confirmed' && item.error" class="muted">{{ item.error }}</p>
         <div class="actions">
           <InkButton
-            v-if="item.receipt"
+            v-if="item.state === 'confirmed'"
             text="读取已保存材料"
             size="sm"
-            @click="action(() => read(item.connectionId, item.receipt!.root_id))"
+            @click="action(() => read(item.connectionId, item.receipt.root_id))"
           /><InkButton
             v-if="item.state === 'blocked'"
             text="重试"

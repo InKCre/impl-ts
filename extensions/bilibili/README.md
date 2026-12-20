@@ -1,6 +1,6 @@
 # B 站收藏
 
-[使用与保留范围](../../docs/_shared/20-product-tdd/bilibili-archive-contract.md)
+[使用与保留范围](../../docs/_shared/20-product-tdd/bilibili-archive-contract.md) · [旧收藏迁移说明](MIGRATION.md)
 
 采集从已授权的 WebExt 后台标签页读取所选收藏夹。B 站扩展需要支持后台标签页的 WebExt。
 

@@ -23,6 +23,7 @@ import { setLocale, SUPPORT_LOCALES, LOCALE_NAMES, type SupportLocale } from '@/
 import i18n from '@/locales'
 import {
   adoptWebPeerRuntime,
+  hasConnectedConfig,
   prepareWebPeerConfigurationChange,
   webPeerConnectionState,
   startConfiguredWebPeerRuntime,
@@ -71,17 +72,13 @@ function restoreCurrentConnection() {
     ''
   addingConnection.value = false
 }
+const showRecovery = ref(!!configStore.error)
 const pendingAction = ref<'save' | 'import' | 'reset' | null>(null)
 const feedback = ref<{
   action: 'save' | 'import' | 'reset'
   error: boolean
   message: string
 } | null>(null)
-const hasConnectedConfig = computed(
-  () =>
-    Boolean(configStore.metaConfig.INKCRE_PGREST_URL) &&
-    Boolean(configStore.metaConfig.INKCRE_JWT_SECRET)
-)
 const formBusy = computed(() => pendingAction.value !== null)
 const readinessTimeoutInput = computed({
   get: () => String(metaFormConfig.peer_readiness_timeout_seconds),
@@ -130,6 +127,7 @@ const SettingsExportSchema = z.union([
 watch(
   () => configStore.metaConfig,
   (newMetaConfig) => {
+    showRecovery.value = false
     Object.assign(metaFormConfig, newMetaConfig)
     editingId.value = configStore.connectionSettings.activeConnectionId ?? crypto.randomUUID()
     connectionName.value =
@@ -269,6 +267,9 @@ const onFileSelected = async (event: Event) => {
 <template>
   <main class="settings-view" :aria-label="t('settings.title')">
     <h1 class="sr-only">{{ t('settings.title') }}</h1>
+    <p v-if="showRecovery" class="text-feedback-error" role="alert">
+      {{ t('settings.recovery') }}
+    </p>
     <InkForm
       layout="col"
       class="settings-view__form"

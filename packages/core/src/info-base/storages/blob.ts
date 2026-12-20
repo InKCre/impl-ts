@@ -61,7 +61,7 @@ export class PostgreSQLBlobStorage {
         Accept: 'application/json',
         'Content-Type': 'application/octet-stream',
       },
-      body: Uint8Array.from(content).buffer as ArrayBuffer,
+      body: Uint8Array.from(content).buffer,
     })
     const blobId = z.uuid().parse(await response.json())
     return serializePointer({ blob_id: blobId })
@@ -74,13 +74,13 @@ export class PostgreSQLBlobStorage {
       .eq('id', pointer.blob_id)
       .select('id')
     if (error) throw new APIError(error.message, 400, error)
-    return data?.length === 1
+    return data.length === 1
   }
 
   async deleteRawContent(blockContent: string): Promise<boolean> {
     const pointer = parsePointer(blockContent)
     const { data, error } = await this.blobs.from().delete().eq('id', pointer.blob_id).select('id')
     if (error) throw new APIError(error.message, 400, error)
-    return data?.length === 1
+    return data.length === 1
   }
 }
