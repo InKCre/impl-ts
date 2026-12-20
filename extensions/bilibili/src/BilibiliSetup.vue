@@ -22,7 +22,7 @@ import {
   type Folder,
   type User,
 } from './schema.ts'
-import { ProgressSchema, scopeKey } from './progress.ts'
+import { ProgressSchema, SubtitleProgressSchema, scopeKey } from './progress.ts'
 import { discoverFavorites } from './site.ts'
 
 const bindings = shallowRef<BrowserProviderBinding[]>()
@@ -40,6 +40,7 @@ const account = shallowRef<User | null>(null)
 const folders = shallowRef<Folder[]>([])
 const selectedFolders = ref<string[]>([])
 const maxPages = ref('10')
+const includeSubtitles = ref(false)
 const trackedJob = shallowRef<Job | null>(null)
 const statusKnown = ref(false)
 type Write = { kind: 'save' | 'submit' } | { kind: 'cancel'; job: number }
@@ -110,6 +111,12 @@ const eligibilityIssue = computed(() => {
 })
 const progress = computed(() => {
   return ProgressSchema.safeParse(current.value?.state.bilibili).data
+})
+const subtitleProgress = computed(() => {
+  const value = SubtitleProgressSchema.safeParse(current.value?.state.bilibili_subtitles)
+  return value.success && value.data.started_at === progress.value?.last_run.started_at
+    ? value.data
+    : null
 })
 
 watch(sourceRef, () => {
@@ -289,7 +296,10 @@ function save() {
 function collect() {
   const source = current.value
   if (!source || !canModify.value || dirty.value) return
-  const options = CollectConfigSchema.safeParse({ max_pages: Number(maxPages.value) })
+  const options = CollectConfigSchema.safeParse({
+    max_pages: Number(maxPages.value),
+    include_subtitles: includeSubtitles.value,
+  })
   if (!options.success) {
     error.value = '单次采集分页应为 1 至 100 的整数。'
     return
@@ -461,6 +471,10 @@ onUnmounted(() => {
         native-type="number"
         :disabled="!!busy || activeJob"
       />
+      <label>
+        <input v-model="includeSubtitles" type="checkbox" :disabled="!!busy || activeJob" />
+        同时保存当前 B 站账号可读取的字幕
+      </label>
       <p class="bilibili-help">
         每页由 B 站返回最多 20
         条。未完成时可再次执行，继续已确认的进度；已全部完成后再次执行会重新核对收藏夹。
@@ -505,6 +519,10 @@ onUnmounted(() => {
         }}；本轮已保存 {{ progress.last_run.items }} 条，失效
         {{ progress.last_run.unavailable }} 条，未支持
         {{ progress.last_run.unsupported }} 条，未解析 {{ progress.last_run.unresolved }} 条。
+      </p>
+      <p v-if="subtitleProgress">
+        本轮读到 {{ subtitleProgress.tracks }} 条字幕轨，字幕读取失败
+        {{ subtitleProgress.failures }} 次。
       </p>
       <ul v-if="progress" class="bilibili-folder-progress">
         <li v-for="(cursor, id) in progress.folders" :key="id">

@@ -3,7 +3,8 @@ import { Block, Relation, Source } from '@inkcre/core'
 import { favoriteType, readMembership, resolverTypes, type Membership } from './schema.ts'
 import { nativeKey, type favoriteGraph } from './graph.ts'
 import { linkQuery, rows } from './queries.ts'
-import type { Progress } from './progress.ts'
+import type { Progress, SubtitleProgress } from './progress.ts'
+import type { SubtitleOriginal } from './subtitles.ts'
 
 type StoredBlock = Pick<Block, 'id' | 'content' | 'resolver' | 'storage'>
 
@@ -138,7 +139,43 @@ export class BilibiliRepository {
     })
   }
 
-  async reconcilePage(source: Source, graph: PageGraph, progress: Progress): Promise<void> {
+  private async saveSubtitle(video: number, original: SubtitleOriginal) {
+    const existing = await Block.dbApi
+      .from()
+      .select('id,content')
+      .eq('resolver', 'core.text.v1')
+      .is('storage', null)
+      .like('content', original.identity + '\n%')
+      .order('id', { ascending: true })
+      .limit(1)
+      .throwOnError()
+    const previous = existing.data?.[0]
+    const block =
+      previous ??
+      (
+        await Block.dbApi
+          .insert({ resolver: 'core.text.v1', storage: null, content: original.content })
+          .select('id')
+          .single()
+          .throwOnError()
+      ).data
+    if (previous && previous.content !== original.content)
+      await Block.dbApi
+        .update({ content: original.content })
+        .eq('id', previous.id)
+        .select('id')
+        .single()
+        .throwOnError()
+    await this.link(video, block.id, 'subtitle')
+  }
+
+  async reconcilePage(
+    source: Source,
+    graph: PageGraph,
+    progress: Progress,
+    subtitles: SubtitleOriginal[] = [],
+    subtitleProgress?: SubtitleProgress
+  ): Promise<void> {
     if (graph.owner !== `user:${progress.scope.account_mid}`)
       throw new Error('本页缺少已确认的 B 站账号。')
     await this.load(graph.records)
@@ -163,7 +200,14 @@ export class BilibiliRepository {
     for (const { video, user } of graph.authors) await this.link(id(video), id(user), 'author')
     const anchor = await this.anchor(source)
     await this.link(anchor.id, root, 'collects')
-    const state = { ...source.state, bilibili: progress }
+    for (const original of subtitles) {
+      await this.saveSubtitle(id(`video:${original.aid}`), original)
+    }
+    const state = {
+      ...source.state,
+      bilibili: progress,
+      ...(subtitleProgress && { bilibili_subtitles: { ...subtitleProgress } }),
+    }
     await Source.dbApi
       .update({ block: anchor.id, state })
       .eq('id', source.id)

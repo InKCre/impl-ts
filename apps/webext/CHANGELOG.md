@@ -1,5 +1,13 @@
 # @inkcre/client-webext
 
+## 0.3.5
+
+### Patch Changes
+
+- d0593bd: 在后台静音标签页读取 B 站收藏夹，并可选保存已登录账号能读取的字幕。
+- Updated dependencies [d0593bd]
+  - @inkcre/core@0.4.13
+
 ## 0.3.4
 
 ### Patch Changes

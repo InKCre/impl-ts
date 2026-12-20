@@ -1,5 +1,11 @@
 # @inkcre/core
 
+## 0.4.13
+
+### Patch Changes
+
+- d0593bd: 在后台静音标签页读取 B 站收藏夹，并可选保存已登录账号能读取的字幕。
+
 ## 0.4.12
 
 ### Patch Changes

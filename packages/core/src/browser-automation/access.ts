@@ -14,13 +14,14 @@ import {
   type BrowserBridgeEvent,
   type BrowserBridgeRequest,
   type BrowserProviderBinding,
+  type BrowserTarget,
   type BrowserTabRef,
 } from './protocol'
 
 export type BrowserPage = Page
 export type BrowserPageOptions = {
   provider: PeerRef
-  target: { kind: 'new' } | { kind: 'existing'; tab: BrowserTabRef }
+  target: BrowserTarget
   signal?: AbortSignal
 }
 

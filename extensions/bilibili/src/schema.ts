@@ -60,6 +60,7 @@ export const SourceConfigSchema = z.strictObject({
 })
 export const CollectConfigSchema = z.strictObject({
   max_pages: z.number().int().min(1).max(100).default(10),
+  include_subtitles: z.boolean().optional(),
 })
 export type User = z.infer<typeof UserSchema>
 export type Folder = z.infer<typeof FolderSchema>

@@ -23,6 +23,13 @@ export const BrowserTabRefSchema = z.object({
 })
 export type BrowserTabRef = z.infer<typeof BrowserTabRefSchema>
 
+export const BrowserTargetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('new') }),
+  z.object({ kind: z.literal('new-background') }),
+  z.object({ kind: z.literal('existing'), tab: BrowserTabRefSchema }),
+])
+export type BrowserTarget = z.infer<typeof BrowserTargetSchema>
+
 export const BrowserBridgeRequestSchema = z.object({
   protocol: z.literal(BROWSER_AUTOMATION_PROTOCOL),
   kind: z.literal('request'),
