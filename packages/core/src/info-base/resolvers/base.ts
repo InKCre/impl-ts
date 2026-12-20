@@ -139,6 +139,7 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
   })
   declare protected _solvedContent: SolvedContentT
   private _hasSolvedContent = false
+  private pendingRead?: Promise<SolvedContentT>
 
   constructor(block: Block, relations?: Relation[]) {
     this.block = block
@@ -174,12 +175,19 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
     if (this._hasSolvedContent && !options.refresh) {
       return this._solvedContent
     }
+    // Several previews can reference the same body. Never join a refresh, a request
+    // to fetch missing content, or a lexical projection to a normal read.
+    const readOnly =
+      !options.refresh && !options.materializeMissing && options.context !== 'lexical'
     if (this.solvedContentState.value.status === 'loading') {
+      if (readOnly && this.pendingRead) return this.pendingRead
       throw new Error('Content is already loading')
     }
     try {
       this.solvedContentState.value = { status: 'loading', error: null }
-      this._solvedContent = await this._getSolvedContent(options)
+      const content = this._getSolvedContent(options)
+      if (readOnly) this.pendingRead = content
+      this._solvedContent = await content
       this._hasSolvedContent = true
       this.solvedContentState.value = { status: 'success', error: null }
       return this._solvedContent
@@ -189,6 +197,8 @@ export abstract class Resolver<RawContentT = unknown, SolvedContentT = RawConten
         error: error instanceof Error ? error : new Error(String(error)),
       }
       throw error
+    } finally {
+      this.pendingRead = undefined
     }
   }
 
