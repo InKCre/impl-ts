@@ -16,17 +16,17 @@ const avatarUrl = computed(() => safeWebUrl(account.value.avatar_url))
   <article class="github-content" :class="{ 'github-content--compact': compact }">
     <header class="github-account-heading">
       <img v-if="avatarUrl" :src="avatarUrl" alt="" loading="lazy" referrerpolicy="no-referrer" />
-      <div>
+      <div class="github-heading">
         <h2>{{ account.name || `@${account.login}` }}</h2>
-        <p v-if="account.name">@{{ account.login }}</p>
         <p class="github-metadata">
-          {{ account.kind === 'organization' ? 'Organization' : 'User' }}
+          <span>GitHub {{ account.kind === 'organization' ? 'organization' : 'user' }}</span>
+          <span v-if="account.name">@{{ account.login }}</span>
         </p>
       </div>
     </header>
-    <a v-if="!compact && profileUrl" :href="profileUrl" target="_blank" rel="noopener noreferrer"
-      >GitHub profile</a
-    >
+    <div v-if="!compact && profileUrl" class="github-links">
+      <a :href="profileUrl" target="_blank" rel="noopener noreferrer">View GitHub profile</a>
+    </div>
     <RelatedBlocks v-if="!compact" :groups="solvedContent.groups" />
   </article>
 </template>

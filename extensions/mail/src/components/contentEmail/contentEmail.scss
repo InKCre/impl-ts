@@ -2,6 +2,8 @@
   display: flex;
   flex-direction: column;
   gap: sys-var(space, lg);
+  width: min(100%, 52rem);
+  margin-inline: auto;
   min-width: 0;
   @include apply-font(body-md);
   overflow-wrap: anywhere;
@@ -22,13 +24,25 @@
     color: sys-var(color, text, subtle);
   }
   &__header {
+    padding-block-end: sys-var(space, md);
+    border-bottom: 1px solid sys-var(color, border, subtle);
     display: grid;
     gap: sys-var(space, sm);
   }
-  &__sender {
-    @include apply-font(body-md);
+  &__byline {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: sys-var(space, xs) sys-var(space, md);
+    strong {
+      @include apply-font(label-lg);
+      color: sys-var(color, text, base);
+    }
+    time {
+      font-variant-numeric: tabular-nums;
+    }
   }
-  time,
+  &__byline,
   &__empty {
     @include apply-font(body-sm);
     color: sys-var(color, text, subtle);
@@ -54,21 +68,6 @@
     ul {
       margin-top: sys-var(space, sm);
     }
-  }
-  &__html {
-    box-sizing: border-box;
-    width: 100%;
-    height: min(60vh, 36rem);
-    min-height: 16rem;
-    border: 1px solid sys-var(color, border, subtle);
-    // The sanitized message remains a separate, script-free document.
-    background: #fff;
-  }
-  &__text {
-    margin: 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font: inherit;
   }
   &__parts {
     display: grid;

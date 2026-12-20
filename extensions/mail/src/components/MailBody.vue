@@ -114,8 +114,11 @@ iframe {
   background: #fff;
 }
 pre {
+  margin: 0;
+  max-inline-size: 72ch;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: inherit;
+  line-height: 1.75;
 }
 </style>

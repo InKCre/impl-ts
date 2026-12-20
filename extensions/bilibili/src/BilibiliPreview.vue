@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
 import { recordTitle } from './schema.ts'
+import { recordMetadata } from './record-metadata.ts'
 import type { SolvedBilibili } from './resolver.ts'
 const props = defineProps<SolvedContentRendererProps<SolvedBilibili>>()
 const value = computed(() => props.solvedContent.value)
@@ -15,36 +16,41 @@ const description = computed(() =>
 <template>
   <article class="bilibili-preview">
     <strong>{{ recordTitle(value) }}</strong>
+    <small>
+      <span v-for="fact in recordMetadata(value)" :key="fact">{{ fact }}</span>
+    </small>
     <p v-if="description">{{ description }}</p>
-    <small v-if="value.kind === 'folder'">B 站收藏夹</small>
-    <small v-else-if="value.kind === 'video'">{{
-      value.record.bvid || `av${value.record.aid}`
-    }}</small>
-    <small v-else-if="value.kind === 'user'">UID {{ value.record.mid }}</small>
-    <small v-else>{{
-      value.record.availability === 'unavailable' ? '来源条目已失效' : 'B 站收藏条目'
-    }}</small>
   </article>
 </template>
 
 <style scoped>
 .bilibili-preview {
   display: grid;
-  gap: 0.25rem;
+  gap: var(--sys-space-xs);
   min-width: 0;
-}
-.bilibili-preview strong {
+  max-width: 360px;
+  color: var(--sys-color-text-base);
   overflow-wrap: anywhere;
 }
-.bilibili-preview p {
+
+strong,
+p {
   margin: 0;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  white-space: pre-wrap;
 }
-.bilibili-preview small {
-  opacity: 0.65;
+
+small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sys-space-xs) var(--sys-space-md);
+}
+
+p,
+small {
+  color: var(--sys-color-text-subtle);
+  font-size: var(--sys-font-body-sm-font-size, 0.875rem);
 }
 </style>

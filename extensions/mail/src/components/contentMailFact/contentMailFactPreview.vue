@@ -1,57 +1,49 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { SolvedContentRendererProps } from '@inkcre/core'
+import type { CanonicalEmailAddress, CanonicalMailbox, CanonicalMailFlag } from '../../schema'
+import { useMailLabels } from '../labels'
 
-const props = defineProps<SolvedContentRendererProps<Record<string, unknown>>>()
-const title = computed(
-  () => props.solvedContent.address || props.solvedContent.name || 'Mail record'
-)
+const props =
+  defineProps<
+    SolvedContentRendererProps<CanonicalEmailAddress | CanonicalMailbox | CanonicalMailFlag>
+  >()
+const tr = useMailLabels()
+const label = computed(() => {
+  if ('address' in props.solvedContent) return tr('Email address', '邮箱地址')
+  return 'special_uses' in props.solvedContent
+    ? tr('Mailbox', '邮件文件夹')
+    : tr('Message flag', '邮件标记')
+})
 </script>
 
 <template>
-  <article class="mail-fact-preview">
-    <strong>{{ title }}</strong>
-    <p v-if="solvedContent.description">{{ solvedContent.description }}</p>
-  </article>
+  <div class="mail-fact">
+    <small>{{ label }}</small>
+    <strong>{{ 'address' in solvedContent ? solvedContent.address : solvedContent.name }}</strong>
+    <span v-if="'description' in solvedContent && solvedContent.description">{{
+      solvedContent.description
+    }}</span>
+    <span v-if="'special_uses' in solvedContent && solvedContent.special_uses.length">{{
+      solvedContent.special_uses.join(' · ')
+    }}</span>
+  </div>
 </template>
 
 <style scoped lang="scss">
-.mail-fact-preview {
+.mail-fact {
   display: grid;
-  gap: sys-var(space, sm);
+  gap: sys-var(space, xs);
   min-width: 0;
   overflow-wrap: anywhere;
   color: sys-var(color, text, base);
   strong {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
     @include apply-font(label-lg);
   }
-  p {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    overflow: hidden;
-    margin: 0;
+  small,
+  span {
     @include apply-font(body-sm);
     color: sys-var(color, text, subtle);
-  }
-  dl {
-    display: grid;
-    grid-template-columns: fit-content(35%) minmax(0, 1fr);
-    gap: sys-var(space, sm) sys-var(space, md);
-    margin: 0;
-  }
-  dt {
-    @include apply-font(body-sm);
-    text-transform: capitalize;
-    color: sys-var(color, text, subtle);
-  }
-  dd {
-    margin: 0;
-    @include apply-font(body-md);
   }
 }
 </style>

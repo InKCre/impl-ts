@@ -14,14 +14,19 @@ const homepageUrl = computed(() => safeWebUrl(repository.value.homepage_url))
 
 <template>
   <article class="github-content" :class="{ 'github-content--compact': compact }">
-    <h2>{{ repository.name_with_owner }}</h2>
+    <header class="github-heading">
+      <h2>{{ repository.name_with_owner }}</h2>
+      <p class="github-metadata">
+        <span>GitHub repository</span>
+        <span v-if="repository.primary_language">{{ repository.primary_language }}</span>
+        <span v-if="!compact || repository.is_private">{{
+          repository.is_private ? 'Private' : 'Public'
+        }}</span>
+        <span v-if="repository.is_archived">Archived</span>
+      </p>
+    </header>
     <p v-if="repository.description" class="github-description">{{ repository.description }}</p>
-    <p class="github-metadata">
-      <span v-if="repository.primary_language">{{ repository.primary_language }} · </span>
-      {{ repository.is_private ? 'Private' : 'Public'
-      }}<span v-if="repository.is_archived"> · Archived</span>
-    </p>
-    <ul v-if="repository.topics.length" class="github-topics" aria-label="Topics">
+    <ul v-if="!compact && repository.topics.length" class="github-topics" aria-label="Topics">
       <li v-for="topic in repository.topics" :key="topic">{{ topic }}</li>
     </ul>
     <nav
@@ -30,7 +35,7 @@ const homepageUrl = computed(() => safeWebUrl(repository.value.homepage_url))
       aria-label="Repository links"
     >
       <a v-if="repositoryUrl" :href="repositoryUrl" target="_blank" rel="noopener noreferrer"
-        >GitHub repository</a
+        >View on GitHub</a
       >
       <a v-if="homepageUrl" :href="homepageUrl" target="_blank" rel="noopener noreferrer"
         >Homepage</a
