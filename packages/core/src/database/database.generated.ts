@@ -47,24 +47,6 @@ export type Database = {
           },
         ]
       }
-      ai_dialects: {
-        Row: {
-          config_schema: Json
-          description: string
-          id: string
-        }
-        Insert: {
-          config_schema?: Json
-          description: string
-          id: string
-        }
-        Update: {
-          config_schema?: Json
-          description?: string
-          id?: string
-        }
-        Relationships: []
-      }
       ai_models: {
         Row: {
           capabilities: Json
@@ -134,15 +116,7 @@ export type Database = {
           name?: string
           updated_at?: string
         }
-        Relationships: [
-          {
-            foreignKeyName: 'ai_providers_dialect_fkey'
-            columns: ['dialect']
-            isOneToOne: false
-            referencedRelation: 'ai_dialects'
-            referencedColumns: ['id']
-          },
-        ]
+        Relationships: []
       }
       block_embeddings: {
         Row: {
