@@ -2321,6 +2321,42 @@ async function createSourceType() {
   return { headers, type, cleanup }
 }
 
+test('Source card checks for an active job when the submission response is lost', async ({
+  page,
+}) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const submitted: number[] = []
+  try {
+    const created = await fetch(`${postgrestUrl}sources`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify({ type, nickname: type, config: {} }),
+    })
+    expect(created.status).toBe(201)
+    const [{ id }] = await created.json()
+    await page.goto('/sources')
+    const card = page.locator(`#source-${id}`)
+    const run = card.getByRole('button', { name: 'Collect now' })
+    await page.route('**/jobs?**', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const response = await route.fetch()
+      expect(response.status()).toBe(201)
+      submitted.push((await response.json()).id)
+      await route.abort('connectionreset')
+    })
+    await run.click()
+    const active = card.getByRole('link', { name: 'View active collection' })
+    await expect(active).toBeVisible()
+    expect(submitted).toHaveLength(1)
+    await expect(active).toHaveAttribute('href', `/jobs/${submitted[0]}`)
+    await expect(run).toHaveCount(0)
+  } finally {
+    for (const job of submitted)
+      await fetch(`${postgrestUrl}jobs?id=eq.${job}`, { method: 'DELETE', headers })
+    await cleanup()
+  }
+})
+
 test('Source creation survives a late list response and refresh updates collection status', async ({
   page,
 }) => {

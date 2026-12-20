@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
-import { JobManager, type Source } from '@inkcre/core'
+import { type Job, JobManager, type Source } from '@inkcre/core'
 import { useSourceJobs } from '@/composables/use-source-jobs'
 
 const props = defineProps<{ source: Source }>()
@@ -24,18 +24,21 @@ async function onRunNow() {
   if (running.value) return
   running.value = true
   runError.value = ''
+  let job: Job
   try {
-    const job = await JobManager.create('core.source.collect.v1', {
+    job = await JobManager.create('core.source.collect.v1', {
       source: props.source.id,
       config: {},
     })
-    jobs.value = [job, ...jobs.value]
-    await router.push(`/jobs/${job.id}`)
   } catch {
     runError.value = t('source.runFailed')
+    await loadJobs()
+    return
   } finally {
     running.value = false
   }
+  jobs.value = [job, ...jobs.value]
+  await router.push(`/jobs/${job.id}`)
 }
 </script>
 
