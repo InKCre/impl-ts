@@ -44,21 +44,44 @@ async function main() {
     selected !== undefined,
     'Native fixture had no active tab before opening the background tab'
   )
-  let stalePage: { evaluate: (value: string) => Promise<unknown> } | undefined
-  const extracted = await BrowserAccess.withPage(
+  stage = 'background-tab'
+  const backgroundAddress = `${location.origin}/target?load=1`
+  await BrowserAccess.withPage(
     { provider: binding.provider, target: { kind: 'new-background' } },
     async (page) => {
-      stalePage = page
-      stage = 'goto'
-      await page.goto(`${location.origin}/target`)
-      stage = 'background-state'
+      const [response] = await Promise.all([
+        page.waitForResponse((reply) => reply.url().endsWith('/data?page=2'), { timeout: 10_000 }),
+        page.goto(backgroundAddress, { waitUntil: 'domcontentloaded' }),
+      ])
       const tabs = await tabState()
-      const background = tabs.find((tab) => tab.url === `${location.origin}/target`)
-      check(background?.muted && !background.active, 'The debugger target became active or audible')
+      const target = tabs.find((tab) => tab.url === backgroundAddress)
+      check(target?.muted && !target.active, 'The debugger target became active or audible')
       check(
         tabs.find((tab) => tab.active)?.id === selected,
         'Debugger attach altered the active tab'
       )
+      check(
+        await page.$eval('#account', (node) => node.textContent === 'fixture-account'),
+        'Background target lost login state'
+      )
+      check((await response.json()).entries.length === 2, 'Background response body was lost')
+    }
+  )
+  check(
+    (await tabState()).find((tab) => tab.active)?.id === selected,
+    'Debugger cleanup altered the active tab'
+  )
+  check(
+    (await BrowserAccess.tabs(binding.provider)).length === baseline.length,
+    'Owned background tab was not closed'
+  )
+  let stalePage: { evaluate: (value: string) => Promise<unknown> } | undefined
+  const extracted = await BrowserAccess.withPage(
+    { provider: binding.provider, target: { kind: 'new' } },
+    async (page) => {
+      stalePage = page
+      stage = 'goto'
+      await page.goto(`${location.origin}/target`)
       stage = 'wait-selector'
       await page.waitForSelector('#more')
       stage = 'read-account'
@@ -80,10 +103,6 @@ async function main() {
         entries: await page.$$eval('li', (nodes) => nodes.map((node) => node.textContent)),
       }
     }
-  )
-  check(
-    (await tabState()).find((tab) => tab.active)?.id === selected,
-    'Debugger cleanup altered the active tab'
   )
   check(
     extracted.entries.join(',') === 'one,two,three,four',

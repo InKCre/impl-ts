@@ -83,7 +83,7 @@ async function handle(request, response) {
   if (url.pathname === '/target') {
     response.setHeader('Content-Type', 'text/html')
     return response.end(
-      `<p id="account">${request.headers.cookie?.includes('fixture-login=1') ? 'fixture-account' : 'not-logged-in'}</p><ul><li>one</li><li>two</li></ul><button id="more">Load more</button><script>document.querySelector('#more').onclick=async()=>{const data=await fetch('/data?page=2').then(r=>r.json());for(const text of data.entries){const li=document.createElement('li');li.textContent=text;document.querySelector('ul').append(li)}};</script>`
+      `<p id="account">${request.headers.cookie?.includes('fixture-login=1') ? 'fixture-account' : 'not-logged-in'}</p><ul><li>one</li><li>two</li></ul><button id="more">Load more</button><script>const load=async()=>{const data=await fetch('/data?page=2').then(r=>r.json());for(const text of data.entries){const li=document.createElement('li');li.textContent=text;document.querySelector('ul').append(li)}};document.querySelector('#more').onclick=load;${url.searchParams.has('load') ? 'void load();' : ''}</script>`
     )
   }
   if (url.pathname === '/data') {
