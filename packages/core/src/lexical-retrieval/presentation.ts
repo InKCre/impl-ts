@@ -1,10 +1,4 @@
-import {
-  type Block,
-  Resolver,
-  ResolverCache,
-  UnknownResolverError,
-  type RecallTarget,
-} from '../info-base'
+import { type Block, Resolver, UnknownResolverError, type RecallTarget } from '../info-base'
 import type {
   CompactLexicalRecallResult,
   LexicalRecallMatch,
@@ -51,12 +45,17 @@ async function openTarget(
   targets?: readonly Block[],
   localTargets?: readonly Block[]
 ) {
+  // A search result may be a different revision of a block still on screen.
+  let resolver: Resolver | undefined
   try {
-    const resolver = await ResolverCache.getResolver(block)
+    const Reader = Resolver.getClass(block.resolver)
+    resolver = new Reader(block)
     return await resolver.getRecallTarget(match, targets, localTargets)
   } catch (error) {
     if (error instanceof UnknownResolverError) return null
     throw error
+  } finally {
+    await resolver?.dispose()
   }
 }
 

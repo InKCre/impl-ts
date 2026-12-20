@@ -23,6 +23,7 @@ import {
   PeerOutcomeUnknown,
   presentRecallGroups,
   Resolver,
+  ResolverCache,
   TextResolver,
   DBAPIClient,
   PostgreSQLBinaryStorage,
@@ -187,21 +188,23 @@ void test('stored file wrappers preserve legacy and malformed content at the sto
   )
 })
 
-void test('optional recall APIs preserve an ordinary resolver and its original match', async () => {
+void test('recall keeps the original match and leaves mounted previews alone', async (t) => {
   TextResolver.previewRenderer = { render: () => null }
   TextResolver.solvedContentRenderer = { render: () => null }
   Resolver.register(TextResolver.type, TextResolver)
-  const block = Block.parse({
-    id: 1,
-    resolver: TextResolver.type,
-    content: 'article',
-    storage: null,
-    updated_at: '2026-10-21T00:00:00Z',
-  })
+  const article = { id: 1, resolver: TextResolver.type, content: 'article', storage: null }
+  const block = Block.parse({ ...article, updated_at: '2026-10-21T00:00:00Z' })
   const match = { block, label: 'Article', excerpt: 'article', evidence: 'text_substring', rank: 1 }
-  const resolver = new TextResolver(block)
-  assert.equal(await resolver.getRecallTarget(match), null)
+  const preview = await ResolverCache.getResolver(
+    Block.parse({ ...article, updated_at: new Date(0) })
+  )
+  t.after(() => ResolverCache.invalidate(block.id))
+  const dispose = t.mock.method(TextResolver.prototype, 'dispose')
+  assert.equal(await preview.getRecallTarget(match), null)
   const [group] = await presentLexicalMatches([match])
+  assert.equal(dispose.mock.callCount(), 1)
+  assert.equal(dispose.mock.calls[0].this.block, block)
+  assert.equal(await ResolverCache.getResolver(preview.block), preview)
   assert.equal(group.block, block)
   assert.equal(group.readable, false)
   assert.equal(group.matches[0], match)
