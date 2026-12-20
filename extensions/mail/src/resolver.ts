@@ -42,6 +42,7 @@ import {
   ContainsRelationSchema,
   EmbeddedReferenceRelationSchema,
   ParticipantRelationSchema,
+  mailingListName,
   parseJson,
   type CanonicalEmailAddress,
   type CanonicalMailFlag,
@@ -108,7 +109,7 @@ async function loadPublications(targets: readonly Block[]) {
   for (const block of publishers) {
     if (block.resolver !== MailingListResolver.type) continue
     const list = CanonicalMailingListSchema.parse(parseJson(block.content))
-    names.set(block.id, list.name || list.list_id)
+    if (list.as_newsletter) names.set(block.id, mailingListName(list))
   }
   const result = new Map<number, Set<string>>()
   for (const { from_, to_ } of rows) {
@@ -405,7 +406,7 @@ export class MailingListResolver extends Resolver<string, SolvedMailingList> {
 
   async getText(options: ProjectionOptions = {}): Promise<string> {
     const root = CanonicalMailingListSchema.parse(parseJson(await this.getRawContent(options)))
-    return [root.name, root.list_id].filter(Boolean).join('\n')
+    return [...new Set([root.display_name, root.name, root.list_id].filter(Boolean))].join('\n')
   }
 }
 

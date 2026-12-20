@@ -12,8 +12,14 @@ export type CanonicalEmail = z.infer<typeof CanonicalEmailSchema>
 export const CanonicalMailingListSchema = z.strictObject({
   list_id: z.string(),
   name: z.string().nullable().default(null),
+  display_name: z.string().nullable().default(null),
+  as_newsletter: z.boolean().default(true),
 })
 export type CanonicalMailingList = z.infer<typeof CanonicalMailingListSchema>
+
+export function mailingListName(list: CanonicalMailingList): string {
+  return list.display_name || list.name || list.list_id
+}
 
 export const CanonicalMailboxSchema = z.strictObject({
   name: z.string(),
