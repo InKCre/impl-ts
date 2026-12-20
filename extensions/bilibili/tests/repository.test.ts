@@ -232,6 +232,21 @@ void test('retry links the saved subtitle after an interrupted edge write', asyn
       .map((row) => [row.from_, row.to_]),
     [[video?.id, captions[0]?.id]]
   )
+  await new BilibiliRepository().reconcilePage(value, graph, next(value), [original])
+  const subtitleWrites = () =>
+    database.events.filter(
+      (entry) =>
+        entry.table === 'blocks' &&
+        entry.action !== 'read' &&
+        String(entry.values.content).startsWith(identity)
+    )
+  assert.equal(subtitleWrites().length, 1)
+  const revised = { ...original, content: identity + '\n\n[00:00:01.000] 订正句' }
+  await new BilibiliRepository().reconcilePage(value, graph, next(value), [revised])
+  assert.equal(subtitleWrites().length, 2)
+  assert.equal(captions[0]?.content, revised.content)
+  assert.equal(database.rows.blocks.filter((row) => row.resolver === 'core.text.v1').length, 1)
+  assert.equal(database.rows.relations.filter((row) => row.content === 'subtitle').length, 1)
 })
 
 void test('ordinary pretty-printed JSON from another Peer is reused and repeat collection preserves IDs and user relations', async (context) => {

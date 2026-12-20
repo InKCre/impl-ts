@@ -6,6 +6,14 @@ function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message)
 }
 
+async function tabState(): Promise<{ id: number; url: string; active: boolean; muted: boolean }[]> {
+  const response = await fetch('/fixture-command', {
+    method: 'POST',
+    body: JSON.stringify({ type: 'fixture-tab-state' }),
+  })
+  return (await response.json()).value
+}
+
 async function main() {
   if (location.pathname === '/unpaired' || location.pathname === '/paired') {
     const found = await BrowserAccess.discover()
@@ -31,13 +39,26 @@ async function main() {
   BrowserAccess.bind(binding)
   check(BrowserAccess.hasBinding(binding.provider), 'Explicit binding was not persisted')
   const baseline = await BrowserAccess.tabs(binding.provider)
+  const selected = (await tabState()).find((tab) => tab.active)?.id
+  check(
+    selected !== undefined,
+    'Native fixture had no active tab before opening the background tab'
+  )
   let stalePage: { evaluate: (value: string) => Promise<unknown> } | undefined
   const extracted = await BrowserAccess.withPage(
-    { provider: binding.provider, target: { kind: 'new' } },
+    { provider: binding.provider, target: { kind: 'new-background' } },
     async (page) => {
       stalePage = page
       stage = 'goto'
       await page.goto(`${location.origin}/target`)
+      stage = 'background-state'
+      const tabs = await tabState()
+      const background = tabs.find((tab) => tab.url === `${location.origin}/target`)
+      check(background?.muted && !background.active, 'The debugger target became active or audible')
+      check(
+        tabs.find((tab) => tab.active)?.id === selected,
+        'Debugger attach altered the active tab'
+      )
       stage = 'wait-selector'
       await page.waitForSelector('#more')
       stage = 'read-account'
@@ -59,6 +80,10 @@ async function main() {
         entries: await page.$$eval('li', (nodes) => nodes.map((node) => node.textContent)),
       }
     }
+  )
+  check(
+    (await tabState()).find((tab) => tab.active)?.id === selected,
+    'Debugger cleanup altered the active tab'
   )
   check(
     extracted.entries.join(',') === 'one,two,three,four',
@@ -224,6 +249,7 @@ async function main() {
         'page-navigation',
         'dynamic-batch',
         'network-json',
+        'background-tab-inactive-and-muted',
         'new-tab-cleanup',
         'borrowed-tab-preserved',
         'borrowed-tab-exclusion',

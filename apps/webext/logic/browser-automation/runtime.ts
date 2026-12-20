@@ -234,8 +234,15 @@ async function dispatch(
           : await browser.tabs.create({ url: 'about:blank', active: target.kind === 'new' })
       if (!tab || tab.id === undefined) throw new Error('无法取得浏览器标签页。')
       occupiedTabs.add(tab.id)
-      if (target.kind === 'new-background') await browser.tabs.update(tab.id, { muted: true })
+      if (target.kind === 'new-background') {
+        if (tab.active) throw new Error('浏览器未能创建未激活的后台标签页。')
+        const muted = await browser.tabs.update(tab.id, { muted: true })
+        if (!muted?.mutedInfo?.muted || muted.active)
+          throw new Error('无法保持自动化标签页在后台静音。')
+      }
       transport = await ExtensionTransport.connectTab(tab.id)
+      if (target.kind === 'new-background' && (await browser.tabs.get(tab.id)).active)
+        throw new Error('浏览器调试连接激活了后台标签页。')
       const session: Session = {
         id: parameters.session,
         provider: binding.provider,
@@ -267,8 +274,11 @@ async function dispatch(
     } catch (error) {
       if (tab?.id !== undefined) {
         occupiedTabs.delete(tab.id)
-        await transport?.close()
-        if (created) await browser.tabs.remove(tab.id).catch(() => undefined)
+        try {
+          await transport?.close()
+        } finally {
+          if (created) await browser.tabs.remove(tab.id).catch(() => undefined)
+        }
       } else if (parameters.target.kind === 'existing')
         occupiedTabs.delete(parameters.target.tab.tabId)
       throw error

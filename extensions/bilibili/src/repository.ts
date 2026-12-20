@@ -166,15 +166,16 @@ export class BilibiliRepository {
   private async saveSubtitle(video: number, original: SubtitleOriginal) {
     const existing = await Block.dbApi
       .from()
-      .select('id')
+      .select('id,content')
       .eq('resolver', 'core.text.v1')
       .is('storage', null)
       .like('content', original.identity + '\n%')
       .order('id', { ascending: true })
       .limit(1)
       .throwOnError()
+    const previous = existing.data?.[0]
     const block =
-      existing.data?.[0] ??
+      previous ??
       (
         await Block.dbApi
           .insert({ resolver: 'core.text.v1', storage: null, content: original.content })
@@ -182,6 +183,13 @@ export class BilibiliRepository {
           .single()
           .throwOnError()
       ).data
+    if (previous && previous.content !== original.content)
+      await Block.dbApi
+        .update({ content: original.content })
+        .eq('id', previous.id)
+        .select('id')
+        .single()
+        .throwOnError()
     await this.link(video, block.id, 'subtitle')
   }
 

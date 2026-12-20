@@ -156,7 +156,31 @@ if(!result?.ok)throw new Error(result?.error??'Background did not initialize');
 const second=await chrome.runtime.sendMessage({type:'browser-automation-grant',origin,provider:secondProvider});if(!second?.ok)throw new Error(second?.error??'Second provider grant failed');
 await chrome.tabs.create({url:origin+'/borrowed',active:false});
 await chrome.tabs.create({url:origin+'/app',active:false});
-for(let i=0;i<1200;i++){const command=await fetch(origin+'/fixture-next').then(r=>r.json());if(command){const reply=command.message.type==='fixture-open-probe'?{ok:true,value:await chrome.tabs.create({url:command.message.url,active:false})}:command.message.type==='fixture-close-probe'?{ok:true,value:await chrome.tabs.remove(command.message.tabId)}:await chrome.runtime.sendMessage(command.message);await fetch(origin+'/fixture-reply',{method:'POST',body:JSON.stringify({id:command.id,reply})})}if((await fetch(origin+'/state').then(r=>r.json())).complete){const targets=await chrome.debugger.getTargets();await fetch(origin+'/native-report',{method:'POST',body:JSON.stringify({attached:targets.filter(t=>t.attached).map(t=>({id:t.id,tabId:t.tabId,url:t.url}))})});return}await new Promise(r=>setTimeout(r,100))}
+for(let i=0;i<1200;i++){
+  const command=await fetch(origin+'/fixture-next').then(r=>r.json());
+  if(command){
+    const message=command.message;
+    let reply;
+    if(message.type==='fixture-open-probe'){
+      reply={ok:true,value:await chrome.tabs.create({url:message.url,active:false})};
+    }else if(message.type==='fixture-close-probe'){
+      reply={ok:true,value:await chrome.tabs.remove(message.tabId)};
+    }else if(message.type==='fixture-tab-state'){
+      const tabs=await chrome.tabs.query({currentWindow:true});
+      reply={ok:true,value:tabs.map(tab=>({id:tab.id,url:tab.url,active:tab.active,muted:tab.mutedInfo?.muted===true}))};
+    }else{
+      reply=await chrome.runtime.sendMessage(message);
+    }
+    await fetch(origin+'/fixture-reply',{method:'POST',body:JSON.stringify({id:command.id,reply})});
+  }
+  if((await fetch(origin+'/state').then(r=>r.json())).complete){
+    const targets=await chrome.debugger.getTargets();
+    const attached=targets.filter(t=>t.attached).map(t=>({id:t.id,tabId:t.tabId,url:t.url}));
+    await fetch(origin+'/native-report',{method:'POST',body:JSON.stringify({attached})});
+    return;
+  }
+  await new Promise(r=>setTimeout(r,100));
+}
 throw new Error('Web fixture timed out');
 })().catch(async error=>{await fetch(${JSON.stringify(appOrigin)}+'/report',{method:'POST',body:JSON.stringify({ok:false,error:error.stack})});await fetch(${JSON.stringify(appOrigin)}+'/native-report',{method:'POST',body:'{}'})});
 `
