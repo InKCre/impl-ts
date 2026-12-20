@@ -31,6 +31,12 @@ export const ProgressSchema = z.strictObject({
 })
 export type Cursor = z.infer<typeof CursorSchema>
 export type Progress = z.infer<typeof ProgressSchema>
+export const SubtitleProgressSchema = z.strictObject({
+  started_at: z.iso.datetime(),
+  tracks: z.number().int().nonnegative(),
+  failures: z.number().int().nonnegative(),
+})
+export type SubtitleProgress = z.infer<typeof SubtitleProgressSchema>
 
 export function emptyCursor(): Cursor {
   return {

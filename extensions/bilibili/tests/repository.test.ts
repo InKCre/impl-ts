@@ -40,6 +40,11 @@ class Query {
     this.filters.push((row) => values.includes(row[key]))
     return this
   }
+  like(key: string, value: string) {
+    assert.ok(value.endsWith('%'))
+    this.filters.push((row) => String(row[key]).startsWith(value.slice(0, -1)))
+    return this
+  }
   filter(key: string, operator: string, pattern: string) {
     assert.equal(operator, 'match')
     const regexp = new RegExp(pattern.replaceAll('[[:space:]]', '\\s'))
@@ -198,6 +203,51 @@ function savedGraph(database: Database, value: Source, legacy = false) {
   assert.equal(anchor.resolver, 'core.source.v1')
   assert.equal(JSON.parse(String(anchor.content)).id, value.id)
 }
+
+void test('retry links the saved subtitle after an interrupted edge write', async (context) => {
+  const database = new Database()
+  attach(context, database)
+  const value = source()
+  database.rows.sources.push({ id: value.id, block: value.block, state: value.state })
+  const identity = 'B 站视频字幕\nhttps://www.bilibili.com/video/BV1234567890/?p=1\n字幕语言 ai-zh'
+  const original = { aid: '11', identity, content: identity + '\n\n[00:00:01.000] 测试句' }
+  const graph = favoriteGraph(account, page())
+  database.failBefore = (query) =>
+    query.table === 'relations' && query.values.content === 'subtitle'
+  await assert.rejects(
+    new BilibiliRepository().reconcilePage(value, graph, next(value), [original])
+  )
+  assert.equal(value.state.bilibili, undefined)
+  database.failBefore = null
+  await new BilibiliRepository().reconcilePage(value, graph, next(value), [original])
+  const captions = database.rows.blocks.filter((row) => row.resolver === 'core.text.v1')
+  assert.equal(captions.length, 1)
+  assert.equal(captions[0]?.content, original.content)
+  const video = database.rows.blocks.find(
+    (row) => row.resolver === resolverTypes.video && JSON.parse(String(row.content)).aid === '11'
+  )
+  assert.deepEqual(
+    database.rows.relations
+      .filter((row) => row.content === 'subtitle')
+      .map((row) => [row.from_, row.to_]),
+    [[video?.id, captions[0]?.id]]
+  )
+  await new BilibiliRepository().reconcilePage(value, graph, next(value), [original])
+  const subtitleWrites = () =>
+    database.events.filter(
+      (entry) =>
+        entry.table === 'blocks' &&
+        entry.action !== 'read' &&
+        String(entry.values.content).startsWith(identity)
+    )
+  assert.equal(subtitleWrites().length, 1)
+  const revised = { ...original, content: identity + '\n\n[00:00:01.000] 订正句' }
+  await new BilibiliRepository().reconcilePage(value, graph, next(value), [revised])
+  assert.equal(subtitleWrites().length, 2)
+  assert.equal(captions[0]?.content, revised.content)
+  assert.equal(database.rows.blocks.filter((row) => row.resolver === 'core.text.v1').length, 1)
+  assert.equal(database.rows.relations.filter((row) => row.content === 'subtitle').length, 1)
+})
 
 void test('ordinary pretty-printed JSON from another Peer is reused and repeat collection preserves IDs and user relations', async (context) => {
   const database = new Database()

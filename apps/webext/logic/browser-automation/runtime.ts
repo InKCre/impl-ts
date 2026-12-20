@@ -5,7 +5,7 @@ import {
   BROWSER_AUTOMATION_PORT,
   BROWSER_AUTOMATION_PROTOCOL,
   BrowserBridgeRequestSchema,
-  BrowserTabRefSchema,
+  BrowserTargetSchema,
   type BrowserBridgeRequest,
   type BrowserProviderBinding,
   type BrowserTabRef,
@@ -196,16 +196,14 @@ async function dispatch(
     const parameters = z
       .object({
         session: z.uuid(),
-        target: z.discriminatedUnion('kind', [
-          z.object({ kind: z.literal('new') }),
-          z.object({ kind: z.literal('existing'), tab: BrowserTabRefSchema }),
-        ]),
+        target: BrowserTargetSchema,
       })
       .parse(request.parameters)
     if (sessions.has(parameters.session)) throw new Error('浏览器会话身份已被使用。')
-    const created = parameters.target.kind === 'new'
-    if (parameters.target.kind === 'existing') {
-      const ref = parameters.target.tab
+    const target = parameters.target
+    const created = target.kind !== 'existing'
+    if (target.kind === 'existing') {
+      const ref = target.tab
       if (
         ref.provider !== binding.provider ||
         ref.instance !== binding.instance ||
@@ -230,15 +228,21 @@ async function dispatch(
     let tab: Browser.tabs.Tab | undefined
     let transport: ExtensionTransport | undefined
     try {
-      tab = created
-        ? await browser.tabs.create({ url: 'about:blank', active: true })
-        : await browser.tabs.update(
-            parameters.target.kind === 'existing' ? parameters.target.tab.tabId : -1,
-            { active: true }
-          )
+      tab =
+        target.kind === 'existing'
+          ? await browser.tabs.update(target.tab.tabId, { active: true })
+          : await browser.tabs.create({ url: 'about:blank', active: target.kind === 'new' })
       if (!tab || tab.id === undefined) throw new Error('无法取得浏览器标签页。')
       occupiedTabs.add(tab.id)
+      if (target.kind === 'new-background') {
+        if (tab.active) throw new Error('浏览器未能创建未激活的后台标签页。')
+        const muted = await browser.tabs.update(tab.id, { muted: true })
+        if (!muted?.mutedInfo?.muted || muted.active)
+          throw new Error('无法保持自动化标签页在后台静音。')
+      }
       transport = await ExtensionTransport.connectTab(tab.id)
+      if (target.kind === 'new-background' && (await browser.tabs.get(tab.id)).active)
+        throw new Error('浏览器调试连接激活了后台标签页。')
       const session: Session = {
         id: parameters.session,
         provider: binding.provider,
@@ -270,8 +274,11 @@ async function dispatch(
     } catch (error) {
       if (tab?.id !== undefined) {
         occupiedTabs.delete(tab.id)
-        await transport?.close()
-        if (created) await browser.tabs.remove(tab.id).catch(() => undefined)
+        try {
+          await transport?.close()
+        } finally {
+          if (created) await browser.tabs.remove(tab.id).catch(() => undefined)
+        }
       } else if (parameters.target.kind === 'existing')
         occupiedTabs.delete(parameters.target.tab.tabId)
       throw error
