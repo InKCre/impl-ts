@@ -17,6 +17,7 @@
     "@inkcre/ui-web": "2.7.0",
     "@module-federation/runtime": "^0.21.4",
     "@supabase/postgrest-js": "^2.118.0",
+    "@tanstack/vue-query": "^5.108.9",
     "@types/d3-force": "^3.0.10",
     "@vue-flow/core": "^1.48.1",
     "@vueuse/core": "^14.4.0",

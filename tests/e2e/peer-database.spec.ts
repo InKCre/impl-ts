@@ -2253,7 +2253,7 @@ test('Job preserves readable errors and logs and distinguishes failed and missin
       }),
     })
     expect(failedJob.status).toBe(204)
-    await page.reload()
+    // The running job must observe its own transition to a terminal state.
     const errorDetails = page.getByLabel('Error details', { exact: true })
     const state = page.getByLabel('State', { exact: true })
     await expect(errorDetails).toHaveJSProperty('textContent', failureDetails)
@@ -2442,6 +2442,45 @@ test('Source creation survives a late list response and refresh updates collecti
   }
 })
 
+test('Running a schedule supersedes a pending task history read', async ({ page }) => {
+  const { headers, type, cleanup } = await createSourceType()
+  const snapshot = await holdSnapshot(page, /\/jobs\?.*parameters=cs\./)
+  let source: number | undefined
+  try {
+    const created = await fetch(`${postgrestUrl}sources`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'return=representation' },
+      body: JSON.stringify({ type, nickname: type, config: {} }),
+    })
+    expect(created.status).toBe(201)
+    source = (await created.json())[0].id
+    await page.goto(`/sources/${source}`)
+    await snapshot.captured
+    await page.getByRole('tab', { name: 'Schedules' }).click()
+    await page.getByRole('button', { name: 'Add schedule' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Add schedule' }).click()
+    await page.getByRole('button', { name: 'Collect now' }).click()
+    await page.getByRole('tab', { name: 'Jobs' }).click()
+    const jobs = page.locator('.source-view__job-link')
+    await expect(jobs).toHaveCount(1)
+    snapshot.release()
+    await page.getByRole('tab', { name: 'Schedules' }).click()
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(page.getByText('No scheduled collection.')).toBeVisible()
+    await page.getByRole('tab', { name: 'Jobs' }).click()
+    await expect(jobs).toHaveCount(1)
+  } finally {
+    snapshot.release()
+    if (source !== undefined) {
+      const filter = `cs.${encodeURIComponent(JSON.stringify({ source }))}`
+      await fetch(`${postgrestUrl}crons?job_parameters=${filter}`, { method: 'DELETE', headers })
+      await fetch(`${postgrestUrl}jobs?parameters=${filter}`, { method: 'DELETE', headers })
+    }
+    await cleanup()
+  }
+})
+
 test('Source titles and edited configuration survive navigation and refresh', async ({ page }) => {
   const { headers, type, cleanup } = await createSourceType()
   const initialName = 'Title history source'
@@ -2544,6 +2583,15 @@ test('Source titles and edited configuration survive navigation and refresh', as
     page.once('dialog', (dialog) => dialog.accept())
     await page.getByRole('link', { name: 'Back to Sources', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/sources#source-${sourceId}$`))
+
+    await page.getByRole('link', { name: otherName }).click()
+    await page.getByRole('tab', { name: 'Config' }).click()
+    await nickname.fill('Discard this draft on deletion')
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect(page).toHaveURL(/\/sources$/)
+    await expect(page.getByRole('link', { name: initialName })).toBeVisible()
+    await expect(page.getByRole('link', { name: otherName })).toHaveCount(0)
   } finally {
     releaseJobs?.()
     await cleanup()

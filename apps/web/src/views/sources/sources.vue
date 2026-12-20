@@ -1,39 +1,42 @@
 <script setup lang="ts">
-import { nextTick } from 'vue'
+import { nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink, useRoute } from 'vue-router'
-import { useAsyncState } from '@vueuse/core'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import SourceCard from '@/components/source/sourceCard/sourceCard.vue'
 import CreateSource from '@/components/source/createSource/createSource.vue'
 import { InkSkeleton, InkButton, InkPlaceholder } from '@inkcre/ui-web'
-import { Source } from '@inkcre/core'
+import { sourceLists, sourcesQuery } from '@/queries/sources'
 import { hasConnectedConfig as connected } from '@/core'
 
 const { t } = useI18n()
 const route = useRoute()
+const client = useQueryClient()
 const {
-  state: sources,
-  execute: refetchSources,
-  isLoading,
+  data: sources,
+  isFetching: isLoading,
   error,
-} = useAsyncState(() => Source.getAll(), [], {
-  resetOnExecute: false,
-  immediate: connected.value,
-  onError: () => undefined,
-  onSuccess: () => {
-    void nextTick(() => {
-      if (!/^#source-\d+$/.test(route.hash)) return
-      const row = document.getElementById(route.hash.slice(1))
-      row?.scrollIntoView({ block: 'nearest' })
-      row?.querySelector<HTMLAnchorElement>('a')?.focus({ preventScroll: true })
-    })
+} = useQuery({ ...sourcesQuery, enabled: connected })
+async function refresh() {
+  const lists = { queryKey: sourceLists }
+  await client.cancelQueries(lists)
+  await client.invalidateQueries(lists)
+}
+
+watch(
+  sources,
+  () => {
+    if (!/^#source-\d+$/.test(route.hash)) return
+    const row = document.getElementById(route.hash.slice(1))
+    row?.scrollIntoView({ block: 'nearest' })
+    row?.querySelector<HTMLAnchorElement>('a')?.focus({ preventScroll: true })
   },
-})
-async function onCreateSource(source: Source) {
-  sources.value = [source, ...sources.value.filter(({ id }) => id !== source.id)]
-  if (isLoading.value) void refetchSources()
+  { flush: 'post' }
+)
+
+async function onCreateSource(id: number) {
   await nextTick()
-  document.getElementById(`source-${source.id}`)?.scrollIntoView({ block: 'nearest' })
+  document.getElementById(`source-${id}`)?.scrollIntoView({ block: 'nearest' })
 }
 </script>
 
@@ -41,12 +44,7 @@ async function onCreateSource(source: Source) {
   <main class="sources-view" :aria-label="t('sidePanel.sources')">
     <header v-if="connected" class="sources-view__header">
       <CreateSource @create="onCreateSource" />
-      <InkButton
-        :text="t('common.refresh')"
-        size="sm"
-        :is-loading="isLoading"
-        @click="refetchSources()"
-      />
+      <InkButton :text="t('common.refresh')" size="sm" :is-loading="isLoading" @click="refresh()" />
     </header>
     <InkPlaceholder v-if="!connected" :title="t('extension.connectDeployment')"
       ><template #actions
@@ -54,7 +52,7 @@ async function onCreateSource(source: Source) {
       ></InkPlaceholder
     >
     <div
-      v-else-if="isLoading && !sources.length"
+      v-else-if="isLoading && !sources?.length"
       class="sources-view__skeletons"
       role="status"
       :aria-label="t('common.loading')"
@@ -65,9 +63,9 @@ async function onCreateSource(source: Source) {
     </div>
     <div v-else-if="error" class="sources-view__feedback">
       <p role="alert" class="text-feedback-error">{{ t('source.listFailed') }}</p>
-      <InkButton :text="t('source.retry')" theme="subtle" @click="refetchSources()" />
+      <InkButton :text="t('source.retry')" theme="subtle" @click="refresh()" />
     </div>
-    <p v-else-if="!sources.length && !isLoading">{{ t('source.empty') }}</p>
+    <p v-else-if="!sources?.length && !isLoading">{{ t('source.empty') }}</p>
     <div class="sources-view__list">
       <SourceCard
         v-for="source in sources"

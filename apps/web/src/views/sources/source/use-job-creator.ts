@@ -1,29 +1,41 @@
 import { computed, reactive, ref, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CronForm, JobManager, type Cron, type Job } from '@inkcre/core'
+import { useMutation, useQueryClient } from '@tanstack/vue-query'
+import { CronForm, SOURCE_COLLECT_JOB_TYPE } from '@inkcre/core'
+import { type Collection, sourceCrons, useStartCollection } from '../../../queries/sources.ts'
 
 type Draft =
-  | {
-      kind: 'job'
-      intent: 'ordinary' | 'backfill'
-      config: string
-      validated?: string
-    }
+  | ({ kind: 'job'; validated?: string } & Collection)
   | { kind: 'schedule'; schedule: string }
 
 const defaultSchedule = '0 * * * *'
 
-export function useJobCreator(options: {
-  sourceId: number
-  jobs: Ref<Job[]>
-  crons: Ref<Cron[]>
-  blocked: Ref<boolean>
-  onCreated: (job: Job) => unknown
-}) {
+export function useJobCreator(
+  source: number,
+  blocked: Ref<boolean>,
+  onCreated: (id: number) => void
+) {
   const { t } = useI18n()
+  const client = useQueryClient()
   const draft = ref<Draft | null>(null)
-  const error = ref('')
-  const saving = ref(false)
+  const job = useStartCollection(source)
+  const schedule = useMutation({
+    mutationFn: (schedule: string) =>
+      CronForm.parse({
+        schedule,
+        job_type: SOURCE_COLLECT_JOB_TYPE,
+        job_parameters: { source },
+      }).create(),
+    onSuccess: () => {
+      void client.invalidateQueries(sourceCrons(source))
+    },
+  })
+  const saving = computed(() => job.isPending.value || schedule.isPending.value)
+  const error = computed(() => {
+    if (job.isError.value) return t('source.runFailed')
+    if (schedule.isError.value) return t('source.scheduleFailed')
+    return ''
+  })
   const dirty = computed(() => {
     const form = draft.value
     if (!form) return false
@@ -31,12 +43,13 @@ export function useJobCreator(options: {
   })
   const canSubmit = computed(() => {
     const form = draft.value
-    if (!form || options.blocked.value || saving.value) return false
+    if (!form || blocked.value || saving.value) return false
     return form.kind === 'schedule' || form.validated === form.config
   })
 
   function open(kind: Draft['kind']) {
-    error.value = ''
+    job.reset()
+    schedule.reset()
     draft.value =
       kind === 'job'
         ? { kind, intent: 'ordinary', config: '{}' }
@@ -48,38 +61,23 @@ export function useJobCreator(options: {
     draft.value = null
   }
 
-  async function submit(): Promise<void> {
+  function submit() {
     const form = draft.value
     if (!form || !canSubmit.value) return
-    saving.value = true
-    error.value = ''
-    const source = options.sourceId
-    let job: Job | undefined
-    try {
-      if (form.kind === 'job') {
-        job = await JobManager.create(
-          form.intent === 'ordinary' ? 'core.source.collect.v1' : 'core.source.backfill.v1',
-          { source, config: JSON.parse(form.config) }
-        )
-        options.jobs.value = [job, ...options.jobs.value]
-      } else {
-        const cron = await new CronForm({
-          schedule: form.schedule,
-          enabled: true,
-          job_type: 'core.source.collect.v1',
-          job_parameters: { source },
-          job_timeout_seconds: null,
-        }).create()
-        options.crons.value = [...options.crons.value, cron]
-      }
-      draft.value = null
-    } catch {
-      error.value = t(form.kind === 'job' ? 'source.runFailed' : 'source.scheduleFailed')
-      return
-    } finally {
-      saving.value = false
+    if (form.kind === 'job') {
+      job.mutate(form, {
+        onSuccess: (created) => {
+          draft.value = null
+          onCreated(created.id)
+        },
+      })
+    } else {
+      schedule.mutate(form.schedule, {
+        onSuccess: () => {
+          draft.value = null
+        },
+      })
     }
-    if (job) await options.onCreated(job)
   }
 
   return reactive({ draft, error, saving, dirty, canSubmit, open, close, submit })

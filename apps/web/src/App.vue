@@ -10,6 +10,7 @@ import RecallSearch from './components/recall/RecallSearch.vue'
 import { openRecallSearch } from './components/recall/recall-search'
 import ToastHost from './components/toast/ToastHost.vue'
 import { useI18n } from 'vue-i18n'
+import { useQueryClient } from '@tanstack/vue-query'
 import { configStore } from '@inkcre/core'
 import {
   currentWebPeer,
@@ -31,6 +32,7 @@ const connectionNoticeKey = computed(() => {
   return 'startup.peerConnecting'
 })
 const reload = () => window.location.reload()
+const queries = useQueryClient()
 const connectionGeneration = ref(0)
 watch(
   () => [
@@ -39,6 +41,7 @@ watch(
     configStore.metaConfig.INKCRE_PEER_ID,
   ],
   () => {
+    queries.clear()
     connectionGeneration.value += 1
   }
 )
@@ -190,7 +193,10 @@ const connectionNoticeVisible = computed(
       </button>
     </div>
     <div class="app-content">
-      <router-view v-if="startupState === 'ready'" />
+      <router-view
+        v-if="startupState === 'ready'"
+        :key="route.name === 'Settings' ? 'settings' : connectionGeneration"
+      />
       <main v-else class="app-startup">
         <InkLoading v-if="startupState === 'loading'" :label="t('startup.loading')" />
         <p v-else role="alert">{{ t('startup.failed') }}</p>

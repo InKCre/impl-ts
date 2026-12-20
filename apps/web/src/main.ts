@@ -1,5 +1,6 @@
 import { computed, createApp } from 'vue'
 import { INK_I18N_KEY, type InkI18n } from '@inkcre/ui-web'
+import { VueQueryPlugin } from '@tanstack/vue-query'
 import App from './App.vue'
 import i18n from './locales'
 import router from './router'
@@ -19,6 +20,19 @@ app.provide<InkI18n>(INK_I18N_KEY, {
   locale: computed(() => i18n.global.locale.value),
 })
 app.use(store)
+app.use(VueQueryPlugin, {
+  queryClientConfig: {
+    defaultOptions: {
+      queries: {
+        networkMode: 'always',
+        retry: false,
+        refetchOnWindowFocus: false,
+        refetchOnReconnect: false,
+      },
+      mutations: { networkMode: 'always' },
+    },
+  },
+})
 app.use(router)
 setInfoBaseRouter(createInfoBaseRouterAdapter(router))
 
