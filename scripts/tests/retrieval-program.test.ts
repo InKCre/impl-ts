@@ -33,6 +33,14 @@ void test('script requests preserve source text and the session token', () => {
   )
 })
 
+void test('script request length follows the OpenAPI Unicode character bounds', () => {
+  const script = '猫'.repeat(32767) + '🐈'
+  assert.equal(RetrievalProgramRequestSchema.parse({ script }).script, script)
+  for (const invalid of ['', script + '🐈']) {
+    assert.equal(RetrievalProgramRequestSchema.safeParse({ script: invalid }).success, false)
+  }
+})
+
 void test('script result parses ranked hits, JSON values and structured diagnostics', () => {
   for (const result of [fixtures.ranked, fixtures.valueResult]) {
     assert.deepEqual(RetrievalProgramResultSchema.parse(result), result)

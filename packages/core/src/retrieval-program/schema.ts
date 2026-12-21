@@ -79,7 +79,10 @@ export const RetrievalItemSchema = z.strictObject({
 })
 
 export const RetrievalProgramRequestSchema = z.strictObject({
-  script: z.string(),
+  script: z
+    .string()
+    .min(1)
+    .refine((script) => Array.from(script).length <= 32768, 'Expected at most 32768 characters'),
   session: z.uuid().nullish(),
 })
 
