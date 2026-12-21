@@ -47,6 +47,13 @@ void test('script result parses ranked hits, JSON values and structured diagnost
     RetrievalProgramResultSchema.safeParse({ ...result, value: undefined }).success,
     false
   )
+  assert.equal(
+    RetrievalProgramResultSchema.safeParse({
+      ...result,
+      value: { ['__proto__']: undefined },
+    }).success,
+    false
+  )
 })
 
 void test('script diagnostics preserve all four error kinds and preflight positions', () => {

@@ -270,6 +270,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
   )
   assert.equal(oldPeer.block.id, group.block.id)
   assert.equal(oldPeer.readable, false)
+  assert.equal(oldPeer.matchesTotal, undefined)
   assert.deepEqual(oldPeer.matches, compactMatches)
 
   class Reader extends Resolver {
@@ -295,6 +296,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
           ...group,
           block: { ...group.block, resolver: Reader.type, content: 'Full reading target' },
           matches: compactMatches,
+          matches_total: 14,
         },
       ],
     }
@@ -303,6 +305,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
     )
     assert.equal(modernPeer.label, 'Full reading target')
     assert.equal(modernPeer.readable, true)
+    assert.equal(modernPeer.matchesTotal, 14)
     assert.deepEqual(modernPeer.matches, compactMatches)
   } finally {
     Resolver.unregister(Reader.type, Reader)

@@ -70,7 +70,8 @@
     "value": [
       ["block:21", "Matching note"],
       {
-        "answer": true
+        "answer": true,
+        "__proto__": "ordinary JSON key"
       }
     ],
     "session": "0fa32bc9-649c-4919-92a7-238ea1623d2d",
