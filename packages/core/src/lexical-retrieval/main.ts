@@ -40,6 +40,7 @@ export const LexicalRetrievalResultSchema = z.object({
 const LexicalTargetSchema = z.object({
   block: zinstance<Block>(Block),
   label: z.string(),
+  matches_total: z.number().int().nonnegative().optional(),
   matches: z.array(LexicalRetrievalMatchSchema).min(1),
 })
 

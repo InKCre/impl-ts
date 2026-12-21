@@ -7,8 +7,27 @@ import type { RecallLabels } from './retrieve-recall'
 const props = defineProps<{ reasons: RetrievalReason[]; labels: RecallLabels }>()
 const { t } = useI18n()
 
+const matchCounts = computed(() => [
+  ...new Set(
+    props.reasons.flatMap((reason) => {
+      if (
+        reason.kind !== 'feature' ||
+        reason.matches_total == null ||
+        reason.matches_shown == null
+      ) {
+        return []
+      }
+      return t('recall.reasons.matchCount', {
+        total: reason.matches_total,
+        shown: reason.matches_shown,
+      })
+    })
+  ),
+])
+
 const lines = computed(() =>
   props.reasons.map((reason) => {
+    if (reason.kind === 'script') return reason.summary
     if (reason.kind === 'seed') return t('recall.reasons.seed', { rank: reason.rank })
     if (reason.kind === 'feature') {
       if (reason.feature === 'semantic') return t('recall.reasons.semantic')
@@ -44,6 +63,7 @@ const lines = computed(() =>
 <template>
   <span v-if="lines.length" class="recall-reasons">
     <span v-for="(line, index) in lines" :key="index">{{ line }}</span>
+    <span v-for="count in matchCounts" :key="count">{{ count }}</span>
   </span>
 </template>
 

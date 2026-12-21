@@ -22,6 +22,7 @@ import {
   type LexicalRecallMatch,
   type RecallGroup,
   type RetrievalItem,
+  RetrievalProgramError,
   type RetrievalProgramResult,
 } from '@inkcre/core'
 
@@ -235,9 +236,6 @@ function refresh(): void {
     </header>
 
     <section class="info-base-list-view__results" aria-live="polite">
-      <p v-if="programResult?.status === 'limit_reached'" role="status">
-        {{ t('recall.limitReached') }}
-      </p>
       <div
         v-if="status === 'loading'"
         class="info-base-list-view__skeletons"
@@ -256,7 +254,11 @@ function refresh(): void {
         v-else-if="status === 'error'"
         state="error"
         :title="t(delegationUnavailable ? 'infoBase.list.unavailable' : 'infoBase.list.error')"
-        :description="error?.message"
+        :description="
+          error instanceof RetrievalProgramError && error.details.kind === 'limit'
+            ? t('recall.limitReached')
+            : error?.message
+        "
       >
         <template #actions>
           <InkButton :text="t('infoBase.list.retry')" theme="subtle" @click="refresh" />
@@ -267,7 +269,7 @@ function refresh(): void {
           status === 'success' &&
           matches.length === 0 &&
           semanticMatches.length === 0 &&
-          !programResult?.items.length
+          !programResult?.items?.length
         "
         :title="t('infoBase.list.empty', { query: routeQuery })"
         :description="
@@ -276,7 +278,7 @@ function refresh(): void {
             : undefined
         "
       />
-      <ol v-else-if="programResult?.items.length" class="info-base-list-view__matches">
+      <ol v-else-if="programResult?.items?.length" class="info-base-list-view__matches">
         <li v-for="item in programResult.items" :key="item.entity">
           <button
             type="button"
@@ -304,7 +306,16 @@ function refresh(): void {
             </span>
           </button>
           <details class="info-base-list-view__match-details">
-            <summary>{{ t('common.details') }}</summary>
+            <summary>
+              {{
+                match.matchesTotal == null
+                  ? t('common.details')
+                  : t('recall.reasons.matchCount', {
+                      total: match.matchesTotal,
+                      shown: match.matches.length,
+                    })
+              }}
+            </summary>
             <div v-for="evidence in match.matches" :key="evidence.block.id">
               <InkButton theme="subtle" size="sm" @click="inspect(evidence.block.id)">
                 #{{ evidence.block.id }} · {{ t(`infoBase.list.evidence.${evidence.evidence}`) }}

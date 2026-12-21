@@ -2,33 +2,23 @@ import {
   CapabilityDelegationUnavailable,
   LexicalRetrievalManager,
   RetrievalProgramManager,
-  createGraphRecallProgram,
   type CompactLexicalRecallResult,
   type RetrievalEntity,
   type RetrievalItem,
   type RetrievalProgramResult,
 } from '@inkcre/core'
+import { createGraphRecallScript } from './graph-recall-script'
 
 export type RecallSearchResult = CompactLexicalRecallResult | RetrievalProgramResult
 export type RecallLabels = ReadonlyMap<RetrievalEntity, string>
 
 export async function retrieveGraphRecall(query: string): Promise<RecallSearchResult> {
   try {
-    const result = await RetrievalProgramManager.run(createGraphRecallProgram(query))
-    if (hasCompleteResults(result)) return result
+    return await RetrievalProgramManager.run({ script: createGraphRecallScript(query) })
   } catch (error) {
     if (!(error instanceof CapabilityDelegationUnavailable)) throw error
   }
   return LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 })
-}
-
-function hasCompleteResults(result: RetrievalProgramResult): boolean {
-  return (
-    result.status !== 'failed' &&
-    !result.steps.some(
-      (step) => step.status === 'failed' || (step.op === 'feature' && Boolean(step.errors?.length))
-    )
-  )
 }
 
 export function recallLabels(items: RetrievalItem[]): RecallLabels {

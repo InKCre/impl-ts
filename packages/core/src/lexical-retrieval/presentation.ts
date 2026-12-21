@@ -16,6 +16,7 @@ export interface RecallGroup<
   Match extends LexicalRecallMatch = LexicalRetrievalMatch,
 > extends RecallTarget {
   readable: boolean
+  matchesTotal?: number
   matches: Match[]
 }
 
@@ -29,7 +30,7 @@ export async function presentRecallGroups(
   if ('matches' in result) return presentLexicalMatches(result.matches)
   const targets = result.groups.map(({ block }) => block)
   return Promise.all(
-    result.groups.map(async ({ block, label, matches }) => {
+    result.groups.map(async ({ block, label, matches, matches_total }) => {
       const first = matches[0]!
       const display = await openTarget(block, first, targets)
       const reader = display?.block.id === block.id ? display : null
@@ -40,6 +41,7 @@ export async function presentRecallGroups(
         excerpt: reader?.excerpt ?? first.excerpt,
         readable: reader !== null,
         matches,
+        matchesTotal: matches_total,
       }
     })
   )

@@ -7,17 +7,25 @@ import {
 import { PeerHTTPResponseFormatError } from '../peer/http'
 import {
   RetrievalProgramResultSchema,
-  RetrievalProgramSchema,
-  type RetrievalProgram,
+  RetrievalProgramErrorSchema,
+  RetrievalProgramRequestSchema,
+  type RetrievalProgramErrorDetails,
+  type RetrievalProgramRequest,
   type RetrievalProgramResult,
-  type RetrievalStep,
 } from './schema'
 
 export * from './schema'
 
-export const RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v1'
+export const RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v2'
 
 export class RetrievalProgramDelegationError extends Error {}
+
+export class RetrievalProgramError extends RetrievalProgramDelegationError {
+  constructor(readonly details: RetrievalProgramErrorDetails) {
+    super(details.message)
+    this.name = 'RetrievalProgramError'
+  }
+}
 
 const UNAVAILABLE_STATUSES = [404, 405, 501]
 
@@ -30,13 +38,13 @@ function unavailable(status: number): CapabilityDelegationUnavailable {
 export class RetrievalProgramManager {
   /** Execute POST /retrieval/programs through the Peer advertising this capability. */
   static async run(
-    program: RetrievalProgram,
+    request: RetrievalProgramRequest,
     routeToPeer: PeerRef | null = null
   ): Promise<RetrievalProgramResult> {
-    const validatedProgram = RetrievalProgramSchema.parse(program)
+    const body = RetrievalProgramRequestSchema.parse(request)
     const delegated = await PeerManager.delegate(
       RETRIEVAL_PROGRAM_CAPABILITY,
-      { body: { program: validatedProgram } },
+      { body },
       routeToPeer
     ).catch((error: unknown) => {
       if (
@@ -48,32 +56,14 @@ export class RetrievalProgramManager {
       throw error
     })
     const response = PeerProtocolResponseSchema.parse(delegated)
-    if (UNAVAILABLE_STATUSES.includes(response.status)) throw unavailable(response.status)
     if (response.status !== 200) {
+      const error = RetrievalProgramErrorSchema.safeParse(response.body)
+      if (error.success) throw new RetrievalProgramError(error.data)
+      if (UNAVAILABLE_STATUSES.includes(response.status)) throw unavailable(response.status)
       throw new RetrievalProgramDelegationError(
         `Retrieval program Peer returned HTTP ${response.status}`
       )
     }
     return RetrievalProgramResultSchema.parse(response.body)
   }
-}
-
-export function createFeatureRetrievalProgram(
-  query: string,
-  features: Extract<RetrievalStep, { op: 'feature' }>['features'] = ['lexical', 'semantic']
-): RetrievalProgram {
-  return {
-    version: 1,
-    steps: [{ id: 'features', op: 'feature', query, features }],
-    output: 'features',
-  }
-}
-
-export function createGraphRecallProgram(query: string): RetrievalProgram {
-  const program = createFeatureRetrievalProgram(query)
-  program.steps.push(
-    { id: 'related', op: 'propagate', from: 'features' },
-    { id: 'combined', op: 'fuse', inputs: ['features', 'related'], limit: 40 }
-  )
-  return { ...program, output: 'combined' }
 }

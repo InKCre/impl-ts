@@ -55,6 +55,7 @@
       "lexical": "Keyword match",
       "lexicalEvidence": "{kind} in {entity}",
       "lexicalExcerpt": "{match} · {excerpt}",
+      "matchCount": "{total} matches, showing {shown}",
       "semantic": "Semantic match",
       "propagation": "From {seed} via {relations}",
       "structure": "From {from} via {relation}"

@@ -55,6 +55,7 @@
       "lexical": "词法命中",
       "lexicalEvidence": "{entity} · {kind}",
       "lexicalExcerpt": "{match} · {excerpt}",
+      "matchCount": "共 {total} 处匹配，显示 {shown} 处",
       "semantic": "语义命中",
       "propagation": "从 {seed} 经 {relations} 找到",
       "structure": "从 {from} 经 {relation} 找到"

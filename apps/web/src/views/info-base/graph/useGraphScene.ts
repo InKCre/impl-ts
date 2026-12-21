@@ -14,6 +14,7 @@ import {
   type GraphModel,
   type Relation,
   type RetrievalItem,
+  RetrievalProgramError,
 } from '@inkcre/core'
 
 import { extensionHostRestoreState, getExtensionHost } from '@/core'
@@ -341,17 +342,13 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         const result = restored ?? (await retrieveGraphRecall(address.query))
         if (current !== generation) return
         if ('items' in result) {
-          recallItems = result.items
-          const ids = result.items.flatMap(({ entity }) => {
+          recallItems = result.items ?? []
+          const ids = recallItems.flatMap(({ entity }) => {
             const id = recallEntityId(entity)
             return entity.startsWith('block:') && id !== null ? [id] : []
           })
           const blocks = new Map((await Block.getMany(ids)).map((block) => [block.id, block]))
           graph = { blocks: ids.flatMap((id) => blocks.get(id) ?? []), relations: [] }
-          if (!graph.blocks.length && result.status === 'limit_reached') {
-            graph = null
-            nextStatus = 'limit'
-          }
         } else {
           if (
             'matches' in result &&
@@ -380,7 +377,8 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       nodes.value = []
       edges.value = []
       delegationUnavailable.value = cause instanceof CapabilityDelegationUnavailable
-      status.value = 'error'
+      status.value =
+        cause instanceof RetrievalProgramError && cause.details.kind === 'limit' ? 'limit' : 'error'
       transitioning.value = false
     }
   }

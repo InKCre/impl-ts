@@ -1757,11 +1757,17 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
-test('Recall uses feature search directly and shows all reasons in graph recall', async ({
+test('Recall uses feature search directly and submits a safely quoted graph script to v2', async ({
   page,
 }) => {
+  const fixture = JSON.parse(
+    readFileSync(new URL('../fixtures/retrieval-program.json', import.meta.url), 'utf8')
+  )
   const endpoint = `${coreUrl}retrieval/programs`
-  const programQueries: string[] = []
+  const capabilityV1 = 'core.retrieval_program.v1'
+  const capabilityV2 = 'core.retrieval_program.v2'
+  let capability = capabilityV2
+  const scripts: string[] = []
   const lexicalQueries: string[] = []
   await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
     lexicalQueries.push(route.request().postDataJSON().query)
@@ -1776,9 +1782,11 @@ test('Recall uses feature search directly and shows all reasons in graph recall'
     )
     if (peer) {
       peer.capabilities = [
-        ...peer.capabilities.filter(({ id }: { id: string }) => id !== 'core.retrieval_program.v1'),
+        ...peer.capabilities.filter(
+          ({ id }: { id: string }) => id !== capabilityV1 && id !== capabilityV2
+        ),
         {
-          id: 'core.retrieval_program.v1',
+          id: capability,
           inbound: {
             protocol: 'core.peer.protocol.http.v1',
             parameters: { method: 'POST', url: endpoint },
@@ -1789,121 +1797,52 @@ test('Recall uses feature search directly and shows all reasons in graph recall'
     await route.fulfill({ response, json: peers })
   })
 
-  const direct = {
-    entity: 'block:21',
-    label: 'Matching note',
-    score: 1 / 61,
-    reasons: [
-      { kind: 'seed', rank: 1 },
-      {
-        kind: 'feature',
-        feature: 'lexical',
-        rank: 1,
-        excerpt: 'matching excerpt',
-        evidence: { kind: 'text_substring', entity: 'block:23' },
-      },
-      ...Array.from({ length: 6 }, (_, index) => ({
-        kind: 'feature',
-        feature: 'lexical',
-        rank: 1,
-        excerpt: `matching excerpt ${index + 2}`,
-        evidence: { kind: 'text_substring', entity: `block:${index + 24}` },
-      })),
-    ],
+  function simpleScript(query: string): string {
+    return `(lexical("${query}") | semantic("${query}")).top(5).propagate(depth=2)`
   }
+
   const endpointStatuses = new Map([
-    ['old endpoint 404', 404],
-    ['old endpoint 405', 405],
-    ['old endpoint 501', 501],
-    ['unavailable endpoint', 503],
+    [simpleScript('old endpoint 404'), 404],
+    [simpleScript('old endpoint 405'), 405],
+    [simpleScript('old endpoint 501'), 501],
+    [simpleScript('program error'), 400],
   ])
   await page.route(endpoint, async (route) => {
-    const { program } = route.request().postDataJSON()
-    const [{ query, features }] = program.steps
-    programQueries.push(query)
+    const { script } = route.request().postDataJSON()
     expect(route.request().method()).toBe('POST')
-    expect(features).toEqual(['lexical', 'semantic'])
-    expect(program.steps.map(({ op }: { op: string }) => op)).toEqual([
-      'feature',
-      'propagate',
-      'fuse',
-    ])
+    expect(route.request().postDataJSON()).toEqual({ script })
+    scripts.push(script)
 
-    const endpointStatus = endpointStatuses.get(String(query))
-    if (endpointStatus) {
-      await route.fulfill(
-        endpointStatus === 404
-          ? { status: endpointStatus, body: 'Not Found' }
-          : { status: endpointStatus, json: { message: 'Unavailable' } }
-      )
-      return
-    }
-
-    const feature = { id: 'features', op: 'feature', status: 'found', count: 1 }
-    const related = {
-      id: 'related',
-      op: 'propagate',
-      status: 'found',
-      count: 1,
-      decision: 'rules',
-      deterministic: true,
-    }
-    const fuse = { id: 'combined', op: 'fuse', status: 'found', count: 2 }
-    const propagated = {
-      entity: 'block:22',
-      label: 'Related note',
-      score: 1 / 61,
-      reasons: [
-        {
-          kind: 'propagation',
-          seed: 'block:21',
-          blocks: ['block:21', 'block:22'],
-          relations: ['relation:9'],
-          contribution: 0.5,
-        },
-      ],
-    }
-    const semantic = { kind: 'feature', feature: 'semantic', rank: 1 }
-    const degraded = query === 'semantic unavailable'
-    const featureStatus = degraded
-      ? { ...feature, errors: [{ feature: 'semantic', code: 'unavailable', message: 'No model' }] }
-      : feature
-    await route.fulfill({
-      json: {
-        status: 'found',
-        deterministic: true,
-        items: [
-          { ...direct, reasons: degraded ? direct.reasons : [...direct.reasons, semantic] },
-          propagated,
-        ],
-        steps: [featureStatus, related, fuse],
-      },
-    })
+    const status = endpointStatuses.get(script)
+    if (status === 404) return route.fulfill({ status, body: 'Not Found' })
+    if (status === 400) return route.fulfill({ status, json: fixture.errors[1] })
+    if (status) return route.fulfill({ status, json: { message: 'Unavailable' } })
+    expect(script).toBe(fixture.graphRecall.script)
+    await route.fulfill({ json: fixture.ranked })
   })
 
   await page.goto('/?q=plain+feature+query')
   await expect(page.getByText('Nothing matches “plain feature query”.')).toBeVisible()
   expect(lexicalQueries).toEqual(['plain feature query'])
-  expect(programQueries).toEqual([])
+  expect(scripts).toEqual([])
 
-  await page.goto('/?q=matching&mode=hybrid')
+  capability = capabilityV1
+  await page.goto('/?q=v1+only&mode=hybrid')
+  await expect(page.getByText('Nothing matches “v1 only”.')).toBeVisible()
+  expect(scripts).toEqual([])
+
+  capability = capabilityV2
+  await page.goto(`/?q=${encodeURIComponent(fixture.graphRecall.query)}&mode=hybrid`)
   await expect(page.locator('.recall-reasons').first().locator('> span')).toHaveText([
     'Seed · rank 1',
     'Matched the body in block:23 · matching excerpt',
-    ...Array.from(
-      { length: 6 },
-      (_, index) => `Matched the body in block:${index + 24} · matching excerpt ${index + 2}`
-    ),
+    'Matched the body in block:24 · second excerpt',
     'Semantic match',
+    '12 matches, showing 2',
   ])
   await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
 
   const input = page.getByRole('searchbox', { name: 'Search the info base' })
-  await input.fill('semantic unavailable')
-  await input.press('Enter')
-  await expect(page.getByText('Nothing matches “semantic unavailable”.')).toBeVisible()
-  await expect(page.getByText('Related note', { exact: true })).toHaveCount(0)
-
   for (const status of [404, 405, 501]) {
     const query = `old endpoint ${status}`
     await input.fill(query)
@@ -1911,13 +1850,14 @@ test('Recall uses feature search directly and shows all reasons in graph recall'
     await expect(page.getByText(`Nothing matches “${query}”.`)).toBeVisible()
   }
 
-  await input.fill('unavailable endpoint')
+  await input.fill('program error')
   await input.press('Enter')
   await expect(page.getByText('The search could not be completed.', { exact: true })).toBeVisible()
-  expect(programQueries).toEqual(['matching', 'semantic unavailable', ...endpointStatuses.keys()])
+  await expect(page.getByText('Feature unavailable', { exact: true })).toBeVisible()
+  expect(scripts).toEqual([fixture.graphRecall.script, ...endpointStatuses.keys()])
   expect(lexicalQueries).toEqual([
     'plain feature query',
-    'semantic unavailable',
+    'v1 only',
     'old endpoint 404',
     'old endpoint 405',
     'old endpoint 501',
