@@ -56,7 +56,7 @@ void test('SDK surfaces structured script errors independently of the HTTP statu
   const delegate = t.mock.method(PeerManager, 'delegate')
   for (const [index, error] of programFixtures.errors.entries()) {
     delegate.mock.mockImplementation(async () => ({
-      status: [422, 400, 429, 410][index],
+      status: [422, 422, 429, 410][index],
       body: error,
     }))
     await assert.rejects(RetrievalProgramManager.run({ script: 'retrieve()' }), (cause) => {

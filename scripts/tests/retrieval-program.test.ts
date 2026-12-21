@@ -43,10 +43,12 @@ void test('script result parses ranked hits, JSON values and structured diagnost
     RetrievalProgramResultSchema.safeParse({ ...result, diagnostics: {} }).success,
     false
   )
-  assert.equal(
-    RetrievalProgramResultSchema.safeParse({ ...result, value: undefined }).success,
-    false
-  )
+  assert.deepEqual(RetrievalProgramResultSchema.parse({ session: result.session }), {
+    session: result.session,
+    items: null,
+    value: null,
+    diagnostics: [],
+  })
   assert.equal(
     RetrievalProgramResultSchema.safeParse({
       ...result,

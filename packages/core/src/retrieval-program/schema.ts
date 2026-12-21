@@ -92,10 +92,10 @@ export const RetrievalProgramErrorSchema = z.strictObject({
 })
 
 export const RetrievalProgramResultSchema = z.strictObject({
-  items: z.array(RetrievalItemSchema).nullable(),
-  value: JsonValueSchema,
+  items: z.array(RetrievalItemSchema).nullable().default(null),
+  value: JsonValueSchema.default(null),
   session: z.uuid(),
-  diagnostics: z.array(RetrievalProgramErrorSchema),
+  diagnostics: z.array(RetrievalProgramErrorSchema).default([]),
 })
 
 export type RetrievalEntity = z.infer<typeof RetrievalEntitySchema>

@@ -1805,7 +1805,7 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
     [simpleScript('old endpoint 404'), 404],
     [simpleScript('old endpoint 405'), 405],
     [simpleScript('old endpoint 501'), 501],
-    [simpleScript('program error'), 400],
+    [simpleScript('program error'), 422],
   ])
   await page.route(endpoint, async (route) => {
     const { script } = route.request().postDataJSON()
@@ -1815,7 +1815,7 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
 
     const status = endpointStatuses.get(script)
     if (status === 404) return route.fulfill({ status, body: 'Not Found' })
-    if (status === 400) return route.fulfill({ status, json: fixture.errors[1] })
+    if (status === 422) return route.fulfill({ status, json: fixture.errors[1] })
     if (status) return route.fulfill({ status, json: { message: 'Unavailable' } })
     expect(script).toBe(fixture.graphRecall.script)
     await route.fulfill({ json: fixture.ranked })
