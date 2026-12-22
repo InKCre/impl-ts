@@ -40,6 +40,7 @@ export const LexicalRetrievalResultSchema = z.object({
 const LexicalTargetSchema = z.object({
   block: zinstance<Block>(Block),
   label: z.string(),
+  matches_total: z.number().int().nonnegative().optional(),
   matches: z.array(LexicalRetrievalMatchSchema).min(1),
 })
 
@@ -71,6 +72,7 @@ export type CompactLexicalRecallResult =
 
 export class LexicalRetrievalDelegationError extends Error {}
 
+/** 旧 Peer 的独立词法特征入口，也是检索程序不可用时的兼容路径。 */
 export class LexicalRetrievalManager {
   static async retrieve(
     request: LexicalRetrievalRequest,

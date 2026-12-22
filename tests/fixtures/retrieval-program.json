@@ -1,0 +1,105 @@
+{
+  "graphRecall": {
+    "query": "线索 \"quoted\" and 'single'\\path\nnext\tline 🐈",
+    "script": "(lexical(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=20) | semantic(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=20)).top(5).propagate(depth=2)"
+  },
+  "ranked": {
+    "items": [
+      {
+        "entity": "block:21",
+        "label": "Matching note",
+        "score": 0.016,
+        "reasons": [
+          {
+            "kind": "seed",
+            "rank": 1
+          },
+          {
+            "kind": "feature",
+            "feature": "lexical",
+            "rank": 1,
+            "excerpt": "matching excerpt",
+            "evidence": {
+              "kind": "text_substring",
+              "entity": "block:23"
+            },
+            "matches_total": 12,
+            "matches_shown": 2
+          },
+          {
+            "kind": "feature",
+            "feature": "lexical",
+            "rank": 1,
+            "excerpt": "second excerpt",
+            "evidence": {
+              "kind": "text_substring",
+              "entity": "block:24"
+            },
+            "matches_total": 12,
+            "matches_shown": 2
+          },
+          {
+            "kind": "feature",
+            "feature": "semantic",
+            "rank": 1,
+            "evidence": null
+          }
+        ]
+      },
+      {
+        "entity": "block:22",
+        "label": "Related note",
+        "score": 0.008,
+        "reasons": [
+          {
+            "kind": "propagation",
+            "seed": "block:21",
+            "blocks": ["block:21", "block:22"],
+            "relations": ["relation:9"],
+            "contribution": 0.5
+          }
+        ]
+      }
+    ],
+    "value": null,
+    "session": "0fa32bc9-649c-4919-92a7-238ea1623d2d",
+    "diagnostics": []
+  },
+  "valueResult": {
+    "items": null,
+    "value": [
+      ["block:21", "Matching note"],
+      {
+        "answer": true,
+        "__proto__": "ordinary JSON key"
+      }
+    ],
+    "session": "0fa32bc9-649c-4919-92a7-238ea1623d2d",
+    "diagnostics": []
+  },
+  "errors": [
+    {
+      "kind": "preflight",
+      "message": "Unknown name",
+      "line": 2,
+      "column": 4
+    },
+    {
+      "kind": "runtime",
+      "message": "Feature unavailable"
+    },
+    {
+      "kind": "limit",
+      "message": "Query limit reached",
+      "limit": "host_calls"
+    },
+    {
+      "kind": "session_expired",
+      "message": "Session expired"
+    },
+    {
+      "kind": "session_conflict",
+      "message": "Session advanced concurrently"
+    }
+  ]
+}

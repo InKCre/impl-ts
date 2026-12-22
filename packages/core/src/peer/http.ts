@@ -55,6 +55,15 @@ const PeerHTTPInboundParametersSchema = z.object({
 
 type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
+export class PeerHTTPResponseFormatError extends PeerProtocolError {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
+}
+
 export class PeerHTTPOutbound {
   readonly protocol = PEER_HTTP_PROTOCOL
   private readonly parameters: z.infer<typeof PeerHTTPInboundParametersSchema>
@@ -147,7 +156,10 @@ export class PeerHTTPOutbound {
           try {
             responseEnvelope.body = JSON.parse(text)
           } catch {
-            throw new PeerProtocolError(`Peer ${this.peer.id} returned a non-JSON HTTP body`)
+            throw new PeerHTTPResponseFormatError(
+              `Peer ${this.peer.id} returned a non-JSON HTTP body`,
+              response.status
+            )
           }
         }
         return PeerProtocolResponseSchema.parse(responseEnvelope) as JsonValue

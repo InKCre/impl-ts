@@ -16,7 +16,19 @@ export const JsonValueSchema: z.ZodType<JsonValue> = z.lazy(() =>
     z.boolean(),
     z.null(),
     z.array(JsonValueSchema),
-    z.record(z.string(), JsonValueSchema),
+    // JSON object keys are data, including keys that z.record would discard.
+    z.custom<Record<string, JsonValue>>((value) => {
+      if (typeof value !== 'object' || value === null) return false
+      const prototype: unknown = Object.getPrototypeOf(value)
+      return (
+        (prototype === Object.prototype || prototype === null) &&
+        Reflect.ownKeys(value).every(
+          (key) =>
+            typeof key === 'string' &&
+            JsonValueSchema.safeParse((value as Record<string, unknown>)[key]).success
+        )
+      )
+    }),
   ])
 )
 

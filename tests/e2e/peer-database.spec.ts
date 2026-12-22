@@ -1757,6 +1757,113 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
+test('Recall uses feature search directly and submits a safely quoted graph script to v2', async ({
+  page,
+}) => {
+  const fixture = JSON.parse(
+    readFileSync(new URL('../fixtures/retrieval-program.json', import.meta.url), 'utf8')
+  )
+  const endpoint = `${coreUrl}retrieval/programs`
+  const capabilityV1 = 'core.retrieval_program.v1'
+  const capabilityV2 = 'core.retrieval_program.v2'
+  let capability = capabilityV2
+  const scripts: string[] = []
+  const lexicalQueries: string[] = []
+  await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
+    lexicalQueries.push(route.request().postDataJSON().query)
+    await route.continue()
+  })
+  await page.route('**/peers?**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const peers = await response.json()
+    const peer = peers.find(
+      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
+    )
+    if (peer) {
+      peer.capabilities = [
+        ...peer.capabilities.filter(
+          ({ id }: { id: string }) => id !== capabilityV1 && id !== capabilityV2
+        ),
+        {
+          id: capability,
+          inbound: {
+            protocol: 'core.peer.protocol.http.v1',
+            parameters: { method: 'POST', url: endpoint },
+          },
+        },
+      ]
+    }
+    await route.fulfill({ response, json: peers })
+  })
+
+  function simpleScript(query: string): string {
+    return `(lexical("${query}", limit=20) | semantic("${query}", limit=20)).top(5).propagate(depth=2)`
+  }
+
+  const endpointStatuses = new Map([
+    [simpleScript('old endpoint 404'), 404],
+    [simpleScript('old endpoint 405'), 405],
+    [simpleScript('old endpoint 501'), 501],
+    [simpleScript('program error'), 422],
+  ])
+  await page.route(endpoint, async (route) => {
+    const { script } = route.request().postDataJSON()
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({ script })
+    scripts.push(script)
+
+    const status = endpointStatuses.get(script)
+    if (status === 404) return route.fulfill({ status, body: 'Not Found' })
+    if (status === 422) return route.fulfill({ status, json: fixture.errors[1] })
+    if (status) return route.fulfill({ status, json: { message: 'Unavailable' } })
+    expect(script).toBe(fixture.graphRecall.script)
+    await route.fulfill({ json: fixture.ranked })
+  })
+
+  await page.goto('/?q=plain+feature+query')
+  await expect(page.getByText('Nothing matches “plain feature query”.')).toBeVisible()
+  expect(lexicalQueries).toEqual(['plain feature query'])
+  expect(scripts).toEqual([])
+
+  capability = capabilityV1
+  await page.goto('/?q=v1+only&mode=hybrid')
+  await expect(page.getByText('Nothing matches “v1 only”.')).toBeVisible()
+  expect(scripts).toEqual([])
+
+  capability = capabilityV2
+  await page.goto(`/?q=${encodeURIComponent(fixture.graphRecall.query)}&mode=hybrid`)
+  await expect(page.locator('.recall-reasons').first().locator('> span')).toHaveText([
+    'Seed · rank 1',
+    'Matched the body in block:23 · matching excerpt',
+    'Matched the body in block:24 · second excerpt',
+    'Semantic match',
+    '12 matches, showing 2',
+  ])
+  await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
+
+  const input = page.getByRole('searchbox', { name: 'Search the info base' })
+  for (const status of [404, 405, 501]) {
+    const query = `old endpoint ${status}`
+    await input.fill(query)
+    await input.press('Enter')
+    await expect(page.getByText(`Nothing matches “${query}”.`)).toBeVisible()
+  }
+
+  await input.fill('program error')
+  await input.press('Enter')
+  await expect(page.getByText('The search could not be completed.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Feature unavailable', { exact: true })).toBeVisible()
+  expect(scripts).toEqual([fixture.graphRecall.script, ...endpointStatuses.keys()])
+  expect(lexicalQueries).toEqual([
+    'plain feature query',
+    'v1 only',
+    'old endpoint 404',
+    'old endpoint 405',
+    'old endpoint 501',
+  ])
+})
+
 test('semantic search opens existing content and preserves its mode', async ({ page }) => {
   const headers = {
     Authorization: `Bearer ${await token()}`,

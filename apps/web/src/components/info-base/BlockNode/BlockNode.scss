@@ -89,3 +89,7 @@
     box-shadow: 0 0 0 3px sys-var(color, border, subtle);
   }
 }
+
+.block-node__recall {
+  padding: 0 sys-var(space, sm) sys-var(space, xs);
+}

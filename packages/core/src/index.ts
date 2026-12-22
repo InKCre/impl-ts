@@ -1,5 +1,6 @@
 export { store } from './store'
 export * from './browser-automation'
+export * from './retrieval-program'
 
 export { APIError, DBAPIClient, rawPostgrestFetch } from './base'
 export type { RawPostgrestRequestOptions, DatabaseTokenProvider } from './base/db-api'

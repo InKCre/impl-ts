@@ -17,6 +17,8 @@ import {
   Peer,
   PeerManager,
   PeerOutcomeUnknown,
+  RetrievalProgramManager,
+  RetrievalProgramError,
   presentRecallGroups,
   Resolver,
   TextResolver,
@@ -27,6 +29,50 @@ import {
   rawPostgrestFetch,
 } from '../../packages/core/dist/index.js'
 import { DatabaseClient, WritableStorageCatalog } from '../../packages/core/dist/sdk/sdk.js'
+
+const programFixtures = JSON.parse(
+  await readFile(new URL('../../tests/fixtures/retrieval-program.json', import.meta.url), 'utf8')
+)
+
+void test('SDK submits script source and continues with a stable session ID on the requested Peer', async (t) => {
+  const peer = '00000000-0000-4000-8000-000000000002'
+  const { graphRecall, ranked, valueResult } = programFixtures
+  const delegate = t.mock.method(PeerManager, 'delegate', async () => ({
+    status: 200,
+    body: ranked,
+  }))
+  const request = { script: graphRecall.script }
+  assert.deepEqual(await RetrievalProgramManager.run(request), ranked)
+
+  delegate.mock.mockImplementation(async () => ({ status: 200, body: valueResult }))
+  const continuation = { script: '[(h.entity, h.text()) for h in hits]', session: ranked.session }
+  const continued = await RetrievalProgramManager.run(continuation, peer)
+  assert.deepEqual(continued, valueResult)
+  assert.equal(continued.session, continuation.session)
+  assert.deepEqual(
+    delegate.mock.calls.map(({ arguments: args }) => args),
+    [
+      ['core.retrieval_program.v2', { body: request }, null],
+      ['core.retrieval_program.v2', { body: continuation }, peer],
+    ]
+  )
+})
+
+void test('SDK surfaces structured script errors independently of the HTTP status', async (t) => {
+  const delegate = t.mock.method(PeerManager, 'delegate')
+  for (const [index, error] of programFixtures.errors.entries()) {
+    delegate.mock.mockImplementation(async () => ({
+      status: [422, 422, 429, 410, 409][index],
+      body: error,
+    }))
+    await assert.rejects(RetrievalProgramManager.run({ script: 'retrieve()' }), (cause) => {
+      assert.ok(cause instanceof RetrievalProgramError)
+      assert.equal(cause.message, error.message)
+      assert.deepEqual(cause.details, error)
+      return true
+    })
+  }
+})
 
 void test('SDK 0.4 preserves the legacy JWT default without changing database admission truth', async () => {
   const generated = JSON.parse(
@@ -328,6 +374,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
   )
   assert.equal(oldPeer.block.id, group.block.id)
   assert.equal(oldPeer.readable, false)
+  assert.equal(oldPeer.matchesTotal, undefined)
   assert.deepEqual(oldPeer.matches, compactMatches)
 
   class Reader extends Resolver {
@@ -353,6 +400,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
           ...group,
           block: { ...group.block, resolver: Reader.type, content: 'Full reading target' },
           matches: compactMatches,
+          matches_total: 14,
         },
       ],
     }
@@ -361,6 +409,7 @@ void test('target discovery performs one search, preserves ordered evidence and 
     )
     assert.equal(modernPeer.label, 'Full reading target')
     assert.equal(modernPeer.readable, true)
+    assert.equal(modernPeer.matchesTotal, 14)
     assert.deepEqual(modernPeer.matches, compactMatches)
   } finally {
     Resolver.unregister(Reader.type, Reader)

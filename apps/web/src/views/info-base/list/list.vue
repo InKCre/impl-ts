@@ -13,15 +13,17 @@ import {
 import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
+  LexicalRetrievalManager,
   SemanticRetrievalManager,
   ResolverCache,
   type Resolver,
   type SemanticRetrievalResult,
-  LexicalRetrievalManager,
   presentRecallGroups,
-  type CompactLexicalRecallResult,
   type LexicalRecallMatch,
   type RecallGroup,
+  type RetrievalItem,
+  RetrievalProgramError,
+  type RetrievalProgramResult,
 } from '@inkcre/core'
 
 import router from '@/router'
@@ -32,6 +34,13 @@ import RelationInspectorPopup from '@/components/info-base/RelationInspectorPopu
 import InfoBaseViewTabs from '@/components/info-base/InfoBaseViewTabs.vue'
 import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRenderer.vue'
 import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
+import RecallReasons from '@/components/recall/RecallReasons.vue'
+import {
+  recallEntityId,
+  recallLabels,
+  retrieveGraphRecall,
+  type RecallSearchResult,
+} from '@/components/recall/retrieve-recall'
 
 const { t } = useI18n()
 const route = useRoute()
@@ -40,7 +49,7 @@ const infoBaseRouter = getInfoBaseRouter()
 const input = ref('')
 const mode = ref<string | number>('lexical')
 const modeOptions = computed(() =>
-  ['lexical', 'semantic'].map((value) => ({
+  ['lexical', 'semantic', 'hybrid'].map((value) => ({
     value,
     label: t(`infoBase.list.modes.${value}`),
   }))
@@ -55,22 +64,28 @@ const semanticMatches = shallowRef<
 >([])
 const status = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
 const matches = shallowRef<RecallGroup<LexicalRecallMatch>[]>([])
+const programResult = shallowRef<RetrievalProgramResult | null>(null)
+const programLabels = computed(() => recallLabels(programResult.value?.items ?? []))
 const error = shallowRef<Error | null>(null)
 const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
 let generation = 0
-let pendingRecall: CompactLexicalRecallResult | undefined
+let pendingRecall: RecallSearchResult | undefined
 
 const currentInfoBaseRoute = computed(() => infoBaseRouter.current.value)
 const routeQuery = computed(() => {
   const value = route.query.q
   return typeof value === 'string' ? value.trim() : ''
 })
-const routeMode = computed(() => (route.query.mode === 'semantic' ? 'semantic' : 'lexical'))
+const routeMode = computed(() => {
+  const value = route.query.mode
+  return value === 'semantic' || value === 'hybrid' ? value : 'lexical'
+})
 
-async function retrieve(query: string, restored?: CompactLexicalRecallResult): Promise<void> {
+async function retrieve(query: string, restored?: RecallSearchResult): Promise<void> {
   pendingRecall = undefined
   const current = ++generation
   matches.value = []
+  programResult.value = null
   semanticMatches.value = []
   error.value = null
   if (!query) {
@@ -102,8 +117,16 @@ async function retrieve(query: string, restored?: CompactLexicalRecallResult): P
       return
     }
     const result =
-      restored ?? (await LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 }))
+      restored ??
+      (routeMode.value === 'hybrid'
+        ? await retrieveGraphRecall(query)
+        : await LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 }))
     if (current !== generation) return
+    if ('items' in result) {
+      programResult.value = result
+      status.value = 'success'
+      return
+    }
     if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) pendingRecall = result
     const presented = await presentRecallGroups(result)
     if (current !== generation) return
@@ -137,15 +160,23 @@ watch(extensionHostRestoreState, (state) => {
 
 function search(): void {
   const query = input.value.trim()
-  const selected = mode.value === 'semantic' ? 'semantic' : 'lexical'
+  const selected = mode.value === 'semantic' || mode.value === 'hybrid' ? mode.value : 'lexical'
   if (query === routeQuery.value && selected === routeMode.value) {
     void retrieve(query)
     return
   }
   void router.push({
     name: 'InfoBaseListOverview',
-    query: { q: query || undefined, mode: selected === 'semantic' ? selected : undefined },
+    query: { q: query || undefined, mode: selected === 'lexical' ? undefined : selected },
   })
+}
+
+function openProgramItem(item: RetrievalItem): void {
+  const id = recallEntityId(item.entity)
+  if (id === null) return
+  if (item.entity.startsWith('relation:'))
+    void infoBaseRouter.push({ name: 'relation', relation: id })
+  else inspect(id)
 }
 
 function openSemantic(match: SemanticMatch): void {
@@ -223,17 +254,43 @@ function refresh(): void {
         v-else-if="status === 'error'"
         state="error"
         :title="t(delegationUnavailable ? 'infoBase.list.unavailable' : 'infoBase.list.error')"
-        :description="error?.message"
+        :description="
+          error instanceof RetrievalProgramError && error.details.kind === 'limit'
+            ? t('recall.limitReached')
+            : error?.message
+        "
       >
         <template #actions>
           <InkButton :text="t('infoBase.list.retry')" theme="subtle" @click="refresh" />
         </template>
       </InkPlaceholder>
       <InkPlaceholder
-        v-else-if="status === 'success' && matches.length === 0 && semanticMatches.length === 0"
+        v-else-if="
+          status === 'success' &&
+          matches.length === 0 &&
+          semanticMatches.length === 0 &&
+          !programResult?.items?.length
+        "
         :title="t('infoBase.list.empty', { query: routeQuery })"
-        :description="routeMode === 'lexical' ? t('infoBase.lexicalIndex.emptyHint') : undefined"
+        :description="
+          routeMode !== 'semantic' && !programResult
+            ? t('infoBase.lexicalIndex.emptyHint')
+            : undefined
+        "
       />
+      <ol v-else-if="programResult?.items?.length" class="info-base-list-view__matches">
+        <li v-for="item in programResult.items" :key="item.entity">
+          <button
+            type="button"
+            class="info-base-list-view__match"
+            :disabled="recallEntityId(item.entity) === null"
+            @click="openProgramItem(item)"
+          >
+            <strong>{{ item.label || item.entity }}</strong>
+            <RecallReasons :reasons="item.reasons" :labels="programLabels" />
+          </button>
+        </li>
+      </ol>
       <ol v-else-if="matches.length" class="info-base-list-view__matches">
         <li v-for="match in matches" :key="match.block.id">
           <button type="button" class="info-base-list-view__match" @click="openResult(match)">
@@ -249,7 +306,16 @@ function refresh(): void {
             </span>
           </button>
           <details class="info-base-list-view__match-details">
-            <summary>{{ t('common.details') }}</summary>
+            <summary>
+              {{
+                match.matchesTotal == null
+                  ? t('common.details')
+                  : t('recall.reasons.matchCount', {
+                      total: match.matchesTotal,
+                      shown: match.matches.length,
+                    })
+              }}
+            </summary>
             <div v-for="evidence in match.matches" :key="evidence.block.id">
               <InkButton theme="subtle" size="sm" @click="inspect(evidence.block.id)">
                 #{{ evidence.block.id }} · {{ t(`infoBase.list.evidence.${evidence.evidence}`) }}
