@@ -1,38 +1,29 @@
 import { BrowserAccess, type BrowserPage } from '@inkcre/core'
 import { parseAccount, parseFavoritePage, parseFolders } from './normalize.ts'
 import type { BilibiliSourceConfig } from './schema.ts'
-
-const apiOrigin = 'https://api.bilibili.com'
-
-async function readJson(page: BrowserPage, path: string, parameters: Record<string, string> = {}) {
-  const url = new URL(path, apiOrigin)
-  url.search = new URLSearchParams(parameters).toString()
-  return page.evaluate(async (address) => {
-    const response = await fetch(address, { credentials: 'include' })
-    if (!response.ok) throw new Error(`B 站请求失败（HTTP ${response.status}）。`)
-    const value: unknown = await response.json()
-    return value
-  }, url.href)
-}
+import { readJson } from './site-api.ts'
 
 export async function readAccount(page: BrowserPage) {
   return parseAccount(await readJson(page, '/x/web-interface/nav'))
 }
 
 export async function discoverFavorites(provider: string, signal: AbortSignal) {
-  return BrowserAccess.withPage({ provider, target: { kind: 'new' }, signal }, async (page) => {
-    await page.goto('https://www.bilibili.com/', { waitUntil: 'domcontentloaded' })
-    signal.throwIfAborted()
-    const account = await readAccount(page)
-    const folders = parseFolders(
-      await readJson(page, '/x/v3/fav/folder/created/list-all', {
-        up_mid: account.mid,
-      }),
-      account.mid
-    )
-    signal.throwIfAborted()
-    return { account, folders }
-  })
+  return BrowserAccess.withPage(
+    { provider, target: { kind: 'new-background' }, signal },
+    async (page) => {
+      await page.goto('https://www.bilibili.com/', { waitUntil: 'domcontentloaded' })
+      signal.throwIfAborted()
+      const account = await readAccount(page)
+      const folders = parseFolders(
+        await readJson(page, '/x/v3/fav/folder/created/list-all', {
+          up_mid: account.mid,
+        }),
+        account.mid
+      )
+      signal.throwIfAborted()
+      return { account, folders }
+    }
+  )
 }
 
 export class FavoriteSession {

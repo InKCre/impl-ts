@@ -1,5 +1,32 @@
 # @inkcre/ext-mail
 
+## 0.5.1
+
+### Patch Changes
+
+- Updated dependencies [d0593bd]
+  - @inkcre/core@0.4.13
+
+## 0.5.0
+
+### Minor Changes
+
+- 183a6e7: 在邮件列表信息中设置显示名、恢复原名，并选择按刊物或普通邮件阅读。普通邮件仍可打开所属列表，并可重新设为刊物。
+
+## 0.4.11
+
+### Patch Changes
+
+- Updated dependencies [fa18c02]
+  - @inkcre/core@0.4.12
+
+## 0.4.10
+
+### Patch Changes
+
+- Updated dependencies [955bede]
+  - @inkcre/core@0.4.11
+
 ## 0.4.9
 
 ### Patch Changes

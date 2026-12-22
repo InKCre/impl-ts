@@ -1,5 +1,28 @@
 # @inkcre/client-webext
 
+## 0.3.5
+
+### Patch Changes
+
+- d0593bd: 在后台静音标签页读取 B 站收藏夹，并可选保存已登录账号能读取的字幕。
+- Updated dependencies [d0593bd]
+  - @inkcre/core@0.4.13
+
+## 0.3.4
+
+### Patch Changes
+
+- fa18c02: 将原件块的文件元数据写入 content，继续支持历史存储指针。WebExt 保存 PDF 和 B 站封面时记录文件类型、大小和来源。
+- Updated dependencies [fa18c02]
+  - @inkcre/core@0.4.12
+
+## 0.3.3
+
+### Patch Changes
+
+- Updated dependencies [955bede]
+  - @inkcre/core@0.4.11
+
 ## 0.3.2
 
 ### Patch Changes

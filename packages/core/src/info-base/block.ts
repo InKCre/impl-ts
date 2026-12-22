@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Z } from 'zod-class'
 import { DBAPIClient } from '../base/db-api'
 import { makeNumberProp, makeObjectProp } from '../utils/vue-props'
+import { decodeBlockFileContent, type BlockFileMetadata } from './file-content'
 import { Storage } from './storages/base'
 
 export type BlockRef = number
@@ -80,6 +81,10 @@ export class Block extends Z.class({
     )
   }
 
+  get fileMetadata(): BlockFileMetadata | undefined {
+    return decodeBlockFileContent(this)?.fileMetadata
+  }
+
   public async update(): Promise<Block> {
     return Block.dbApi.first(await Block.dbApi.upsert(this).select())
   }
@@ -122,7 +127,7 @@ export class Block extends Z.class({
 
 export class BlockForm extends Z.class({
   ...Block.shape,
-  id: z.undefined(),
+  id: z.undefined().optional(),
 }) {
   public async create() {
     return Block.parse((await Block.dbApi.insert(this).select()).data?.[0])

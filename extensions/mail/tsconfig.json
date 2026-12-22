@@ -12,5 +12,5 @@
       "@inkcre/core/*": ["../../packages/core/src/*"]
     }
   },
-  "include": ["src/**/*", "src/**/*.vue"]
+  "include": ["src/**/*", "src/**/*.vue", "tests/main.ts", "tests/*.spec.ts"]
 }
