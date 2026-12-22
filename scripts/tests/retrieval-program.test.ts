@@ -14,7 +14,7 @@ void test('graph recall quotes both Python arguments without changing the query'
   assert.equal(createGraphRecallScript(query), script)
   assert.equal(
     createGraphRecallScript('\0\r'),
-    String.raw`(lexical("\u0000\r") | semantic("\u0000\r")).top(5).propagate(depth=2)`
+    String.raw`(lexical("\u0000\r", limit=20) | semantic("\u0000\r", limit=20)).top(5).propagate(depth=2)`
   )
 })
 
@@ -66,7 +66,7 @@ void test('script result parses ranked hits, JSON values and structured diagnost
   )
 })
 
-void test('script diagnostics preserve all four error kinds and preflight positions', () => {
+void test('script diagnostics preserve all five error kinds and preflight positions', () => {
   for (const error of fixtures.errors) {
     assert.deepEqual(RetrievalProgramErrorSchema.parse(error), error)
   }

@@ -30,7 +30,7 @@ const programFixtures = JSON.parse(
   await readFile(new URL('../../tests/fixtures/retrieval-program.json', import.meta.url), 'utf8')
 )
 
-void test('SDK submits script source and reuses a returned session with the requested Peer', async (t) => {
+void test('SDK submits script source and continues with a stable session ID on the requested Peer', async (t) => {
   const peer = '00000000-0000-4000-8000-000000000002'
   const { graphRecall, ranked, valueResult } = programFixtures
   const delegate = t.mock.method(PeerManager, 'delegate', async () => ({
@@ -42,7 +42,9 @@ void test('SDK submits script source and reuses a returned session with the requ
 
   delegate.mock.mockImplementation(async () => ({ status: 200, body: valueResult }))
   const continuation = { script: '[(h.entity, h.text()) for h in hits]', session: ranked.session }
-  assert.deepEqual(await RetrievalProgramManager.run(continuation, peer), valueResult)
+  const continued = await RetrievalProgramManager.run(continuation, peer)
+  assert.deepEqual(continued, valueResult)
+  assert.equal(continued.session, continuation.session)
   assert.deepEqual(
     delegate.mock.calls.map(({ arguments: args }) => args),
     [
@@ -56,7 +58,7 @@ void test('SDK surfaces structured script errors independently of the HTTP statu
   const delegate = t.mock.method(PeerManager, 'delegate')
   for (const [index, error] of programFixtures.errors.entries()) {
     delegate.mock.mockImplementation(async () => ({
-      status: [422, 422, 429, 410][index],
+      status: [422, 422, 429, 410, 409][index],
       body: error,
     }))
     await assert.rejects(RetrievalProgramManager.run({ script: 'retrieve()' }), (cause) => {

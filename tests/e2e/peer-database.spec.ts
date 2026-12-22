@@ -1798,7 +1798,7 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
   })
 
   function simpleScript(query: string): string {
-    return `(lexical("${query}") | semantic("${query}")).top(5).propagate(depth=2)`
+    return `(lexical("${query}", limit=20) | semantic("${query}", limit=20)).top(5).propagate(depth=2)`
   }
 
   const endpointStatuses = new Map([

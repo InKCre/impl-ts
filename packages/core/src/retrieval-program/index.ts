@@ -36,7 +36,11 @@ function unavailable(status: number): CapabilityDelegationUnavailable {
 }
 
 export class RetrievalProgramManager {
-  /** Execute POST /retrieval/programs through the Peer advertising this capability. */
+  /**
+   * Execute POST /retrieval/programs through the Peer advertising this capability.
+   * A continuation updates the latest state and returns the same session ID.
+   * Concurrent turns based on the same state can fail with `session_conflict`.
+   */
   static async run(
     request: RetrievalProgramRequest,
     routeToPeer: PeerRef | null = null

@@ -1,7 +1,7 @@
 {
   "graphRecall": {
     "query": "线索 \"quoted\" and 'single'\\path\nnext\tline 🐈",
-    "script": "(lexical(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\") | semantic(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\")).top(5).propagate(depth=2)"
+    "script": "(lexical(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=20) | semantic(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=20)).top(5).propagate(depth=2)"
   },
   "ranked": {
     "items": [
@@ -96,6 +96,10 @@
     {
       "kind": "session_expired",
       "message": "Session expired"
+    },
+    {
+      "kind": "session_conflict",
+      "message": "Session advanced concurrently"
     }
   ]
 }
