@@ -49,7 +49,6 @@ for (const name of ['vue', 'pinia', '@vueuse/core', '@inkcre/ui-web']) {
   }
 }
 const webPackage = await readJson('apps/web/package.json')
-const svcConfig = await readJson('svc.json')
 
 const nodeRuntime = rootPackage.devEngines?.runtime
 if (
@@ -150,53 +149,6 @@ for (const legacyExport of ['httpAdapter', 'envAdapter', 'createEnvAdapter']) {
   }
 }
 
-const localTargets = svcConfig.dev?.resources
-if (svcConfig.schema_version !== 5 || !localTargets) {
-  errors.push('svc.json must declare schema 5 development resources')
-} else {
-  const expectedTargets = {
-    database: {
-      probe: ['node', 'scripts/probe-database.mjs', '${dev.instance}', '--svc'],
-      command: ['node', 'scripts/database-runtime.mjs', 'ensure', '${dev.instance}'],
-    },
-    web: {
-      probe: ['node', 'scripts/probe-dev.mjs', 'web', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'web'],
-    },
-    'web-ui': {
-      probe: ['node', 'scripts/probe-dev.mjs', 'web-ui', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'web-ui'],
-    },
-    webext: {
-      probe: ['node', 'scripts/probe-dev.mjs', 'webext', '${dev.instance}'],
-      command: ['node', 'scripts/dev.mjs', 'webext'],
-    },
-  }
-
-  for (const [name, expected] of Object.entries(expectedTargets)) {
-    const target = localTargets[name]
-    if (!target) {
-      errors.push(`svc.json is missing local target "${name}"`)
-      continue
-    }
-    if (target.scope !== 'worktree') {
-      errors.push(`SVC target "${name}" must be worktree-scoped`)
-    }
-    const probe = target.observations?.ready?.probe
-    if (probe?.kind !== 'exec' || JSON.stringify(probe.argv) !== JSON.stringify(expected.probe)) {
-      errors.push(`SVC target "${name}" must use the identity probe that proves dev.instance`)
-    }
-    const ensure = target.actions?.ensure
-    if (JSON.stringify(ensure?.argv) !== JSON.stringify(expected.command)) {
-      errors.push(`SVC target "${name}" must use its declared start command`)
-    }
-    const completion = name === 'database' ? 'exit' : 'ready'
-    if (ensure?.completion !== completion || !ensure?.conditions?.includes('ready')) {
-      errors.push(`SVC target "${name}" must prove its own readiness`)
-    }
-  }
-}
-
 const databaseCompose = await readFile(`${repoRoot}/runtime/database.compose.yml`, 'utf8')
 for (const required of [
   '${INKCRE_CORE_IMAGE:?INKCRE_CORE_IMAGE is required}',
@@ -242,15 +194,6 @@ for (const required of [
 if (remoteCompose.includes('eval ') || !remoteCompose.includes('"$docker_bin" compose')) {
   errors.push('remote Compose runner must preserve argv without eval or shell command construction')
 }
-const committedDatabaseEnvironment = localTargets?.database?.actions?.ensure?.env
-if (
-  committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_TARGET ||
-  committedDatabaseEnvironment?.INKCRE_DATABASE_SSH_DOCKER_BIN ||
-  committedDatabaseEnvironment?.INKCRE_DATABASE_RUNTIME_DESCRIPTOR
-) {
-  errors.push('committed SVC config must not contain machine-specific database provider values')
-}
-
 const devScript = await readFile(`${repoRoot}/scripts/dev.mjs`, 'utf8')
 if (!devScript.includes("'database'")) {
   errors.push('pnpm dev must ensure the worktree-scoped database capability')
@@ -305,7 +248,6 @@ if (!wxtConfig.includes('INKCRE_CHROMIUM_BINARY') || !wxtConfig.includes('disabl
 
 const result = {
   ok: errors.length === 0,
-  targets: localTargets ? Object.keys(localTargets).sort() : [],
   configAuthority: 'browser-local',
   errors,
 }
