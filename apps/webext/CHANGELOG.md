@@ -1,5 +1,12 @@
 # @inkcre/client-webext
 
+## 0.3.6
+
+### Patch Changes
+
+- Updated dependencies [0f3c63d]
+  - @inkcre/core@0.4.14
+
 ## 0.3.5
 
 ### Patch Changes
