@@ -1,22 +1,24 @@
 import { z } from 'zod'
 
 import { Block } from '../info-base'
+import { CapabilityDelegationUnavailable, type PeerProtocolRequest, type PeerRef } from '../peer'
 import {
-  CapabilityDelegationUnavailable,
-  PeerManager,
-  type PeerProtocolRequest,
-  PeerProtocolResponseSchema,
-  type PeerRef,
-} from '../peer'
-import { BlockSearchFilters, SearchCursor, SearchLimit } from '../retrieval-page'
+  BlockSearchFilters,
+  SearchCursor,
+  SearchLimit,
+  SearchPageLimit,
+  SearchText,
+  retrievalDelegate,
+  type RetrievalPage,
+} from '../retrieval-page'
 import { zinstance } from '../utils'
 
 export const LEXICAL_RETRIEVAL_CAPABILITY = 'core.feature_retrieval.lexical.v1'
 export const LEXICAL_TARGETS_CAPABILITY = 'core.feature_retrieval.lexical.targets.v1'
 
 export const LexicalRetrievalRequestSchema = z.object({
-  query: z.string().trim().min(1),
-  limit: SearchLimit.default(20),
+  query: SearchText,
+  limit: SearchPageLimit,
   filters: BlockSearchFilters.optional(),
   cursor: SearchCursor.optional(),
 })
@@ -93,16 +95,18 @@ export type CompactLexicalRecallResult =
 
 export class LexicalRetrievalDelegationError extends Error {}
 
+const delegate = retrievalDelegate('Lexical', LexicalRetrievalDelegationError)
+
 /** 旧 Peer 的独立词法特征入口，也是检索程序不可用时的兼容路径。 */
 export class LexicalRetrievalManager {
   static async retrieve(
     request: LexicalRetrievalRequest,
     routeToPeer: PeerRef | null = null
-  ): Promise<LexicalRetrievalResult> {
-    return this.delegate(
+  ): Promise<RetrievalPage<LexicalRetrievalResult>> {
+    return delegate(
       LEXICAL_RETRIEVAL_CAPABILITY,
       LexicalRetrievalResultSchema,
-      LexicalRetrievalRequestSchema.parse(request),
+      { body: LexicalRetrievalRequestSchema.parse(request) },
       routeToPeer
     )
   }
@@ -110,7 +114,7 @@ export class LexicalRetrievalManager {
   static async retrieveRecall(
     request: LexicalTargetsRequest,
     routeToPeer: PeerRef | null = null
-  ): Promise<LexicalRecallResult> {
+  ): Promise<RetrievalPage<LexicalRecallResult>> {
     return this.retrieveTargets(LexicalTargetsResultSchema, request, routeToPeer)
   }
 
@@ -118,7 +122,7 @@ export class LexicalRetrievalManager {
   static async retrieveCompactRecall(
     request: LexicalTargetsRequest,
     routeToPeer: PeerRef | null = null
-  ): Promise<CompactLexicalRecallResult> {
+  ): Promise<RetrievalPage<CompactLexicalRecallResult>> {
     return this.retrieveTargets(CompactLexicalTargetsResultSchema, request, routeToPeer, {
       compact: ['true'],
     })
@@ -129,12 +133,17 @@ export class LexicalRetrievalManager {
     request: LexicalTargetsRequest,
     routeToPeer: PeerRef | null,
     query?: PeerProtocolRequest['query']
-  ): Promise<Result | LexicalRetrievalResult> {
+  ): Promise<RetrievalPage<Result | LexicalRetrievalResult>> {
     const { matches_limit, ...body } = LexicalTargetsRequestSchema.parse(request)
     const options =
       matches_limit === undefined ? query : { ...query, matches_limit: [String(matches_limit)] }
     try {
-      return await this.delegate(LEXICAL_TARGETS_CAPABILITY, schema, body, routeToPeer, options)
+      return await delegate(
+        LEXICAL_TARGETS_CAPABILITY,
+        schema,
+        { body, ...(options && { query: options }) },
+        routeToPeer
+      )
     } catch (error) {
       // An executed search must never be repeated against a different capability.
       if (
@@ -145,36 +154,5 @@ export class LexicalRetrievalManager {
         throw error
       return this.retrieve(request, routeToPeer)
     }
-  }
-
-  private static async delegate<Result>(
-    capability: string,
-    schema: z.ZodType<Result>,
-    normalized: z.output<typeof LexicalRetrievalRequestSchema> & { evidence_for?: number },
-    routeToPeer: PeerRef | null,
-    query?: PeerProtocolRequest['query']
-  ): Promise<Result> {
-    const delegated = await PeerManager.delegate(
-      capability,
-      { body: normalized, ...(query && { query }) },
-      routeToPeer
-    )
-    const response = PeerProtocolResponseSchema.safeParse(delegated)
-    if (
-      !response.success ||
-      response.data.status !== 200 ||
-      !Object.prototype.hasOwnProperty.call(response.data, 'body')
-    ) {
-      throw new LexicalRetrievalDelegationError(
-        response.success
-          ? `Lexical retrieval Peer returned HTTP ${response.data.status}`
-          : 'Lexical retrieval Peer returned an invalid response'
-      )
-    }
-    const result = schema.safeParse(response.data.body)
-    if (!result.success) {
-      throw new LexicalRetrievalDelegationError('Lexical retrieval Peer returned an invalid result')
-    }
-    return result.data
   }
 }

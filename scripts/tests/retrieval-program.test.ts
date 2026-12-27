@@ -5,6 +5,12 @@ import {
   createPagedGraphRecallScript,
 } from '../../apps/web/src/components/recall/graph-recall-script.ts'
 import {
+  appendLexicalPage,
+  searchPosition,
+} from '../../apps/web/src/components/recall/recall-pages.ts'
+import {
+  Block,
+  mergeRetrievalItems,
   RetrievalItemSchema,
   RetrievalProgramErrorSchema,
   RetrievalProgramRequestSchema,
@@ -125,4 +131,68 @@ void test('paged graph requests quote input and look ahead at both traversal lev
     ],
   })
   assert.equal(result.diagnostics[0]?.feature_error?.feature, 'semantic')
+})
+
+void test('repeated entities keep their first score and all distinct reasons in contract order', () => {
+  const entity = 'block:1' as const
+  const reason = {
+    kind: 'propagation' as const,
+    seed: 'block:2' as const,
+    blocks: [entity],
+    relations: [],
+    contribution: 0.8,
+  }
+  const first = { entity, label: 'Result', score: 1, reasons: [reason] }
+  const next = {
+    entity,
+    label: null,
+    score: 0.5,
+    reasons: [{ kind: 'seed' as const, rank: 2 }, { ...reason }],
+  }
+  const combined = mergeRetrievalItems([first], [next])
+  assert.deepEqual(combined, [{ ...first, reasons: [next.reasons[0], reason] }])
+  assert.equal(first.reasons.length, 1)
+  assert.deepEqual(mergeRetrievalItems(combined, [next]), combined)
+  assert.equal(RetrievalItemSchema.safeParse(combined[0]).success, true)
+})
+
+void test('restoring lexical readers retains overlapping raw pages and the final position', () => {
+  const peer = '00000000-0000-4000-8000-000000000002'
+  const hit = (id: number, label = 'row') => ({
+    block: Block.parse({ id, resolver: 'test.reader', storage: null, content: 'test' }),
+    label,
+    evidence: 'terms' as const,
+    rank: 1,
+    excerpt: 'hit',
+  })
+  const previous = { peer, next_cursor: 'first', matches: [hit(1), hit(2)] }
+  const more = { peer, next_cursor: 'second', matches: [hit(2, 'updated'), hit(3)] }
+  const result = appendLexicalPage(previous, more)
+  assert.ok('matches' in result)
+  assert.deepEqual(
+    result.matches.map(({ block, label }) => [block.id, label]),
+    [
+      [1, 'row'],
+      [2, 'updated'],
+      [3, 'row'],
+    ]
+  )
+  assert.deepEqual(searchPosition(result), { peer, cursor: 'second' })
+  assert.equal(searchPosition({ ...result, next_cursor: null }), null)
+  assert.equal(previous.matches.length, 2)
+  const target = (matches: ReturnType<typeof hit>[]) => ({
+    block: hit(9).block,
+    label: 'owner',
+    matches,
+  })
+  const grouped = appendLexicalPage(
+    { peer, groups: [target(previous.matches)] },
+    { peer, groups: [target(more.matches)] }
+  )
+  assert.ok('groups' in grouped)
+  assert.equal(grouped.groups.length, 1)
+  assert.deepEqual(
+    grouped.groups[0]?.matches.map(({ block }) => block.id),
+    [1, 2, 3]
+  )
 })

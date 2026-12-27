@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Z } from 'zod-class'
+import { olderThan, takePage } from '../base/pagination'
 import { APIError, DBAPIClient } from '../base/db-api'
 
 export const JobStatus = {
@@ -99,13 +100,11 @@ export class Job extends Z.class({
     if (Array.isArray(options.status)) query = query.in('status', options.status)
     if (options.cursor) {
       const { created_at, id } = JobCursorSchema.parse(options.cursor)
-      query = query.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`)
+      query = query.or(olderThan('created_at', created_at, id))
     }
     const { data, count } = await query.throwOnError()
-    const rows = data ?? []
-    // Keep database precision for the cursor before Job converts timestamps into Dates.
-    const nextCursor = rows.length > size ? JobCursorSchema.parse(rows[size - 1]) : null
-    return { jobs: rows.slice(0, size).map((item) => Job.parse(item)), nextCursor, count }
+    const { items, nextCursor } = takePage(data ?? [], size, (row) => JobCursorSchema.parse(row))
+    return { jobs: items.map((item) => Job.parse(item)), nextCursor, count }
   }
 
   static async getAll(options: JobListOptions = {}): Promise<Job[]> {

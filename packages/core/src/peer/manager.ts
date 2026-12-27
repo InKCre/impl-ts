@@ -54,6 +54,16 @@ export class PeerManager {
     routeToPeer: PeerRef | null = null,
     parent?: Context
   ): Promise<JsonValue> {
+    return (await PeerManager.delegateWithPeer(capability, payload, routeToPeer, parent)).response
+  }
+
+  /** Keep the executing Peer when a follow-up request must use the same route. */
+  static async delegateWithPeer(
+    capability: CapabilityID,
+    payload: JsonValue,
+    routeToPeer: PeerRef | null = null,
+    parent?: Context
+  ): Promise<{ peer: PeerRef; response: JsonValue }> {
     return observeOperation(
       'peer.delegate',
       async (active) => {
@@ -71,7 +81,7 @@ export class PeerManager {
           }
           attempted += 1
           try {
-            return await outbound.execute(payload, active)
+            return { peer: candidate.peer.id, response: await outbound.execute(payload, active) }
           } catch (error) {
             if (error instanceof PeerRequestNotExecuted) {
               if (routeToPeer !== null) break

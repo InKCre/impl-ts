@@ -37,14 +37,17 @@ const programFixtures = JSON.parse(
 void test('SDK submits script source and continues with a stable session ID on the requested Peer', async (t) => {
   const peer = '00000000-0000-4000-8000-000000000002'
   const { graphRecall, ranked, valueResult } = programFixtures
-  const delegate = t.mock.method(PeerManager, 'delegate', async () => ({
-    status: 200,
-    body: ranked,
+  const delegate = t.mock.method(PeerManager, 'delegateWithPeer', async () => ({
+    peer,
+    response: { status: 200, body: ranked },
   }))
   const request = { script: graphRecall.script }
   assert.deepEqual(await RetrievalProgramManager.run(request), ranked)
 
-  delegate.mock.mockImplementation(async () => ({ status: 200, body: valueResult }))
+  delegate.mock.mockImplementation(async () => ({
+    peer,
+    response: { status: 200, body: valueResult },
+  }))
   const continuation = { script: '[(h.entity, h.text()) for h in hits]', session: ranked.session }
   const continued = await RetrievalProgramManager.run(continuation, peer)
   assert.deepEqual(continued, valueResult)
@@ -59,11 +62,11 @@ void test('SDK submits script source and continues with a stable session ID on t
 })
 
 void test('SDK surfaces structured script errors independently of the HTTP status', async (t) => {
-  const delegate = t.mock.method(PeerManager, 'delegate')
+  const delegate = t.mock.method(PeerManager, 'delegateWithPeer')
   for (const [index, error] of programFixtures.errors.entries()) {
     delegate.mock.mockImplementation(async () => ({
-      status: [422, 422, 429, 410, 409][index],
-      body: error,
+      peer: crypto.randomUUID(),
+      response: { status: [422, 422, 429, 410, 409][index], body: error },
     }))
     await assert.rejects(RetrievalProgramManager.run({ script: 'retrieve()' }), (cause) => {
       assert.ok(cause instanceof RetrievalProgramError)
@@ -496,17 +499,21 @@ void test('retrieval keeps continuations and never reroutes a target cursor or e
     await import('../../packages/core/dist/index.js')
   const calls = []
   let unavailable = false
-  t.mock.method(PeerManager, 'delegate', async (capability, request) => {
+  const peer = crypto.randomUUID()
+  t.mock.method(PeerManager, 'delegateWithPeer', async (capability, request) => {
     calls.push([capability, request])
     if (unavailable) throw new CapabilityDelegationUnavailable('unsupported')
     if (capability.includes('semantic'))
       return {
-        status: 200,
-        body: { profile: 4, metric: 'cosine', matches: [], next_cursor: 'vectors' },
+        peer,
+        response: {
+          status: 200,
+          body: { profile: 4, metric: 'cosine', matches: [], next_cursor: 'vectors' },
+        },
       }
     if (capability.endsWith('targets.v1'))
-      return { status: 200, body: { groups: [], next_cursor: 'targets' } }
-    return { status: 200, body: { matches: [], next_cursor: 'raw' } }
+      return { peer, response: { status: 200, body: { groups: [], next_cursor: 'targets' } } }
+    return { peer, response: { status: 200, body: { matches: [], next_cursor: 'raw' } } }
   })
   assert.equal(
     (await LexicalRetrievalManager.retrieve({ query: 't', limit: 100, cursor: 'x' })).next_cursor,
@@ -552,4 +559,174 @@ void test('retrieval keeps continuations and never reroutes a target cursor or e
     })
   )
   assert.equal(calls.length, 5)
+})
+
+void test('continuations stay with the actual executing Peer after initial failover', async (t) => {
+  const { CapabilityDelegationUnavailable } = await import('../../packages/core/dist/index.js')
+  let live = [crypto.randomUUID(), crypto.randomUUID()].map((id) => ({
+    id,
+    name: 'search',
+    created_at: new Date(),
+    updated_at: new Date(),
+    capabilities: [
+      {
+        id: 'core.feature_retrieval.lexical.v1',
+        inbound: {
+          protocol: 'core.peer.protocol.http.v1',
+          parameters: { method: 'POST', url: 'https://peer.test/' + id },
+        },
+      },
+    ],
+  }))
+  PeerManager.setupBuiltinOutbounds()
+  t.mock.method(PeerManager, 'getCurrentPeerRef', () => crypto.randomUUID())
+  t.mock.method(Peer.dbApi, 'from', () => ({
+    data: live,
+    select() {
+      return this
+    },
+    gt() {
+      return this
+    },
+    neq() {
+      return this
+    },
+    eq(_key, id) {
+      return { data: live.filter((peer) => peer.id === id) }
+    },
+  }))
+  t.mock.method(authStore, 'getToken', async () => 'test')
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    const { cursor } = JSON.parse(init.body)
+    calls.push({ peer: url.pathname.slice(1), cursor })
+    if (calls.length === 1)
+      return new Response(null, {
+        status: 503,
+        headers: { 'InkCre-Peer-Execution': 'not-executed' },
+      })
+    // A response body cannot select its own route.
+    return Response.json({ peer: calls[0].peer, matches: [], next_cursor: 'remote-only' })
+  })
+  const first = await LexicalRetrievalManager.retrieve({ query: 't' })
+  assert.notEqual(calls[0].peer, calls[1].peer)
+  assert.equal(first.peer, calls[1].peer)
+  const next = () =>
+    LexicalRetrievalManager.retrieve({ query: 't', cursor: first.next_cursor }, first.peer)
+  await next()
+  assert.deepEqual(calls[2], { peer: first.peer, cursor: 'remote-only' })
+  live = live.filter((peer) => peer.id !== first.peer)
+  await assert.rejects(next(), CapabilityDelegationUnavailable)
+  assert.equal(calls.length, 3)
+})
+
+void test('ranked capabilities share envelope validation and keep domain errors', async (t) => {
+  const {
+    SemanticRetrievalDelegationError,
+    SemanticRetrievalManager,
+    SemanticRetrievalRequestSchema,
+  } = await import('../../packages/core/dist/index.js')
+  const peer = crypto.randomUUID()
+  const delegate = t.mock.method(PeerManager, 'delegateWithPeer')
+  for (const response of [
+    {},
+    { status: 200 },
+    { status: 200, body: {} },
+    { status: 422, body: { private: 'not public' } },
+  ]) {
+    delegate.mock.mockImplementation(async () => ({ peer, response }))
+    for (const [manager, Failure] of [
+      [LexicalRetrievalManager, LexicalRetrievalDelegationError],
+      [SemanticRetrievalManager, SemanticRetrievalDelegationError],
+    ]) {
+      await assert.rejects(manager.retrieve({ query: 't' }), (error) => {
+        assert.ok(error instanceof Failure)
+        assert.doesNotMatch(error.message, /not public/)
+        return true
+      })
+    }
+  }
+  const defaults = SemanticRetrievalRequestSchema.parse({ query: 't' })
+  const explicit = SemanticRetrievalRequestSchema.parse({ query: 't', options: {} })
+  assert.deepEqual(defaults, explicit)
+  assert.notEqual(defaults.options, explicit.options)
+})
+
+void test('path exploration pages parallel relations without spending the distinct Block budget', async (t) => {
+  const { GraphNavigationRetrievalManager: graph, Relation } =
+    await import('../../packages/core/dist/index.js')
+  const block = (id) => Block.parse({ id, resolver: 'test.reader', storage: null, content: 'test' })
+  t.mock.method(Block, 'getMany', async (ids) => [...new Set(ids)].map(block))
+  // Many parallel edges, then the single edge which reaches the requested third Block.
+  const requests = []
+  t.mock.method(Relation, 'getEndpointPage', async ({ blockIds, endpoint, cursor, limit }) => {
+    requests.push([endpoint, cursor, limit])
+    if (![...blockIds].includes(1) || endpoint !== 'from_') return []
+    const top = (cursor ?? 10002) - 1
+    return Array.from({ length: Math.min(limit, top) }, (_, i) => {
+      const id = top - i
+      return { id, from_: 1, to_: id === 1 ? 3 : 2, content: 'edge' }
+    })
+  })
+  const path = await graph.findPath(1, 3, { direction: 'out', maxExploredBlocks: 3 })
+  assert.equal(path.status, 'found')
+  assert.deepEqual(path.block_path, [1, 3])
+  assert.deepEqual(path.relation_path, [1])
+  assert.ok(requests.length > 1)
+  assert.equal(
+    (await graph.findPath(1, 3, { direction: 'out', maxExploredBlocks: 2 })).status,
+    'limit_reached'
+  )
+})
+
+void test('a one-shot neighborhood filter is applied to both directions before paging', async (t) => {
+  const { GraphNavigationRetrievalManager: graph, Relation } =
+    await import('../../packages/core/dist/index.js')
+  const block = (id) => Block.parse({ id, resolver: 'test.reader', storage: null, content: 'test' })
+  t.mock.method(Block, 'getMany', async (ids) => [...new Set(ids)].map(block))
+  t.mock.method(Block, 'find', async (id) => block(id))
+  const seen = []
+  const edge = (id, from_, to_) => Relation.parse({ id, from_, to_, content: 'edge' })
+  t.mock.method(Relation, 'getEndpointPage', async ({ endpoint, contents }) => {
+    seen.push([...contents])
+    return endpoint === 'to_' ? [edge(4, 1, 1), edge(3, 2, 1)] : [edge(4, 1, 1), edge(2, 1, 3)]
+  })
+  const result = await graph.getBlockNeighborhood(1, {
+    contents: new Set(['edge']).values(),
+    limit: 2,
+  })
+  assert.deepEqual(seen, [['edge'], ['edge']])
+  assert.deepEqual(
+    result.graph.relations.map(({ id }) => id),
+    [4, 3]
+  )
+  assert.equal(result.next_cursor, 3)
+})
+
+void test('the smaller path frontier can expand in reverse without reversing the returned path', async (t) => {
+  const { GraphNavigationRetrievalManager: graph, Relation } =
+    await import('../../packages/core/dist/index.js')
+  const block = (id) => Block.parse({ id, resolver: 'test.reader', storage: null, content: 'test' })
+  const edges = [
+    [1, 2],
+    [1, 3],
+    [3, 4],
+    [4, 5],
+  ]
+    .map(([from_, to_], index) => Relation.parse({ id: index + 1, from_, to_, content: 'step' }))
+    .reverse()
+  t.mock.method(Block, 'getMany', async (ids) => [...new Set(ids)].map(block))
+  t.mock.method(Relation, 'getEndpointPage', async ({ blockIds, endpoint, contents }) => {
+    assert.deepEqual(contents, ['step'])
+    return edges.filter((row) => [...blockIds].includes(row[endpoint]))
+  })
+  const find = (from, to, direction, maxHops = 3) =>
+    graph.findPath(from, to, { direction, maxHops, contents: ['step'] })
+  const forward = await find(1, 5, 'out')
+  assert.deepEqual(forward.block_path, [1, 3, 4, 5])
+  assert.deepEqual(forward.relation_path, [2, 3, 4])
+  assert.deepEqual((await find(5, 1, 'in')).block_path, [5, 4, 3, 1])
+  assert.deepEqual((await find(5, 1, 'both')).relation_path, [4, 3, 2])
+  assert.equal((await find(1, 5, 'out', 2)).status, 'limit_reached')
+  assert.equal((await find(5, 1, 'out')).status, 'not_found')
 })

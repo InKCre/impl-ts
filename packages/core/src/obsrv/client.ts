@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { olderThan, takePage } from '../base/pagination'
 import { DatabaseClient, type DatabaseConnection } from '../base/client'
 import { PeerCapabilitySnapshotSchema, PEER_HTTP_PROTOCOL } from '../peer/contracts'
 import {
@@ -186,7 +187,7 @@ export class ObservabilityClient {
     if (query.cursor?.backend === 'postgresql') {
       // Retain the original timestamp string, including PostgreSQL microseconds.
       const { timestamp, id } = query.cursor
-      request = request.or(`timestamp.lt.${timestamp},and(timestamp.eq.${timestamp},id.lt.${id})`)
+      request = request.or(olderThan('timestamp', timestamp, id))
     }
     if (query.kind === 'log')
       request = request.or(
@@ -211,8 +212,12 @@ export class ObservabilityClient {
       throw new ObservabilityUnavailableError(
         'Observations could not be read from the selected backend.'
       )
-    const rows = result.data ?? []
-    const records = rows.slice(0, query.limit).map((row) => {
+    const { items, nextCursor } = takePage(result.data ?? [], query.limit, (row) => ({
+      backend: 'postgresql' as const,
+      timestamp: row.timestamp,
+      id: row.id,
+    }))
+    const records = items.map((row) => {
       const attributes = z.record(z.string(), z.unknown()).parse(row.attributes ?? {})
       return ObservationRecordSchema.parse({
         ...row,
@@ -222,11 +227,10 @@ export class ObservabilityClient {
         attributes,
       })
     })
-    const last = rows.length > query.limit ? rows[query.limit - 1] : undefined
     return {
       records,
-      truncated: last !== undefined,
-      next_cursor: last ? { backend: 'postgresql', timestamp: last.timestamp, id: last.id } : null,
+      truncated: nextCursor !== null,
+      next_cursor: nextCursor,
       since: query.since,
       until: query.until,
       backend,

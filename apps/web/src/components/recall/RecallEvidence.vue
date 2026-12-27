@@ -2,41 +2,54 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
-import { LexicalRetrievalManager, type LexicalRecallMatch, type RecallGroup } from '@inkcre/core'
+import {
+  LexicalRetrievalManager,
+  type LexicalRecallMatch,
+  type PeerRef,
+  type RecallGroup,
+} from '@inkcre/core'
 import { useContinuation } from '@/composables/use-continuation'
+import { mergeMatches, searchPosition, type SearchPosition } from './recall-pages'
 import LoadMore from '@/components/LoadMore.vue'
 
-const props = defineProps<{ query: string; group: RecallGroup<LexicalRecallMatch> }>()
+const props = defineProps<{
+  query: string
+  peer?: PeerRef
+  group: RecallGroup<LexicalRecallMatch>
+}>()
 defineEmits<{ inspect: [block: number] }>()
 const { t } = useI18n()
 const evidence = shallowRef<LexicalRecallMatch[]>([])
-const pages = useContinuation<{ cursor?: string }>()
+const pages = useContinuation<Partial<SearchPosition>>()
 const total = computed(() => props.group.matchesTotal)
 
 watch(
-  [() => props.group, () => props.query],
+  [() => props.group, () => props.query, () => props.peer],
   () => {
     evidence.value = props.group.matches
-    pages.reset((total.value ?? 0) > evidence.value.length ? {} : null)
+    pages.reset((total.value ?? 0) > evidence.value.length ? { peer: props.peer } : null)
   },
   { immediate: true }
 )
 
 function loadMore() {
   return pages.advance(
-    (position) =>
-      LexicalRetrievalManager.retrieveCompactRecall({
-        query: props.query,
-        evidence_for: props.group.block.id,
-        ...position,
-      }),
+    ({ cursor, peer }) =>
+      LexicalRetrievalManager.retrieveCompactRecall(
+        {
+          query: props.query,
+          evidence_for: props.group.block.id,
+          ...(cursor && { cursor }),
+        },
+        peer
+      ),
     (page) => {
       if (!('groups' in page)) throw new Error('Expected grouped evidence')
-      const matches = new Map(evidence.value.map((row) => [row.block.id, row]))
-      for (const group of page.groups)
-        for (const match of group.matches) matches.set(match.block.id, match)
-      evidence.value = [...matches.values()]
-      return page.next_cursor ? { cursor: page.next_cursor } : null
+      evidence.value = mergeMatches(
+        evidence.value,
+        page.groups.flatMap((group) => group.matches)
+      )
+      return searchPosition(page)
     }
   )
 }

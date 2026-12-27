@@ -14,9 +14,11 @@ import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
   LexicalRetrievalManager,
+  mergeRetrievalItems,
   SemanticRetrievalManager,
   ResolverCache,
   type Resolver,
+  type PeerRef,
   type SemanticRetrievalResult,
   presentRecallGroups,
   type LexicalRecallMatch,
@@ -30,6 +32,13 @@ import router from '@/router'
 import { useContinuation } from '@/composables/use-continuation'
 import LoadMore from '@/components/LoadMore.vue'
 import RecallEvidence from '@/components/recall/RecallEvidence.vue'
+import {
+  appendLexicalPage,
+  mergeGroups,
+  searchPosition,
+  type LexicalPage,
+  type SearchPosition,
+} from '@/components/recall/recall-pages'
 import { extensionHostRestoreState } from '@/core'
 import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/BlockInspectorPopup.vue'
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
@@ -70,19 +79,20 @@ const semanticMatches = shallowRef<
   }[]
 >([])
 const status = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
+const lexicalPeer = shallowRef<PeerRef>()
 const matches = shallowRef<RecallGroup<LexicalRecallMatch>[]>([])
 const programResult = shallowRef<RetrievalProgramResult | null>(null)
 const programLabels = computed(() => recallLabels(programResult.value?.items ?? []))
 const error = shallowRef<Error | null>(null)
 const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
-type Position = RecallPosition | { kind: 'semantic'; cursor: string }
+type Position = RecallPosition | (SearchPosition & { kind: 'semantic' })
 const pages = useContinuation<Position>()
 const nextStartsNewGroup = computed(
   () => pages.state.next?.kind === 'graph' && pages.state.next.neighbor === 0
 )
 const unavailableFeature = computed(() => partialFeature(programResult.value))
 let generation = 0
-let pendingRecall: RecallSearchResult | undefined
+let pendingRecall: LexicalPage | undefined
 
 const currentInfoBaseRoute = computed(() => infoBaseRouter.current.value)
 const routeQuery = computed(() => {
@@ -96,10 +106,10 @@ const routeMode = computed(() => {
 
 async function readPage(query: string, position?: Position, restored?: RecallSearchResult) {
   if (position?.kind === 'semantic' || (!position && routeMode.value === 'semantic')) {
-    const result = await SemanticRetrievalManager.retrieve({
-      query,
-      ...(position && { cursor: position.cursor }),
-    })
+    const result = await SemanticRetrievalManager.retrieve(
+      { query, ...(position && { cursor: position.cursor }) },
+      position?.peer
+    )
     return { kind: 'semantic' as const, result }
   }
   const result =
@@ -129,45 +139,26 @@ async function preview(match: SemanticMatch, current: number) {
 
 function appendPage(page: Awaited<ReturnType<typeof readPage>>): Position | null {
   if (page.kind === 'semantic') {
-    const { matches: rows, next_cursor } = page.result
+    const { matches: rows } = page.result
     const keys = new Set(
       semanticMatches.value.map(({ match }) => match.type + ':' + match.entity.id)
     )
     const appended = rows.filter((match) => !keys.has(match.type + ':' + match.entity.id))
     semanticMatches.value = [...semanticMatches.value, ...appended.map((match) => ({ match }))]
     for (const match of appended) void preview(match, generation)
-    return next_cursor ? { kind: 'semantic', cursor: next_cursor } : null
+    const position = searchPosition(page.result)
+    return position && { kind: 'semantic', ...position }
   }
   if (page.kind === 'program') {
-    const current = programResult.value
-    const items = new Map((current?.items ?? []).map((item) => [item.entity, item]))
-    for (const item of page.result.items ?? []) {
-      const previous = items.get(item.entity)
-      if (!previous) items.set(item.entity, item)
-      else items.set(item.entity, { ...previous, reasons: [...previous.reasons, ...item.reasons] })
+    programResult.value = {
+      ...page.result,
+      items: mergeRetrievalItems(programResult.value?.items ?? [], page.result.items ?? []),
     }
-    programResult.value = { ...page.result, items: [...items.values()] }
   } else {
-    const current = new Map(matches.value.map((group) => [group.block.id, group]))
-    for (const group of page.groups) {
-      const previous = current.get(group.block.id)
-      if (!previous) current.set(group.block.id, group)
-      else {
-        const distinct = new Map(
-          [...previous.matches, ...group.matches].map((row) => [row.block.id, row])
-        )
-        current.set(group.block.id, { ...previous, matches: [...distinct.values()] })
-      }
-    }
-    matches.value = [...current.values()]
+    lexicalPeer.value = page.result.peer
+    matches.value = mergeGroups(matches.value, page.groups)
     if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) {
-      const base = pendingRecall
-      const result = page.result
-      if (base && 'groups' in base && 'groups' in result)
-        pendingRecall = { ...result, groups: [...base.groups, ...result.groups] }
-      else if (base && 'matches' in base && 'matches' in result)
-        pendingRecall = { ...result, matches: [...base.matches, ...result.matches] }
-      else pendingRecall = result
+      pendingRecall = appendLexicalPage(pendingRecall, page.result)
     }
   }
   return recallPosition(page.result)
@@ -182,6 +173,7 @@ async function retrieve(query: string, restored?: RecallSearchResult): Promise<v
   const current = ++generation
   pages.reset()
   matches.value = []
+  lexicalPeer.value = undefined
   programResult.value = null
   semanticMatches.value = []
   error.value = null
@@ -375,7 +367,12 @@ function refresh(): void {
               <span>{{ t(`infoBase.list.evidence.${match.matches[0]!.evidence}`) }}</span>
             </span>
           </button>
-          <RecallEvidence :group="match" :query="routeQuery" @inspect="inspect" />
+          <RecallEvidence
+            :group="match"
+            :query="routeQuery"
+            :peer="lexicalPeer"
+            @inspect="inspect"
+          />
         </li>
       </ol>
       <ol v-else-if="semanticMatches.length" class="info-base-list-view__matches">
