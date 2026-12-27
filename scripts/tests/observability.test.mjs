@@ -81,6 +81,22 @@ void test('default database query is bounded, preserves legacy records and captu
   assert.equal(result.records[0].body.length, 8193)
   assert.deepEqual(result.records[0].attributes.legacy, { nested: ['metadata'] })
   assert.equal(result.truncated, true)
+  assert.deepEqual(result.next_cursor, {
+    backend: 'postgresql',
+    timestamp: record.timestamp,
+    id: 7,
+  })
+  await client.query({ ...range, cursor: result.next_cursor })
+  assert.ok(
+    calls
+      .at(-1)
+      .url.searchParams.getAll('or')
+      .includes(`(timestamp.lt.${record.timestamp},and(timestamp.eq.${record.timestamp},id.lt.7))`)
+  )
+  await assert.rejects(
+    client.query({ ...range, cursor: { backend: 'loki', timestamp_ns: '100', consumed: 0 } }),
+    ObservabilityUnavailableError
+  )
   const logCall = calls[1]
   assert.equal(logCall.url.origin, 'https://a.example')
   assert.equal(logCall.headers.get('Authorization'), 'Bearer token-a')

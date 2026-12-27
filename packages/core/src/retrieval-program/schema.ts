@@ -64,11 +64,6 @@ export const RetrievalItemSchema = z.strictObject({
     .array(RetrievalReasonSchema)
     .refine(
       (reasons) =>
-        reasons.filter(({ kind }) => kind === 'propagation' || kind === 'structure').length <= 8,
-      'Expected at most eight graph reasons'
-    )
-    .refine(
-      (reasons) =>
         reasons.every(
           ({ kind }, index) =>
             index === 0 || reasonOrder[reasons[index - 1]!.kind] <= reasonOrder[kind]
@@ -90,6 +85,13 @@ export const RetrievalProgramRequestSchema = z.strictObject({
 export const RetrievalProgramErrorSchema = z.strictObject({
   kind: z.enum(['preflight', 'runtime', 'limit', 'session_expired', 'session_conflict']),
   message: z.string(),
+  feature_error: z
+    .object({
+      feature: FeatureSchema,
+      code: z.enum(['unavailable', 'failed']),
+      message: z.string(),
+    })
+    .nullish(),
   line: z.number().int().nullish(),
   column: z.number().int().nullish(),
   limit: z.string().nullish(),

@@ -490,3 +490,66 @@ void test('a pool follows the host registry and archived blocks keep their physi
   const bytes = await catalog.getRawContent({ id: 1, storage: target.id, content })
   assert.equal(new TextDecoder().decode(bytes), pointer)
 })
+
+void test('retrieval keeps continuations and never reroutes a target cursor or evidence request to raw search', async (t) => {
+  const { SemanticRetrievalManager, CapabilityDelegationUnavailable } =
+    await import('../../packages/core/dist/index.js')
+  const calls = []
+  let unavailable = false
+  t.mock.method(PeerManager, 'delegate', async (capability, request) => {
+    calls.push([capability, request])
+    if (unavailable) throw new CapabilityDelegationUnavailable('unsupported')
+    if (capability.includes('semantic'))
+      return {
+        status: 200,
+        body: { profile: 4, metric: 'cosine', matches: [], next_cursor: 'vectors' },
+      }
+    if (capability.endsWith('targets.v1'))
+      return { status: 200, body: { groups: [], next_cursor: 'targets' } }
+    return { status: 200, body: { matches: [], next_cursor: 'raw' } }
+  })
+  assert.equal(
+    (await LexicalRetrievalManager.retrieve({ query: 't', limit: 100, cursor: 'x' })).next_cursor,
+    'raw'
+  )
+  assert.equal(
+    (
+      await LexicalRetrievalManager.retrieveCompactRecall({
+        query: ' t ',
+        limit: 27,
+        cursor: 'y',
+        evidence_for: 8,
+        matches_limit: 21,
+      })
+    ).next_cursor,
+    'targets'
+  )
+  assert.equal(
+    (await SemanticRetrievalManager.retrieve({ query: 't', cursor: 'z', options: { limit: 100 } }))
+      .next_cursor,
+    'vectors'
+  )
+  assert.deepEqual(calls[0][1].body, { query: 't', limit: 100, cursor: 'x' })
+  assert.deepEqual(calls[1][1], {
+    body: { query: 't', limit: 27, cursor: 'y', evidence_for: 8 },
+    query: { compact: ['true'], matches_limit: ['21'] },
+  })
+  assert.equal(calls[2][1].body.cursor, 'z')
+  unavailable = true
+  for (const request of [{ cursor: 'y' }, { evidence_for: 8 }]) {
+    await assert.rejects(
+      LexicalRetrievalManager.retrieveCompactRecall({ query: 't', ...request }),
+      CapabilityDelegationUnavailable
+    )
+  }
+  assert.equal(calls.length, 5)
+  await assert.rejects(LexicalRetrievalManager.retrieve({ query: 't', limit: 101 }))
+  await assert.rejects(
+    LexicalRetrievalManager.retrieveRecall({
+      query: 't',
+      evidence_for: 8,
+      filters: { storage: { eq: 1 } },
+    })
+  )
+  assert.equal(calls.length, 5)
+})

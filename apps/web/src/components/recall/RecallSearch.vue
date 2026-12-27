@@ -11,6 +11,8 @@ import {
 } from '@inkcre/core'
 
 import router from '@/router'
+import LoadMore from '@/components/LoadMore.vue'
+import { useContinuation } from '@/composables/use-continuation'
 import { closeRecallSearch, openRecallSearch, recallSearchOpen } from './recall-search'
 
 const route = useRoute()
@@ -26,6 +28,19 @@ const matches = shallowRef<LexicalRetrievalMatch[]>([])
 const selected = ref<BlockRef[]>([])
 const delegationUnavailable = ref(false)
 let generation = 0
+const pages = useContinuation<string>()
+
+function loadMore() {
+  return pages.advance(
+    (cursor) => LexicalRetrievalManager.retrieve({ query: query.value.trim(), cursor }),
+    (page) => {
+      const unique = new Map(matches.value.map((match) => [match.block.id, match]))
+      for (const match of page.matches) unique.set(match.block.id, match)
+      matches.value = [...unique.values()]
+      return page.next_cursor
+    }
+  )
+}
 
 const isGraphActive = computed(() => String(route.name ?? '').startsWith('InfoBaseGraph'))
 
@@ -37,7 +52,10 @@ function onShortcut(event: KeyboardEvent): void {
 }
 
 onMounted(() => window.addEventListener('keydown', onShortcut))
-onUnmounted(() => window.removeEventListener('keydown', onShortcut))
+onUnmounted(() => {
+  generation++
+  window.removeEventListener('keydown', onShortcut)
+})
 
 async function search(): Promise<void> {
   const value = query.value.trim()
@@ -54,9 +72,11 @@ async function search(): Promise<void> {
   status.value = 'loading'
   delegationUnavailable.value = false
   matches.value = []
+  pages.reset()
   try {
     const result = await LexicalRetrievalManager.retrieve({ query: value, limit: 20 })
     if (current !== generation) return
+    pages.reset(result.next_cursor)
     matches.value = result.matches
     status.value = 'ready'
   } catch (cause) {
@@ -89,6 +109,7 @@ watch(
     generation++
     selected.value = []
     matches.value = []
+    pages.reset()
     status.value = 'idle'
   },
   { flush: 'sync' }
@@ -99,6 +120,7 @@ watch(
   () => {
     generation++
     matches.value = []
+    pages.reset()
     status.value = 'idle'
   },
   { flush: 'sync' }
@@ -171,6 +193,7 @@ watch(
           <strong>{{ match.label }}</strong>
           <span>{{ match.excerpt }}</span>
         </button>
+        <LoadMore :state="pages.state" @load="loadMore" />
       </div>
     </section>
   </InkPopup>

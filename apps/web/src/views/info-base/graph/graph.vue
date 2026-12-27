@@ -20,6 +20,7 @@ import {
   type MeasuredNode,
 } from './graph-layouts'
 import { useGraphScene } from './useGraphScene'
+import LoadMore from '@/components/LoadMore.vue'
 
 const { t } = useI18n()
 const container = ref<HTMLElement | null>(null)
@@ -49,6 +50,10 @@ const {
   edges,
   status,
   delegationUnavailable,
+  pages,
+  loadMore,
+  nextStartsNewGroup,
+  missingFeature,
   scale,
   direction,
   expansionMode,
@@ -254,7 +259,13 @@ function onNodeDragStop(event: NodeDragEvent): void {
 watch(
   [sceneKey, scale],
   () => {
-    if (expansionMode.value === 'incremental' && status.value === 'ready') return
+    const kind = scene.sceneAddress.value?.type
+    if (
+      expansionMode.value === 'incremental' &&
+      status.value === 'ready' &&
+      (kind === 'relation' || kind === 'block')
+    )
+      return
     void loadScene()
   },
   { immediate: true }
@@ -311,11 +322,18 @@ function closeSidePanel(): void {
     <header class="graph-view__toolbar">
       <div class="graph-view__context">
         <h1>{{ sceneDescription }}</h1>
+        <p v-if="missingFeature" role="status">{{ t(`recall.partial.${missingFeature}`) }}</p>
         <p v-if="status === 'ready'">
           {{ t('infoBase.graph.stats', { blocks: nodes.length, relations: edges.length }) }}
         </p>
       </div>
       <div class="graph-view__actions">
+        <LoadMore
+          :state="pages.state"
+          :disabled="scene.transitioning.value"
+          :label="nextStartsNewGroup ? t('recall.nextSeeds') : undefined"
+          @load="loadMore"
+        />
         <InkButton
           v-if="focalRelation !== null"
           :text="t('infoBase.graph.relationDetails')"
@@ -363,7 +381,7 @@ function closeSidePanel(): void {
       :state="status === 'error' ? 'error' : 'empty'"
       :title="
         status === 'empty'
-          ? t('infoBase.graph.emptyTitle')
+          ? t(nextStartsNewGroup ? 'recall.emptyGroup' : 'infoBase.graph.emptyTitle')
           : status === 'missing'
             ? t('infoBase.graph.missingTitle')
             : status === 'not-found'

@@ -23,8 +23,7 @@
     margin-inline: auto;
   }
 
-  &__help,
-  &__match-details {
+  &__help {
     @include apply-font(body-sm);
     color: sys-var(color, text, subtle);
     margin-top: sys-var(space, sm);

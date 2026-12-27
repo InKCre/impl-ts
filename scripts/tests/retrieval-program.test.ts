@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createGraphRecallScript } from '../../apps/web/src/components/recall/graph-recall-script.ts'
+import {
+  createGraphRecallScript,
+  createPagedGraphRecallScript,
+} from '../../apps/web/src/components/recall/graph-recall-script.ts'
 import {
   RetrievalItemSchema,
   RetrievalProgramErrorSchema,
@@ -76,7 +79,7 @@ void test('script diagnostics preserve all five error kinds and preflight positi
   )
 })
 
-void test('items retain feature evidence and bound graph reasons', () => {
+void test('items retain all feature and graph reasons in order', () => {
   const [direct, related] = fixtures.ranked.items
   assert.ok(direct && related)
   const reasons = [
@@ -92,11 +95,34 @@ void test('items retain feature evidence and bound graph reasons', () => {
   assert.deepEqual(RetrievalItemSchema.parse(item), item)
   assert.equal(
     RetrievalItemSchema.safeParse({ ...item, reasons: [...feature, ...graph, ...graph] }).success,
-    false
+    true
   )
   assert.equal(RetrievalItemSchema.safeParse({ ...item, entity: 'block:01' }).success, false)
   assert.equal(
     RetrievalItemSchema.safeParse({ ...item, reasons: [...graph, ...feature] }).success,
     false
   )
+})
+
+void test('paged graph requests quote input and look ahead at both traversal levels', () => {
+  const query = 'quoted "seed"\n\0'
+  const script = createPagedGraphRecallScript(query, { kind: 'graph', seed: 10, neighbor: 40 })
+  assert.ok(script.includes(`hybrid(${JSON.stringify(query)}, limit=6, offset=10)`))
+  assert.ok(script.includes('propagate(depth=2, limit=21, offset=40)'))
+  assert.ok(script.includes('neighbors[:20]'))
+  assert.throws(
+    () => createPagedGraphRecallScript(query, { kind: 'graph', seed: 0, neighbor: -1 }),
+    RangeError
+  )
+  const result = RetrievalProgramResultSchema.parse({
+    session: fixtures.ranked.session,
+    diagnostics: [
+      {
+        kind: 'runtime',
+        message: 'Partial results',
+        feature_error: { feature: 'semantic', code: 'unavailable', message: 'Unavailable' },
+      },
+    ],
+  })
+  assert.equal(result.diagnostics[0]?.feature_error?.feature, 'semantic')
 })

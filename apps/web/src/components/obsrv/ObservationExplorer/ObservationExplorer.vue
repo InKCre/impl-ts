@@ -2,6 +2,8 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
+import { useContinuation } from '@/composables/use-continuation'
+import LoadMore from '@/components/LoadMore.vue'
 import { InkButton, InkDropdown, InkForm, InkInput, InkLoading } from '@inkcre/ui-web'
 import {
   configStore,
@@ -36,6 +38,8 @@ const windowLimited = ref(false)
 const status = ref<ObservabilityStatus | null>(null)
 const loading = ref(false)
 const error = ref(false)
+const pages = useContinuation<NonNullable<ObservationPage['next_cursor']>>()
+const readingHistory = ref(false)
 const statusError = ref(false)
 const validationError = ref('')
 const expanded = ref<string | null>(null)
@@ -107,8 +111,28 @@ function relatedJob(record: ObservationRecord): number | null {
   return legacy ? Number(legacy[1]) : null
 }
 
+function loadMore() {
+  const previous = page.value
+  const backend = client
+  if (!backend || loading.value || !previous) return
+  return pages.advance(
+    (cursor) =>
+      backend.query({
+        ...applied,
+        since: previous.since,
+        until: previous.until,
+        cursor,
+      }),
+    (next) => {
+      page.value = { ...next, records: [...previous.records, ...next.records] }
+      readingHistory.value = true
+      return next.next_cursor
+    }
+  )
+}
+
 async function refresh(): Promise<void> {
-  if (loading.value) return
+  if (loading.value || pages.state.loading) return
   if (client === null) {
     try {
       client = createObservabilityClient()
@@ -140,6 +164,8 @@ async function refresh(): Promise<void> {
   hasLoaded.value = true
   if (queryResult.status === 'fulfilled') {
     page.value = queryResult.value
+    pages.reset(queryResult.value.next_cursor)
+    readingHistory.value = false
     windowLimited.value = appliedSince === null && defaultWindow.limited
   } else error.value = true
   if (statusResult.status === 'fulfilled') status.value = statusResult.value
@@ -182,6 +208,8 @@ function apply(): void {
   }
   generation++
   loading.value = false
+  pages.reset()
+  readingHistory.value = false
   hasLoaded.value = false
   page.value = null
   expanded.value = null
@@ -197,7 +225,8 @@ function correlate(record: ObservationRecord, field: 'trace' | 'peer' | 'operati
 
 const { pause, resume } = useIntervalFn(
   () => {
-    if (!error.value && !validationError.value) void refresh()
+    if (!error.value && !validationError.value && !readingHistory.value && !pages.state.failed)
+      void refresh()
   },
   () => props.pollingInterval,
   { immediate: false }
@@ -205,6 +234,7 @@ const { pause, resume } = useIntervalFn(
 watch(
   () => props.jobClosedAt,
   () => {
+    if (readingHistory.value || pages.state.loading) return
     generation++
     loading.value = false
     void refresh()
@@ -383,7 +413,11 @@ onUnmounted(() => {
       <p v-else-if="partialJobWindow" class="observation-explorer__warning" role="status">
         {{ t('observability.partialJobWindow') }}
       </p>
-      <p v-if="page.truncated" class="observation-explorer__warning" role="status">
+      <p
+        v-if="page.truncated && !page.next_cursor"
+        class="observation-explorer__warning"
+        role="status"
+      >
         {{ t('observability.truncated') }}
       </p>
     </div>
@@ -394,6 +428,12 @@ onUnmounted(() => {
       <InkButton :text="t('common.retry')" @click="refresh" />
     </div>
     <InkLoading v-if="loading" variant="spinner" size="sm" :label="t('logs.loading')" />
+    <p
+      v-else-if="enablePolling && (readingHistory || pages.state.failed)"
+      class="observation-explorer__hint"
+    >
+      {{ t('observability.readingHistory') }}
+    </p>
     <p v-else-if="enablePolling && !error" class="observation-explorer__hint">
       {{ t('logs.autoUpdating') }}
     </p>
@@ -474,6 +514,7 @@ onUnmounted(() => {
         </div>
       </li>
     </ol>
+    <LoadMore :state="pages.state" :disabled="loading" @load="loadMore" />
   </section>
 </template>
 
