@@ -1757,6 +1757,32 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
+async function advertiseRetrieval(page: Page, endpoint: string, current: () => string) {
+  await page.route('**/peers?**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const peers = await response.json()
+    const peer = peers.find(
+      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
+    )
+    if (peer) {
+      const capability = current()
+      const family = capability.slice(0, capability.lastIndexOf('.') + 1)
+      peer.capabilities = [
+        ...peer.capabilities.filter(({ id }: { id: string }) => !id.startsWith(family)),
+        {
+          id: capability,
+          inbound: {
+            protocol: 'core.peer.protocol.http.v1',
+            parameters: { method: 'POST', url: endpoint },
+          },
+        },
+      ]
+    }
+    await route.fulfill({ response, json: peers })
+  })
+}
+
 test('Recall uses feature search directly and submits a safely quoted graph script to v2', async ({
   page,
 }) => {
@@ -1773,29 +1799,7 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
     lexicalQueries.push(route.request().postDataJSON().query)
     await route.continue()
   })
-  await page.route('**/peers?**', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue()
-    const response = await route.fetch()
-    const peers = await response.json()
-    const peer = peers.find(
-      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
-    )
-    if (peer) {
-      peer.capabilities = [
-        ...peer.capabilities.filter(
-          ({ id }: { id: string }) => !id.startsWith('core.retrieval_program.')
-        ),
-        {
-          id: capability,
-          inbound: {
-            protocol: 'core.peer.protocol.http.v1',
-            parameters: { method: 'POST', url: endpoint },
-          },
-        },
-      ]
-    }
-    await route.fulfill({ response, json: peers })
-  })
+  await advertiseRetrieval(page, endpoint, () => capability)
 
   function simpleScript(query: string): string {
     return `(lexical("${query}", limit=20) | semantic("${query}", limit=20)).top(5).propagate(depth=2)`
@@ -2261,6 +2265,11 @@ test('search keeps earlier pages on failure and pages evidence independently', a
   }
   let retries = 0
   const cursors: string[] = []
+  await advertiseRetrieval(
+    page,
+    `${coreUrl}lexical-retrieval/targets`,
+    () => 'core.feature_retrieval.lexical.targets.v1'
+  )
   await page.route(`${coreUrl}lexical-retrieval/targets**`, async (route) => {
     if (route.request().method() !== 'POST') return route.continue()
     const { query, cursor, evidence_for } = route.request().postDataJSON()
@@ -2306,26 +2315,7 @@ test('paged graph recall continues neighbors and then the next seed group', asyn
   const endpoint = `${coreUrl}retrieval/programs`
   const capability = 'core.retrieval_program.v3'
   const scripts: string[] = []
-  await page.route('**/peers?**', async (route) => {
-    if (route.request().method() !== 'GET') return route.continue()
-    const response = await route.fetch()
-    const peers = await response.json()
-    const peer = peers.find(
-      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
-    )
-    if (peer)
-      peer.capabilities = [
-        ...peer.capabilities.filter(({ id }: { id: string }) => id !== capability),
-        {
-          id: capability,
-          inbound: {
-            protocol: 'core.peer.protocol.http.v1',
-            parameters: { method: 'POST', url: endpoint },
-          },
-        },
-      ]
-    await route.fulfill({ response, json: peers })
-  })
+  await advertiseRetrieval(page, endpoint, () => capability)
   await page.route(endpoint, async (route) => {
     if (route.request().method() !== 'POST') return route.continue()
     const { script } = route.request().postDataJSON()
@@ -2363,4 +2353,51 @@ test('paged graph recall continues neighbors and then the next seed group', asyn
   expect(scripts).toHaveLength(3)
   expect(scripts[1]).toContain('propagate(depth=2, limit=21, offset=20)')
   expect(scripts[2]).toContain('hybrid("pages", limit=6, offset=5)')
+})
+
+test('graph and solved content both continue past twenty incident relations', async ({ page }) => {
+  const headers = { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }
+  const created = await fetch(`${postgrestUrl}blocks`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'return=representation' },
+    body: JSON.stringify(
+      Array.from({ length: 24 }, (_, i) => ({
+        resolver: 'core.text.v1',
+        storage: null,
+        content: `Paging fixture ${i}`,
+      }))
+    ),
+  })
+  expect(created.status).toBe(201)
+  const blocks: { id: number }[] = await created.json()
+  const [first, ...targets] = blocks
+  try {
+    const related = await fetch(`${postgrestUrl}relations`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(
+        targets.map((target) => ({ from_: first.id, to_: target.id, content: 'annotation' }))
+      ),
+    })
+    expect(related.status).toBe(201)
+    await page.goto(`/info-base/graph?focal_block=${first.id}`)
+    const toolbar = page.locator('.graph-view__toolbar')
+    await expect(toolbar).toContainText('21 entries · 20 relations')
+    await toolbar.getByRole('button', { name: 'Load More', exact: true }).click()
+    await expect(toolbar).toContainText('24 entries · 23 relations')
+    await expect(toolbar.getByRole('button', { name: 'Load More', exact: true })).toHaveCount(0)
+    await page.goto(`/info-base/list/blocks/${first.id}/content`)
+    const links = page.locator('.solved-content-popup__related')
+    const more = links.getByRole('button', { name: 'Load More', exact: true })
+    await expect(more).toBeVisible()
+    await more.click()
+    await expect(more).toHaveCount(0)
+    await expect(links.getByRole('button')).toHaveCount(23)
+  } finally {
+    const deleted = await fetch(
+      `${postgrestUrl}blocks?id=in.(${blocks.map((row) => row.id).join(',')})`,
+      { method: 'DELETE', headers }
+    )
+    expect(deleted.status).toBe(204)
+  }
 })
