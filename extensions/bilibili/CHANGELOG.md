@@ -1,5 +1,12 @@
 # Bilibili Extension
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [73a401c]
+  - @inkcre/core@0.4.15
+
 ## 0.5.1
 
 ### Patch Changes
