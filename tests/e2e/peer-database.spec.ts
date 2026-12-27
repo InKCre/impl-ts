@@ -1783,7 +1783,7 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
     if (peer) {
       peer.capabilities = [
         ...peer.capabilities.filter(
-          ({ id }: { id: string }) => id !== capabilityV1 && id !== capabilityV2
+          ({ id }: { id: string }) => !id.startsWith('core.retrieval_program.')
         ),
         {
           id: capability,
@@ -2240,3 +2240,127 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
 })
 
 registerGitHubNativeTests()
+
+test('search keeps earlier pages on failure and pages evidence independently', async ({ page }) => {
+  const fixture = (id: number, total = 1) => {
+    const block = { id, resolver: 'test.uninstalled', storage: null, content: 'content' }
+    return {
+      block,
+      label: 'Reading target ' + id,
+      matches_total: total,
+      matches: [
+        {
+          block: { id, resolver: block.resolver },
+          label: 'Hit ' + id,
+          excerpt: 'Evidence ' + id,
+          evidence: 'terms',
+          rank: 1,
+        },
+      ],
+    }
+  }
+  let retries = 0
+  const cursors: string[] = []
+  await page.route(`${coreUrl}lexical-retrieval/targets**`, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const { query, cursor, evidence_for } = route.request().postDataJSON()
+    const headers = { 'Access-Control-Allow-Origin': '*' }
+    if (query !== 'pages') return route.continue()
+    if (evidence_for === 8) {
+      cursors.push(cursor ?? 'evidence-start')
+      return route.fulfill({
+        headers,
+        json: cursor
+          ? { groups: [fixture(11)], next_cursor: null }
+          : { groups: [fixture(8), fixture(10)], next_cursor: 'next-evidence' },
+      })
+    }
+    if (!cursor)
+      return route.fulfill({ headers, json: { groups: [fixture(8, 3)], next_cursor: 'second' } })
+    expect(cursor).toBe('second')
+    if (!retries++) return route.fulfill({ headers, status: 503, json: { message: 'retry me' } })
+    await route.fulfill({ headers, json: { groups: [fixture(9)], next_cursor: null } })
+  })
+  await page.goto('/?q=pages')
+  const list = page.locator('.info-base-list-view__results')
+  await expect(list.getByText('Reading target 8')).toBeVisible()
+  await list.locator('summary').click()
+  const evidence = list.getByRole('button', { name: 'Load more matching evidence' })
+  await evidence.click()
+  await expect(list.getByText('Evidence 10')).toBeVisible()
+  await evidence.click()
+  await expect(list.getByText('Evidence 11')).toBeVisible()
+  await expect(evidence).toHaveCount(0)
+  expect(cursors).toEqual(['evidence-start', 'next-evidence'])
+  await list.getByRole('button', { name: 'Load More', exact: true }).click()
+  await expect(list.getByRole('alert')).toBeVisible()
+  await expect(list.getByText('Reading target 8')).toBeVisible()
+  await list.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(list.getByText('Reading target 9')).toBeVisible()
+  await expect(list.getByText('Evidence 11')).toBeVisible()
+  await expect(list.getByRole('button', { name: 'Load More', exact: true })).toHaveCount(0)
+  expect(retries).toBe(2)
+})
+
+test('paged graph recall continues neighbors and then the next seed group', async ({ page }) => {
+  const endpoint = `${coreUrl}retrieval/programs`
+  const capability = 'core.retrieval_program.v3'
+  const scripts: string[] = []
+  await page.route('**/peers?**', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    const peers = await response.json()
+    const peer = peers.find(
+      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
+    )
+    if (peer)
+      peer.capabilities = [
+        ...peer.capabilities.filter(({ id }: { id: string }) => id !== capability),
+        {
+          id: capability,
+          inbound: {
+            protocol: 'core.peer.protocol.http.v1',
+            parameters: { method: 'POST', url: endpoint },
+          },
+        },
+      ]
+    await route.fulfill({ response, json: peers })
+  })
+  await page.route(endpoint, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const { script } = route.request().postDataJSON()
+    const i = scripts.length
+    scripts.push(script)
+    await route.fulfill({
+      headers: { 'Access-Control-Allow-Origin': '*' },
+      json: {
+        session: '00000000-0000-4000-8000-000000000010',
+        diagnostics: [
+          {
+            kind: 'runtime',
+            message: 'partial',
+            feature_error: { feature: 'semantic', code: 'unavailable', message: 'Unavailable' },
+          },
+        ],
+        value: {
+          items: [
+            { entity: `block:${i + 1}`, label: `Neighbor ${i + 1}`, score: 0.5, reasons: [] },
+          ],
+          more_neighbors: i === 0,
+          more_seeds: i < 2,
+        },
+      },
+    })
+  })
+  await page.goto('/?q=pages&mode=hybrid')
+  await expect(page.getByText('Neighbor 1')).toBeVisible()
+  await expect(page.getByText(/Semantic search is unavailable/)).toBeVisible()
+  await page.getByRole('button', { name: 'Load More', exact: true }).click()
+  await expect(page.getByText('Neighbor 2')).toBeVisible()
+  await page.getByRole('button', { name: 'Explore the next group of starting points' }).click()
+  await expect(page.getByText('Neighbor 3')).toBeVisible()
+  await expect(page.locator('.info-base-list-view__match')).toHaveCount(3)
+  expect(scripts).toHaveLength(3)
+  expect(scripts[1]).toContain('propagate(depth=2, limit=21, offset=20)')
+  expect(scripts[2]).toContain('hybrid("pages", limit=6, offset=5)')
+})

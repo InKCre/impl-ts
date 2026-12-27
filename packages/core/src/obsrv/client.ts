@@ -161,6 +161,8 @@ export class ObservabilityClient {
   async query(input: ObservationQuery): Promise<ObservationPage> {
     const query = ObservationQuerySchema.parse(input)
     const backend = await this.backend()
+    if (query.cursor && query.cursor.backend !== backend)
+      throw new ObservabilityUnavailableError('Observability backend changed between pages.')
     if (backend === 'loki') {
       const { endpoint } = await this.externalProvider('query')
       const page = ObservationPageSchema.parse(
@@ -181,6 +183,11 @@ export class ObservabilityClient {
       .order('timestamp', { ascending: false })
       .order('id', { ascending: false })
       .limit(query.limit + 1)
+    if (query.cursor?.backend === 'postgresql') {
+      // Retain the original timestamp string, including PostgreSQL microseconds.
+      const { timestamp, id } = query.cursor
+      request = request.or(`timestamp.lt.${timestamp},and(timestamp.eq.${timestamp},id.lt.${id})`)
+    }
     if (query.kind === 'log')
       request = request.or(
         'attributes->>"inkcre.record.kind".eq.log,attributes->>"inkcre.record.kind".is.null'
@@ -215,9 +222,11 @@ export class ObservabilityClient {
         attributes,
       })
     })
+    const last = rows.length > query.limit ? rows[query.limit - 1] : undefined
     return {
       records,
-      truncated: rows.length > query.limit,
+      truncated: last !== undefined,
+      next_cursor: last ? { backend: 'postgresql', timestamp: last.timestamp, id: last.id } : null,
       since: query.since,
       until: query.until,
       backend,

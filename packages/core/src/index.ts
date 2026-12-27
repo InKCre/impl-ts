@@ -81,6 +81,8 @@ export {
   type LexicalRecallMatch,
   type LexicalRecallResult,
   LEXICAL_TARGETS_CAPABILITY,
+  LexicalTargetsRequestSchema,
+  type LexicalTargetsRequest,
   LexicalTargetsResultSchema,
   type LexicalTargetsResult,
   type RecallGroup,
@@ -139,6 +141,8 @@ export {
   JobStatus,
   DuplicateJobHandlerError,
   type JobHandler,
+  type JobCursor,
+  type JobListOptions,
   type JobRef,
   type JobTypeRef,
 } from './job'

@@ -10,6 +10,7 @@
     "confirmAction": "确认操作",
     "back": "返回",
     "loading": "加载中...",
+    "loadMoreFailed": "加载下一页失败，已保留当前结果。",
     "loadMore": "加载更多",
     "saveFailed": "保存失败，请稍后重试。",
     "invalidConfig": "请输入有效的 JSON 配置对象后再保存。",
@@ -48,6 +49,13 @@
     "findPath": "查找路径",
     "pathPlaceholder": "查找路径端点",
     "placeholder": "输入记得的线索",
+    "partial": {
+      "lexical": "词法检索不可用，当前仅显示语义检索找到的相关资料。",
+      "semantic": "语义检索不可用，当前仅显示词法检索找到的相关资料。"
+    },
+    "nextSeeds": "探索下一组起点",
+    "moreEvidence": "加载更多匹配证据",
+    "emptyGroup": "这组起点没有找到相关资料。",
     "chooseDestination": "请选择目标 Block。",
     "limitReached": "搜索已达到上限。",
     "reasons": {
@@ -560,6 +568,7 @@
     "meanDuration": "已观测操作平均耗时",
     "notObserved": "未观测到",
     "sampleNote": "数量与平均耗时依据当前返回记录计算。",
+    "readingHistory": "查看历史记录时已暂停自动更新。刷新可回到最新记录。",
     "truncated": "结果已达到数量上限。请缩窄时间窗口或增加关联筛选；当前时间线可能不完整。",
     "loadFailed": "观测查询失败。请检查筛选条件、当前连接及后端配置后重试；失败不是空结果。",
     "keptResults": "下方保留上次成功返回的记录，尚未刷新。",

@@ -16,6 +16,18 @@ export type JobRef = number
 export const JobRefSchema = z.number().int()
 export type JobTypeRef = string
 
+const JobCursorSchema = z.object({
+  created_at: z.iso.datetime({ offset: true }),
+  id: JobRefSchema,
+})
+export type JobCursor = z.infer<typeof JobCursorSchema>
+export interface JobListOptions {
+  limit?: number
+  status?: JobStatusValue | JobStatusValue[]
+  type?: JobTypeRef
+  source?: number
+}
+
 const JsonObjectSchema = z.record(z.string(), z.unknown())
 
 export class JobType extends Z.class({
@@ -66,30 +78,63 @@ export class Job extends Z.class({
     return Job.parse(data)
   }
 
-  static async getAll(
-    options: { limit?: number; status?: JobStatusValue | JobStatusValue[]; type?: JobTypeRef } = {}
-  ): Promise<Job[]> {
+  static async getPage(
+    options: JobListOptions & { cursor?: JobCursor | null; count?: boolean } = {}
+  ) {
+    const size = z
+      .number()
+      .int()
+      .positive()
+      .parse(options.limit ?? 20)
     let query = this.dbApi
       .from()
-      .select()
+      .select('*', options.count ? { count: 'exact' } : {})
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
-      .limit(options.limit ?? 20)
+      .limit(size + 1)
     if (options.type) query = query.eq('type', options.type)
+    if (options.source !== undefined)
+      query = query.contains('parameters', { source: options.source })
     if (typeof options.status === 'string') query = query.eq('status', options.status)
     if (Array.isArray(options.status)) query = query.in('status', options.status)
-    return ((await query.throwOnError()).data ?? []).map((item) => Job.parse(item))
+    if (options.cursor) {
+      const { created_at, id } = JobCursorSchema.parse(options.cursor)
+      query = query.or(`created_at.lt.${created_at},and(created_at.eq.${created_at},id.lt.${id})`)
+    }
+    const { data, count } = await query.throwOnError()
+    const rows = data ?? []
+    // Keep database precision for the cursor before Job converts timestamps into Dates.
+    const nextCursor = rows.length > size ? JobCursorSchema.parse(rows[size - 1]) : null
+    return { jobs: rows.slice(0, size).map((item) => Job.parse(item)), nextCursor, count }
   }
 
-  static async getBySource(source: number, limit = 20): Promise<Job[]> {
-    const result = await this.dbApi
-      .from()
-      .select()
-      .contains('parameters', { source })
-      .order('created_at', { ascending: false })
-      .limit(limit)
-      .throwOnError()
-    return (result.data ?? []).map((item) => Job.parse(item))
+  static async getAll(options: JobListOptions = {}): Promise<Job[]> {
+    const jobs: Job[] = []
+    let cursor: JobCursor | null = null
+    const target = options.limit ?? Infinity
+    while (jobs.length < target) {
+      const page = await this.getPage({
+        ...options,
+        cursor,
+        limit: Math.min(target - jobs.length, 100),
+      })
+      jobs.push(...page.jobs)
+      if (!page.nextCursor) break
+      cursor = page.nextCursor
+    }
+    return jobs
+  }
+
+  static getBySource(source: number, limit?: number): Promise<Job[]> {
+    return this.getAll({ source, limit })
+  }
+
+  static async getSourceOverview(source: number, limit = 1) {
+    const page = await this.getPage({ source, limit, count: true })
+    const active = [JobStatus.PENDING, JobStatus.RUNNING]
+    let open = page.jobs.find((job) => !Job.isTerminal(job.status))
+    if (!open && page.nextCursor) [open] = await this.getAll({ source, status: active, limit: 1 })
+    return { ...page, open }
   }
 
   static isTerminal(status: string): boolean {

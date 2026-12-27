@@ -16,11 +16,25 @@ export const ObservationRecordSchema = z.object({
 })
 export type ObservationRecord = z.infer<typeof ObservationRecordSchema>
 
+const ObservationCursorSchema = z.discriminatedUnion('backend', [
+  z.object({
+    backend: z.literal('postgresql'),
+    timestamp: z.iso.datetime({ offset: true }),
+    id: z.number().int().positive(),
+  }),
+  z.object({
+    backend: z.literal('loki'),
+    timestamp_ns: z.string().regex(/^-?[0-9]{1,19}$/),
+    consumed: z.number().int().nonnegative(),
+  }),
+])
+
 export const ObservationQuerySchema = z
   .object({
     since: z.iso.datetime({ offset: true }),
     until: z.iso.datetime({ offset: true }),
     limit: z.number().int().min(1).max(500).default(100),
+    cursor: ObservationCursorSchema.optional(),
     kind: z.enum(['log', 'event', 'span']).optional(),
     severity_min: z.number().int().min(1).max(24).optional(),
     job_id: z.number().int().positive().optional(),
@@ -42,6 +56,7 @@ export type ObservationQuery = z.input<typeof ObservationQuerySchema>
 export const ObservationPageSchema = z.object({
   records: z.array(ObservationRecordSchema),
   truncated: z.boolean(),
+  next_cursor: ObservationCursorSchema.nullish(),
   since: z.iso.datetime({ offset: true }),
   until: z.iso.datetime({ offset: true }),
   backend: z.enum(['postgresql', 'loki']),

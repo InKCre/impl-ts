@@ -17,6 +17,7 @@ import {
 export * from './schema'
 
 export const RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v2'
+export const PAGED_RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v3'
 
 export class RetrievalProgramDelegationError extends Error {}
 
@@ -43,22 +44,23 @@ export class RetrievalProgramManager {
    */
   static async run(
     request: RetrievalProgramRequest,
-    routeToPeer: PeerRef | null = null
+    routeToPeer: PeerRef | null = null,
+    capability:
+      | typeof RETRIEVAL_PROGRAM_CAPABILITY
+      | typeof PAGED_RETRIEVAL_PROGRAM_CAPABILITY = RETRIEVAL_PROGRAM_CAPABILITY
   ): Promise<RetrievalProgramResult> {
     const body = RetrievalProgramRequestSchema.parse(request)
-    const delegated = await PeerManager.delegate(
-      RETRIEVAL_PROGRAM_CAPABILITY,
-      { body },
-      routeToPeer
-    ).catch((error: unknown) => {
-      if (
-        error instanceof PeerHTTPResponseFormatError &&
-        UNAVAILABLE_STATUSES.includes(error.status)
-      ) {
-        throw unavailable(error.status)
+    const delegated = await PeerManager.delegate(capability, { body }, routeToPeer).catch(
+      (error: unknown) => {
+        if (
+          error instanceof PeerHTTPResponseFormatError &&
+          UNAVAILABLE_STATUSES.includes(error.status)
+        ) {
+          throw unavailable(error.status)
+        }
+        throw error
       }
-      throw error
-    })
+    )
     const response = PeerProtocolResponseSchema.parse(delegated)
     if (response.status !== 200) {
       const error = RetrievalProgramErrorSchema.safeParse(response.body)

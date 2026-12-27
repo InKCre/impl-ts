@@ -27,6 +27,9 @@ import {
 } from '@inkcre/core'
 
 import router from '@/router'
+import { useContinuation } from '@/composables/use-continuation'
+import LoadMore from '@/components/LoadMore.vue'
+import RecallEvidence from '@/components/recall/RecallEvidence.vue'
 import { extensionHostRestoreState } from '@/core'
 import BlockInspectorPopup from '@/components/info-base/BlockInspectorPopup/BlockInspectorPopup.vue'
 import SolvedContentPopup from '@/components/info-base/SolvedContentPopup/SolvedContentPopup.vue'
@@ -36,7 +39,11 @@ import PreviewRenderer from '@/components/info-base/PreviewRenderer/PreviewRende
 import LexicalIndexMaintenance from './LexicalIndexMaintenance.vue'
 import RecallReasons from '@/components/recall/RecallReasons.vue'
 import {
+  continueRecall,
+  partialFeature,
+  recallPosition,
   recallEntityId,
+  type RecallPosition,
   recallLabels,
   retrieveGraphRecall,
   type RecallSearchResult,
@@ -68,6 +75,12 @@ const programResult = shallowRef<RetrievalProgramResult | null>(null)
 const programLabels = computed(() => recallLabels(programResult.value?.items ?? []))
 const error = shallowRef<Error | null>(null)
 const delegationUnavailable = computed(() => error.value instanceof CapabilityDelegationUnavailable)
+type Position = RecallPosition | { kind: 'semantic'; cursor: string }
+const pages = useContinuation<Position>()
+const nextStartsNewGroup = computed(
+  () => pages.state.next?.kind === 'graph' && pages.state.next.neighbor === 0
+)
+const unavailableFeature = computed(() => partialFeature(programResult.value))
 let generation = 0
 let pendingRecall: RecallSearchResult | undefined
 
@@ -81,9 +94,93 @@ const routeMode = computed(() => {
   return value === 'semantic' || value === 'hybrid' ? value : 'lexical'
 })
 
+async function readPage(query: string, position?: Position, restored?: RecallSearchResult) {
+  if (position?.kind === 'semantic' || (!position && routeMode.value === 'semantic')) {
+    const result = await SemanticRetrievalManager.retrieve({
+      query,
+      ...(position && { cursor: position.cursor }),
+    })
+    return { kind: 'semantic' as const, result }
+  }
+  const result =
+    restored ??
+    (position
+      ? await continueRecall(query, position)
+      : routeMode.value === 'hybrid'
+        ? await retrieveGraphRecall(query)
+        : await LexicalRetrievalManager.retrieveCompactRecall({ query }))
+  if ('items' in result) return { kind: 'program' as const, result }
+  return { kind: 'lexical' as const, result, groups: await presentRecallGroups(result) }
+}
+
+async function preview(match: SemanticMatch, current: number) {
+  if (match.type !== 'block') return
+  try {
+    const resolver = await ResolverCache.getResolver(match.entity)
+    const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
+    if (current !== generation) return
+    semanticMatches.value = semanticMatches.value.map((item) =>
+      item.match === match ? { match, resolver, solvedContent } : item
+    )
+  } catch (cause) {
+    console.warn('Semantic result preview unavailable', cause)
+  }
+}
+
+function appendPage(page: Awaited<ReturnType<typeof readPage>>): Position | null {
+  if (page.kind === 'semantic') {
+    const { matches: rows, next_cursor } = page.result
+    const keys = new Set(
+      semanticMatches.value.map(({ match }) => match.type + ':' + match.entity.id)
+    )
+    const appended = rows.filter((match) => !keys.has(match.type + ':' + match.entity.id))
+    semanticMatches.value = [...semanticMatches.value, ...appended.map((match) => ({ match }))]
+    for (const match of appended) void preview(match, generation)
+    return next_cursor ? { kind: 'semantic', cursor: next_cursor } : null
+  }
+  if (page.kind === 'program') {
+    const current = programResult.value
+    const items = new Map((current?.items ?? []).map((item) => [item.entity, item]))
+    for (const item of page.result.items ?? []) {
+      const previous = items.get(item.entity)
+      if (!previous) items.set(item.entity, item)
+      else items.set(item.entity, { ...previous, reasons: [...previous.reasons, ...item.reasons] })
+    }
+    programResult.value = { ...page.result, items: [...items.values()] }
+  } else {
+    const current = new Map(matches.value.map((group) => [group.block.id, group]))
+    for (const group of page.groups) {
+      const previous = current.get(group.block.id)
+      if (!previous) current.set(group.block.id, group)
+      else {
+        const distinct = new Map(
+          [...previous.matches, ...group.matches].map((row) => [row.block.id, row])
+        )
+        current.set(group.block.id, { ...previous, matches: [...distinct.values()] })
+      }
+    }
+    matches.value = [...current.values()]
+    if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) {
+      const base = pendingRecall
+      const result = page.result
+      if (base && 'groups' in base && 'groups' in result)
+        pendingRecall = { ...result, groups: [...base.groups, ...result.groups] }
+      else if (base && 'matches' in base && 'matches' in result)
+        pendingRecall = { ...result, matches: [...base.matches, ...result.matches] }
+      else pendingRecall = result
+    }
+  }
+  return recallPosition(page.result)
+}
+
+function loadMore() {
+  return pages.advance((position) => readPage(routeQuery.value, position), appendPage)
+}
+
 async function retrieve(query: string, restored?: RecallSearchResult): Promise<void> {
   pendingRecall = undefined
   const current = ++generation
+  pages.reset()
   matches.value = []
   programResult.value = null
   semanticMatches.value = []
@@ -94,43 +191,9 @@ async function retrieve(query: string, restored?: RecallSearchResult): Promise<v
   }
   status.value = 'loading'
   try {
-    if (routeMode.value === 'semantic') {
-      const result = await SemanticRetrievalManager.retrieve({ query })
-      if (current !== generation) return
-      semanticMatches.value = result.matches.map((match) => ({ match }))
-      status.value = 'success'
-      await Promise.all(
-        result.matches.map(async (match, index) => {
-          if (match.type !== 'block') return
-          try {
-            const resolver = await ResolverCache.getResolver(match.entity)
-            const solvedContent = await resolver.getSolvedContent({ materializeMissing: false })
-            if (current !== generation) return
-            semanticMatches.value = semanticMatches.value.map((item, position) =>
-              position === index ? { match, resolver, solvedContent } : item
-            )
-          } catch (cause) {
-            console.warn('Semantic result preview unavailable', cause)
-          }
-        })
-      )
-      return
-    }
-    const result =
-      restored ??
-      (routeMode.value === 'hybrid'
-        ? await retrieveGraphRecall(query)
-        : await LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 }))
+    const page = await readPage(query, undefined, restored)
     if (current !== generation) return
-    if ('items' in result) {
-      programResult.value = result
-      status.value = 'success'
-      return
-    }
-    if (['idle', 'restoring'].includes(extensionHostRestoreState.value)) pendingRecall = result
-    const presented = await presentRecallGroups(result)
-    if (current !== generation) return
-    matches.value = presented
+    pages.reset(appendPage(page))
     status.value = 'success'
   } catch (cause) {
     if (current !== generation) return
@@ -154,8 +217,10 @@ onBeforeUnmount(() => {
 
 watch(extensionHostRestoreState, (state) => {
   if (!['restored', 'failed'].includes(state) || !routeQuery.value) return
-  if (routeMode.value === 'semantic' || pendingRecall)
-    void retrieve(routeQuery.value, pendingRecall)
+  if (routeMode.value === 'semantic') {
+    for (const { match, resolver } of semanticMatches.value)
+      if (!resolver) void preview(match, generation)
+  } else if (pendingRecall) void retrieve(routeQuery.value, pendingRecall)
 })
 
 function search(): void {
@@ -236,6 +301,7 @@ function refresh(): void {
     </header>
 
     <section class="info-base-list-view__results" aria-live="polite">
+      <p v-if="unavailableFeature" role="status">{{ t(`recall.partial.${unavailableFeature}`) }}</p>
       <div
         v-if="status === 'loading'"
         class="info-base-list-view__skeletons"
@@ -271,7 +337,11 @@ function refresh(): void {
           semanticMatches.length === 0 &&
           !programResult?.items?.length
         "
-        :title="t('infoBase.list.empty', { query: routeQuery })"
+        :title="
+          nextStartsNewGroup
+            ? t('recall.emptyGroup')
+            : t('infoBase.list.empty', { query: routeQuery })
+        "
         :description="
           routeMode !== 'semantic' && !programResult
             ? t('infoBase.lexicalIndex.emptyHint')
@@ -305,26 +375,7 @@ function refresh(): void {
               <span>{{ t(`infoBase.list.evidence.${match.matches[0]!.evidence}`) }}</span>
             </span>
           </button>
-          <details class="info-base-list-view__match-details">
-            <summary>
-              {{
-                match.matchesTotal == null
-                  ? t('common.details')
-                  : t('recall.reasons.matchCount', {
-                      total: match.matchesTotal,
-                      shown: match.matches.length,
-                    })
-              }}
-            </summary>
-            <div v-for="evidence in match.matches" :key="evidence.block.id">
-              <InkButton theme="subtle" size="sm" @click="inspect(evidence.block.id)">
-                #{{ evidence.block.id }} · {{ t(`infoBase.list.evidence.${evidence.evidence}`) }}
-              </InkButton>
-              <p>{{ evidence.excerpt }}</p>
-              <code>{{ evidence.block.resolver }}</code>
-              <span> · {{ formatRank(evidence.rank) }}</span>
-            </div>
-          </details>
+          <RecallEvidence :group="match" :query="routeQuery" @inspect="inspect" />
         </li>
       </ol>
       <ol v-else-if="semanticMatches.length" class="info-base-list-view__matches">
@@ -352,6 +403,11 @@ function refresh(): void {
           </button>
         </li>
       </ol>
+      <LoadMore
+        :state="pages.state"
+        :label="nextStartsNewGroup ? t('recall.nextSeeds') : undefined"
+        @load="loadMore"
+      />
     </section>
 
     <BlockInspectorPopup

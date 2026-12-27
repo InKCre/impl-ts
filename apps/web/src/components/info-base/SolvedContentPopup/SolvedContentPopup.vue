@@ -12,6 +12,8 @@ import {
 } from '@inkcre/core'
 
 import { extensionHostRestoreState } from '@/core'
+import LoadMore from '@/components/LoadMore.vue'
+import { useContinuation } from '@/composables/use-continuation'
 import SolvedContentRenderer from '@/components/info-base/SolvedContentRenderer/SolvedContentRenderer.vue'
 import type { SolvedContentPopupProps } from './SolvedContentPopup'
 
@@ -25,22 +27,29 @@ const resolver = shallowRef<Resolver | null>(null)
 const solvedContent = shallowRef<unknown>(null)
 const error = shallowRef<Error | null>(null)
 const relatedContent = shallowRef<Relation[]>([])
-const relatedContentFailed = ref(false)
+const related = useContinuation<{ block: number; cursor?: number }>()
+const RELATED_PAGE_SIZE = 20
 const loaded = shallowRef<{ block: Block; refresh: boolean }>()
 const refreshCount = ref(0)
 
-async function loadRelatedContent(owner: Resolver): Promise<void> {
-  try {
-    const relations = await Relation.getEndpointPage({
-      blockIds: [owner.block.id],
-      endpoint: 'from_',
-      contents: ['origin', 'annotation'],
-      limit: 20,
-    })
-    if (owner === resolver.value) relatedContent.value = relations
-  } catch {
-    if (owner === resolver.value) relatedContentFailed.value = true
-  }
+function loadRelatedContent() {
+  return related.advance(
+    ({ block, cursor }) =>
+      Relation.getEndpointPage({
+        blockIds: [block],
+        endpoint: 'from_',
+        contents: ['origin', 'annotation'],
+        cursor,
+        limit: RELATED_PAGE_SIZE + 1,
+      }),
+    (relations) => {
+      const page = relations.slice(0, RELATED_PAGE_SIZE)
+      relatedContent.value = [...relatedContent.value, ...page]
+      const last = page.at(-1)
+      if (relations.length > page.length && last) return { block: last.from_, cursor: last.id }
+      return null
+    }
+  )
 }
 
 function failed(cause: unknown): void {
@@ -100,7 +109,7 @@ watch(
       resolver.value = null
       solvedContent.value = null
       relatedContent.value = []
-      relatedContentFailed.value = false
+      related.reset()
     })
 
     let next: Resolver | undefined
@@ -114,7 +123,10 @@ watch(
       resolver.value = next
       solvedContent.value = solved
       status.value = 'success'
-      if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) void loadRelatedContent(next)
+      if (CORE_RESOLVER_IDS.some((id) => id === block.resolver)) {
+        related.reset({ block: block.id })
+        void loadRelatedContent()
+      }
     } catch (cause) {
       await next?.dispose()
       if (active) failed(cause)
@@ -193,18 +205,16 @@ function onOpenChange(value: boolean): void {
           :solved-content="solvedContent"
         />
         <footer
-          v-if="relatedContent.length || relatedContentFailed"
+          v-if="relatedContent.length || related.state.failed"
           class="solved-content-popup__related"
         >
-          <span v-if="relatedContentFailed" role="status">
-            {{ t('infoBase.solvedContent.relatedFailed') }}
-          </span>
           <InkButton
             v-for="relation in relatedContent"
             :key="relation.id"
             :text="t(`infoBase.solvedContent.related.${relation.content}`)"
             @click="router.push({ name: 'solved-content', block: relation.to_ })"
           />
+          <LoadMore :state="related.state" @load="loadRelatedContent" />
         </footer>
       </template>
     </section>

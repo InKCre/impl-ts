@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { Block, Relation } from '../info-base'
 import { type JsonValue, PeerManager, PeerProtocolResponseSchema, type PeerRef } from '../peer'
+import { BlockSearchFilters, SearchCursor, SearchLimit } from '../retrieval-page'
 import { zinstance } from '../utils'
 
 export const SEMANTIC_RETRIEVAL_CAPABILITY = 'core.semantic_retrieval.v1'
 
 export const VectorRetrievalOptionsSchema = z.object({
-  limit: z.number().int().min(1).max(100).default(20),
+  limit: SearchLimit.default(20),
+  filters: BlockSearchFilters.optional(),
   min_score: z.number().min(-1).max(1).nullable().default(null),
   entity_types: z
     .array(z.enum(['block', 'relation']))
@@ -16,6 +18,7 @@ export const VectorRetrievalOptionsSchema = z.object({
 
 export const SemanticRetrievalRequestSchema = z.object({
   query: z.string().trim().min(1),
+  cursor: SearchCursor.optional(),
   profile: z.number().int().nullable().default(null),
   options: VectorRetrievalOptionsSchema.default({
     limit: 20,
@@ -25,6 +28,7 @@ export const SemanticRetrievalRequestSchema = z.object({
 })
 
 export const SemanticRetrievalResultSchema = z.object({
+  next_cursor: SearchCursor.nullish(),
   profile: z.number().int(),
   metric: z.literal('cosine'),
   matches: z.array(

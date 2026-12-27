@@ -9,7 +9,7 @@ import {
 } from '../obsrv/telemetry'
 import { z } from 'zod'
 import { configStore } from '../config'
-import { Job, JobStatus, JobType, type JobRef, type JobTypeRef } from './job'
+import { Job, JobStatus, JobType, type JobCursor, type JobRef, type JobTypeRef } from './job'
 
 export interface JobHandler<Parameters extends z.ZodType = z.ZodType> {
   parameters: Parameters
@@ -29,6 +29,7 @@ export class JobManager {
   private static worker: ReturnType<typeof setInterval> | null = null
   private static abortWatcher: ReturnType<typeof setInterval> | null = null
   private static workerIntervalMilliseconds: number | null = null
+  private static pendingCursor: JobCursor | null = null
   private static accepting = true
 
   static registerHandler<Parameters extends z.ZodType>(
@@ -246,8 +247,12 @@ export class JobManager {
 
   static async check(): Promise<void> {
     if (!this.accepting) return
-    const pending = await Job.getAll({ status: JobStatus.PENDING, limit: 100 })
-    for (const job of pending) {
+    // Advance even if this Peer cannot run any item on the current page.
+    const cursor = this.pendingCursor
+    const page = await Job.getPage({ status: JobStatus.PENDING, limit: 100, cursor })
+    if (!this.accepting || this.pendingCursor !== cursor) return
+    this.pendingCursor = page.nextCursor
+    for (const job of page.jobs) {
       if (this.active.has(job.id) || !this.handlers.has(job.type)) continue
       void this.run(job.id).catch((error: unknown) => console.error('Job worker failed', error))
     }
@@ -273,6 +278,7 @@ export class JobManager {
 
   static async stopWorker(): Promise<void> {
     this.accepting = false
+    this.pendingCursor = null
     if (this.worker) clearInterval(this.worker)
     if (this.abortWatcher) clearInterval(this.abortWatcher)
     this.worker = null

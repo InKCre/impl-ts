@@ -1,24 +1,84 @@
+import { z } from 'zod'
 import {
   CapabilityDelegationUnavailable,
   LexicalRetrievalManager,
   RetrievalProgramManager,
+  PAGED_RETRIEVAL_PROGRAM_CAPABILITY,
+  RetrievalItemSchema,
   type CompactLexicalRecallResult,
   type RetrievalEntity,
   type RetrievalItem,
   type RetrievalProgramResult,
 } from '@inkcre/core'
-import { createGraphRecallScript } from './graph-recall-script'
+import {
+  createGraphRecallScript,
+  createPagedGraphRecallScript,
+  NEIGHBOR_COUNT,
+  SEED_COUNT,
+  type GraphPosition,
+} from './graph-recall-script'
 
-export type RecallSearchResult = CompactLexicalRecallResult | RetrievalProgramResult
+export type RecallPosition = GraphPosition | { kind: 'targets' | 'matches'; cursor: string }
+export type RecallSearchResult =
+  | CompactLexicalRecallResult
+  | (RetrievalProgramResult & { next?: GraphPosition })
+export function partialFeature(result?: RetrievalProgramResult | null) {
+  return result?.diagnostics.find((diagnostic) => diagnostic.feature_error)?.feature_error?.feature
+}
+
 export type RecallLabels = ReadonlyMap<RetrievalEntity, string>
 
-export async function retrieveGraphRecall(query: string): Promise<RecallSearchResult> {
+const GraphPage = z.object({
+  items: z.array(RetrievalItemSchema),
+  more_seeds: z.boolean(),
+  more_neighbors: z.boolean(),
+})
+
+export function recallPosition(page: RecallSearchResult): RecallPosition | null {
+  if ('items' in page) return page.next ?? null
+  if (!page.next_cursor) return null
+  return { kind: 'groups' in page ? 'targets' : 'matches', cursor: page.next_cursor }
+}
+
+export async function retrieveGraphRecall(
+  query: string,
+  position?: GraphPosition
+): Promise<RecallSearchResult> {
+  try {
+    const result = await RetrievalProgramManager.run(
+      { script: createPagedGraphRecallScript(query, position) },
+      null,
+      PAGED_RETRIEVAL_PROGRAM_CAPABILITY
+    )
+    const { items, more_neighbors, more_seeds } = GraphPage.parse(result.value)
+    const { seed, neighbor } = position ?? { seed: 0, neighbor: 0 }
+    const next: GraphPosition | undefined = more_neighbors
+      ? { kind: 'graph', seed, neighbor: neighbor + NEIGHBOR_COUNT }
+      : more_seeds
+        ? { kind: 'graph', seed: seed + SEED_COUNT, neighbor: 0 }
+        : undefined
+    return { ...result, value: null, items, next }
+  } catch (error) {
+    // Never switch rankings or retry an executed script during continuation.
+    if (position || !(error instanceof CapabilityDelegationUnavailable)) throw error
+  }
   try {
     return await RetrievalProgramManager.run({ script: createGraphRecallScript(query) })
   } catch (error) {
     if (!(error instanceof CapabilityDelegationUnavailable)) throw error
   }
-  return LexicalRetrievalManager.retrieveCompactRecall({ query, limit: 20 })
+  return LexicalRetrievalManager.retrieveCompactRecall({ query })
+}
+
+export async function continueRecall(
+  query: string,
+  position: RecallPosition
+): Promise<RecallSearchResult> {
+  if (position.kind === 'graph') return retrieveGraphRecall(query, position)
+  const request = { query, cursor: position.cursor }
+  return position.kind === 'targets'
+    ? LexicalRetrievalManager.retrieveCompactRecall(request)
+    : LexicalRetrievalManager.retrieve(request)
 }
 
 export function recallLabels(items: RetrievalItem[]): RecallLabels {

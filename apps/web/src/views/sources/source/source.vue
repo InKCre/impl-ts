@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadMore from '@/components/LoadMore.vue'
 import { computed, ref, useTemplateRef } from 'vue'
 import {
   RouterLink,
@@ -50,6 +51,8 @@ const {
   jobs,
   jobsLoading,
   jobsError,
+  jobPages,
+  loadMoreJobs,
   crons,
   cronsLoading,
   cronsError,
@@ -448,6 +451,7 @@ async function onDeleteSource() {
                 ><JobCard :job="job"
               /></RouterLink>
             </div>
+            <LoadMore :state="jobPages.state" @load="loadMoreJobs" />
           </div>
         </section>
       </div>

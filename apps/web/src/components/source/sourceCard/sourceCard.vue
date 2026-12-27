@@ -4,28 +4,22 @@ import { RouterLink, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
 import type { SourceCardProps } from './sourceCard'
-import { Job, JobManager, JobStatus } from '@inkcre/core'
+import { Job, JobManager } from '@inkcre/core'
 import { useAsyncState } from '@vueuse/core'
 
 const props = defineProps<SourceCardProps>()
 const { t } = useI18n()
 const router = useRouter()
 const {
-  state: jobs,
+  state: overview,
   isLoading,
   error: jobsError,
   execute: loadJobs,
-} = useAsyncState(() => Job.getBySource(props.source.id), [], {
+} = useAsyncState(() => Job.getSourceOverview(props.source.id), null, {
   onError: () => undefined,
 })
-const openJob = computed(() =>
-  jobs.value.find((job) => job.status === JobStatus.PENDING || job.status === JobStatus.RUNNING)
-)
-
-const lastJob = computed(() => {
-  if (!jobs.value.length) return null
-  return jobs.value[0]
-})
+const openJob = computed(() => overview.value?.open)
+const lastJob = computed(() => overview.value?.jobs[0])
 
 const lastJobStatus = computed(() => lastJob.value?.status || null)
 
@@ -45,7 +39,7 @@ async function onRunNow() {
       source: props.source.id,
       config: {},
     })
-    jobs.value = [job, ...jobs.value]
+    if (overview.value) overview.value = { ...overview.value, jobs: [job], open: job }
     await router.push(`/jobs/${job.id}`)
   } catch {
     runError.value = t('source.runFailed')

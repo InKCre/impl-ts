@@ -8,6 +8,7 @@ import {
   PeerProtocolResponseSchema,
   type PeerRef,
 } from '../peer'
+import { BlockSearchFilters, SearchCursor, SearchLimit } from '../retrieval-page'
 import { zinstance } from '../utils'
 
 export const LEXICAL_RETRIEVAL_CAPABILITY = 'core.feature_retrieval.lexical.v1'
@@ -15,8 +16,24 @@ export const LEXICAL_TARGETS_CAPABILITY = 'core.feature_retrieval.lexical.target
 
 export const LexicalRetrievalRequestSchema = z.object({
   query: z.string().trim().min(1),
-  limit: z.number().int().min(1).max(20).default(20),
+  limit: SearchLimit.default(20),
+  filters: BlockSearchFilters.optional(),
+  cursor: SearchCursor.optional(),
 })
+
+export const LexicalTargetsRequestSchema = LexicalRetrievalRequestSchema.extend({
+  evidence_for: z
+    .number()
+    .int()
+    .positive()
+    .max(2 ** 31 - 1)
+    .optional(),
+  matches_limit: SearchLimit.optional(),
+}).refine(
+  ({ evidence_for, filters }) =>
+    evidence_for === undefined || !filters || Object.keys(filters).length === 0,
+  'Evidence lookup requires an unfiltered lexical query'
+)
 
 export const LexicalEvidenceSchema = z.enum([
   'label_exact',
@@ -34,6 +51,7 @@ export const LexicalRetrievalMatchSchema = z.object({
 })
 
 export const LexicalRetrievalResultSchema = z.object({
+  next_cursor: SearchCursor.nullish(),
   matches: z.array(LexicalRetrievalMatchSchema),
 })
 
@@ -45,6 +63,7 @@ const LexicalTargetSchema = z.object({
 })
 
 export const LexicalTargetsResultSchema = z.object({
+  next_cursor: SearchCursor.nullish(),
   groups: z.array(LexicalTargetSchema),
 })
 
@@ -53,11 +72,13 @@ const LexicalRecallMatchSchema = LexicalRetrievalMatchSchema.extend({
 })
 
 const CompactLexicalTargetsResultSchema = z.object({
+  next_cursor: SearchCursor.nullish(),
   groups: z.array(
     LexicalTargetSchema.extend({ matches: z.array(LexicalRecallMatchSchema).min(1) })
   ),
 })
 
+export type LexicalTargetsRequest = z.input<typeof LexicalTargetsRequestSchema>
 export type LexicalTargetsResult = z.output<typeof LexicalTargetsResultSchema>
 export type LexicalRetrievalRequest = z.input<typeof LexicalRetrievalRequestSchema>
 export type LexicalEvidence = z.output<typeof LexicalEvidenceSchema>
@@ -81,13 +102,13 @@ export class LexicalRetrievalManager {
     return this.delegate(
       LEXICAL_RETRIEVAL_CAPABILITY,
       LexicalRetrievalResultSchema,
-      request,
+      LexicalRetrievalRequestSchema.parse(request),
       routeToPeer
     )
   }
 
   static async retrieveRecall(
-    request: LexicalRetrievalRequest,
+    request: LexicalTargetsRequest,
     routeToPeer: PeerRef | null = null
   ): Promise<LexicalRecallResult> {
     return this.retrieveTargets(LexicalTargetsResultSchema, request, routeToPeer)
@@ -95,7 +116,7 @@ export class LexicalRetrievalManager {
 
   /** Keep reading targets complete and request only the identity of each evidence Block. */
   static async retrieveCompactRecall(
-    request: LexicalRetrievalRequest,
+    request: LexicalTargetsRequest,
     routeToPeer: PeerRef | null = null
   ): Promise<CompactLexicalRecallResult> {
     return this.retrieveTargets(CompactLexicalTargetsResultSchema, request, routeToPeer, {
@@ -105,15 +126,23 @@ export class LexicalRetrievalManager {
 
   private static async retrieveTargets<Result>(
     schema: z.ZodType<Result>,
-    request: LexicalRetrievalRequest,
+    request: LexicalTargetsRequest,
     routeToPeer: PeerRef | null,
     query?: PeerProtocolRequest['query']
   ): Promise<Result | LexicalRetrievalResult> {
+    const { matches_limit, ...body } = LexicalTargetsRequestSchema.parse(request)
+    const options =
+      matches_limit === undefined ? query : { ...query, matches_limit: [String(matches_limit)] }
     try {
-      return await this.delegate(LEXICAL_TARGETS_CAPABILITY, schema, request, routeToPeer, query)
+      return await this.delegate(LEXICAL_TARGETS_CAPABILITY, schema, body, routeToPeer, options)
     } catch (error) {
       // An executed search must never be repeated against a different capability.
-      if (!(error instanceof CapabilityDelegationUnavailable)) throw error
+      if (
+        !(error instanceof CapabilityDelegationUnavailable) ||
+        body.evidence_for !== undefined ||
+        body.cursor
+      )
+        throw error
       return this.retrieve(request, routeToPeer)
     }
   }
@@ -121,11 +150,10 @@ export class LexicalRetrievalManager {
   private static async delegate<Result>(
     capability: string,
     schema: z.ZodType<Result>,
-    request: LexicalRetrievalRequest,
+    normalized: z.output<typeof LexicalRetrievalRequestSchema> & { evidence_for?: number },
     routeToPeer: PeerRef | null,
     query?: PeerProtocolRequest['query']
   ): Promise<Result> {
-    const normalized = LexicalRetrievalRequestSchema.parse(request)
     const delegated = await PeerManager.delegate(
       capability,
       { body: normalized, ...(query && { query }) },
