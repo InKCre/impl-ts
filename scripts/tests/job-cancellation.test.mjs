@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { Job, JobManager, JobStatus, MetaConfigSchema } from '../../packages/core/dist/index.js'
 
-function pending(id, type, abortRequested) {
-  return Job.parse({
+function jobRow(id, type, abortRequested) {
+  return {
     id,
     type,
     parameters: {},
@@ -14,7 +14,11 @@ function pending(id, type, abortRequested) {
     created_at: new Date(),
     started_at: null,
     closed_at: null,
-  })
+  }
+}
+
+function pending(id, type, abortRequested) {
+  return Job.parse(jobRow(id, type, abortRequested))
 }
 
 function database(t, job, abortWhenClaimed) {
@@ -119,7 +123,7 @@ void test('a page of unrelated pending jobs cannot permanently hide eligible wor
 
 void test('source summary reads the true count and separately locates an older open job', async (t) => {
   const rows = Array.from({ length: 22 }, (_, i) => ({
-    ...pending(101 - i, 'test.source', false),
+    ...jobRow(101 - i, 'test.source', false),
     created_at: '2026-12-24T07:00:00.000432+00:00',
     status: i === 21 ? 'running' : 'finished',
   }))

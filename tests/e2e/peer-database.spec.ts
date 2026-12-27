@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { SignJWT } from 'jose'
 import { readFileSync } from 'node:fs'
 import { registerGitHubNativeTests } from './github-native'
@@ -1757,14 +1757,27 @@ test('Recall delegates one read to its destination and discards stale path searc
   await expect(page).toHaveURL(new RegExp(`q=${query}`))
 })
 
+const retrievalPeer = '00000000-0000-4000-8000-000000000002'
+
+async function continueOnRetrievalPeer(page: Page, button: Locator) {
+  const selected = page.waitForRequest((request) => {
+    const url = new URL(request.url())
+    return (
+      request.method() === 'GET' &&
+      url.pathname.endsWith('/peers') &&
+      url.searchParams.has('lease_expires_at') &&
+      url.searchParams.getAll('id').includes(`eq.${retrievalPeer}`)
+    )
+  })
+  await Promise.all([selected, button.click()])
+}
+
 async function advertiseRetrieval(page: Page, endpoint: string, current: () => string) {
   await page.route('**/peers?**', async (route) => {
     if (route.request().method() !== 'GET') return route.continue()
     const response = await route.fetch()
     const peers = await response.json()
-    const peer = peers.find(
-      ({ id }: { id: string }) => id === '00000000-0000-4000-8000-000000000002'
-    )
+    const peer = peers.find(({ id }: { id: string }) => id === retrievalPeer)
     if (peer) {
       const capability = current()
       const family = capability.slice(0, capability.lastIndexOf('.') + 1)
@@ -2295,16 +2308,16 @@ test('search keeps earlier pages on failure and pages evidence independently', a
   await expect(list.getByText('Reading target 8')).toBeVisible()
   await list.locator('summary').click()
   const evidence = list.getByRole('button', { name: 'Load more matching evidence' })
-  await evidence.click()
+  await continueOnRetrievalPeer(page, evidence)
   await expect(list.getByText('Evidence 10')).toBeVisible()
-  await evidence.click()
+  await continueOnRetrievalPeer(page, evidence)
   await expect(list.getByText('Evidence 11')).toBeVisible()
   await expect(evidence).toHaveCount(0)
   expect(cursors).toEqual(['evidence-start', 'next-evidence'])
-  await list.getByRole('button', { name: 'Load More', exact: true }).click()
+  await continueOnRetrievalPeer(page, list.getByRole('button', { name: 'Load More', exact: true }))
   await expect(list.getByRole('alert')).toBeVisible()
   await expect(list.getByText('Reading target 8')).toBeVisible()
-  await list.getByRole('button', { name: 'Retry', exact: true }).click()
+  await continueOnRetrievalPeer(page, list.getByRole('button', { name: 'Retry', exact: true }))
   await expect(list.getByText('Reading target 9')).toBeVisible()
   await expect(list.getByText('Evidence 11')).toBeVisible()
   await expect(list.getByRole('button', { name: 'Load More', exact: true })).toHaveCount(0)
@@ -2345,9 +2358,12 @@ test('paged graph recall continues neighbors and then the next seed group', asyn
   await page.goto('/?q=pages&mode=hybrid')
   await expect(page.getByText('Neighbor 1')).toBeVisible()
   await expect(page.getByText(/Semantic search is unavailable/)).toBeVisible()
-  await page.getByRole('button', { name: 'Load More', exact: true }).click()
+  await continueOnRetrievalPeer(page, page.getByRole('button', { name: 'Load More', exact: true }))
   await expect(page.getByText('Neighbor 2')).toBeVisible()
-  await page.getByRole('button', { name: 'Explore the next group of starting points' }).click()
+  await continueOnRetrievalPeer(
+    page,
+    page.getByRole('button', { name: 'Explore the next group of starting points' })
+  )
   await expect(page.getByText('Neighbor 3')).toBeVisible()
   await expect(page.locator('.info-base-list-view__match')).toHaveCount(3)
   expect(scripts).toHaveLength(3)

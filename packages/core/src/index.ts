@@ -63,6 +63,8 @@ export {
   makePeerRefProp,
 } from './peer'
 
+export type { RetrievalPage } from './retrieval-page'
+
 export {
   SemanticRetrievalManager,
   SemanticRetrievalDelegationError,

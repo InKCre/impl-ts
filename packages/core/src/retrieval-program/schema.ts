@@ -111,3 +111,26 @@ export type RetrievalItem = z.infer<typeof RetrievalItemSchema>
 export type RetrievalProgramRequest = z.infer<typeof RetrievalProgramRequestSchema>
 export type RetrievalProgramResult = z.infer<typeof RetrievalProgramResultSchema>
 export type RetrievalProgramErrorDetails = z.infer<typeof RetrievalProgramErrorSchema>
+
+/** Merge successive seed groups without changing an entity's first rank or losing its evidence. */
+export function mergeRetrievalItems(
+  previous: readonly RetrievalItem[],
+  next: readonly RetrievalItem[]
+): RetrievalItem[] {
+  const items = new Map(previous.map((item) => [item.entity, item]))
+  for (const item of next) {
+    const first = items.get(item.entity)
+    if (!first) {
+      items.set(item.entity, item)
+      continue
+    }
+    // Schema parsing gives the same field order to repeated structured evidence.
+    const reasons = new Map([...first.reasons, ...item.reasons].map((r) => [JSON.stringify(r), r]))
+    items.set(item.entity, {
+      ...first,
+      label: first.label ?? item.label,
+      reasons: [...reasons.values()].sort((a, b) => reasonOrder[a.kind] - reasonOrder[b.kind]),
+    })
+  }
+  return [...items.values()]
+}

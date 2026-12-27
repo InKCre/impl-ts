@@ -5,7 +5,7 @@ import {
   RetrievalProgramManager,
   PAGED_RETRIEVAL_PROGRAM_CAPABILITY,
   RetrievalItemSchema,
-  type CompactLexicalRecallResult,
+  type PeerRef,
   type RetrievalEntity,
   type RetrievalItem,
   type RetrievalProgramResult,
@@ -17,11 +17,13 @@ import {
   SEED_COUNT,
   type GraphPosition,
 } from './graph-recall-script'
+import { searchPosition, type LexicalPage, type SearchPosition } from './recall-pages'
 
-export type RecallPosition = GraphPosition | { kind: 'targets' | 'matches'; cursor: string }
+type GraphContinuation = GraphPosition & { peer: PeerRef }
+export type RecallPosition = GraphContinuation | (SearchPosition & { kind: 'targets' | 'matches' })
 export type RecallSearchResult =
-  | CompactLexicalRecallResult
-  | (RetrievalProgramResult & { next?: GraphPosition })
+  | LexicalPage
+  | (RetrievalProgramResult & { next?: GraphContinuation })
 export function partialFeature(result?: RetrievalProgramResult | null) {
   return result?.diagnostics.find((diagnostic) => diagnostic.feature_error)?.feature_error?.feature
 }
@@ -36,26 +38,26 @@ const GraphPage = z.object({
 
 export function recallPosition(page: RecallSearchResult): RecallPosition | null {
   if ('items' in page) return page.next ?? null
-  if (!page.next_cursor) return null
-  return { kind: 'groups' in page ? 'targets' : 'matches', cursor: page.next_cursor }
+  const position = searchPosition(page)
+  return position && { kind: 'groups' in page ? 'targets' : 'matches', ...position }
 }
 
 export async function retrieveGraphRecall(
   query: string,
-  position?: GraphPosition
+  position?: GraphContinuation
 ): Promise<RecallSearchResult> {
   try {
-    const result = await RetrievalProgramManager.run(
+    const { peer, result } = await RetrievalProgramManager.runWithPeer(
       { script: createPagedGraphRecallScript(query, position) },
-      null,
+      position?.peer,
       PAGED_RETRIEVAL_PROGRAM_CAPABILITY
     )
     const { items, more_neighbors, more_seeds } = GraphPage.parse(result.value)
     const { seed, neighbor } = position ?? { seed: 0, neighbor: 0 }
-    const next: GraphPosition | undefined = more_neighbors
-      ? { kind: 'graph', seed, neighbor: neighbor + NEIGHBOR_COUNT }
+    const next: GraphContinuation | undefined = more_neighbors
+      ? { kind: 'graph', peer, seed, neighbor: neighbor + NEIGHBOR_COUNT }
       : more_seeds
-        ? { kind: 'graph', seed: seed + SEED_COUNT, neighbor: 0 }
+        ? { kind: 'graph', peer, seed: seed + SEED_COUNT, neighbor: 0 }
         : undefined
     return { ...result, value: null, items, next }
   } catch (error) {
@@ -77,8 +79,8 @@ export async function continueRecall(
   if (position.kind === 'graph') return retrieveGraphRecall(query, position)
   const request = { query, cursor: position.cursor }
   return position.kind === 'targets'
-    ? LexicalRetrievalManager.retrieveCompactRecall(request)
-    : LexicalRetrievalManager.retrieve(request)
+    ? LexicalRetrievalManager.retrieveCompactRecall(request, position.peer)
+    : LexicalRetrievalManager.retrieve(request, position.peer)
 }
 
 export function recallLabels(items: RetrievalItem[]): RecallLabels {

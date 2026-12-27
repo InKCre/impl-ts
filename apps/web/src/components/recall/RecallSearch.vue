@@ -13,6 +13,7 @@ import {
 import router from '@/router'
 import LoadMore from '@/components/LoadMore.vue'
 import { useContinuation } from '@/composables/use-continuation'
+import { mergeMatches, searchPosition, type SearchPosition } from './recall-pages'
 import { closeRecallSearch, openRecallSearch, recallSearchOpen } from './recall-search'
 
 const route = useRoute()
@@ -28,16 +29,15 @@ const matches = shallowRef<LexicalRetrievalMatch[]>([])
 const selected = ref<BlockRef[]>([])
 const delegationUnavailable = ref(false)
 let generation = 0
-const pages = useContinuation<string>()
+const pages = useContinuation<SearchPosition>()
 
 function loadMore() {
   return pages.advance(
-    (cursor) => LexicalRetrievalManager.retrieve({ query: query.value.trim(), cursor }),
+    ({ cursor, peer }) =>
+      LexicalRetrievalManager.retrieve({ query: query.value.trim(), cursor }, peer),
     (page) => {
-      const unique = new Map(matches.value.map((match) => [match.block.id, match]))
-      for (const match of page.matches) unique.set(match.block.id, match)
-      matches.value = [...unique.values()]
-      return page.next_cursor
+      matches.value = mergeMatches(matches.value, page.matches)
+      return searchPosition(page)
     }
   )
 }
@@ -74,9 +74,9 @@ async function search(): Promise<void> {
   matches.value = []
   pages.reset()
   try {
-    const result = await LexicalRetrievalManager.retrieve({ query: value, limit: 20 })
+    const result = await LexicalRetrievalManager.retrieve({ query: value })
     if (current !== generation) return
-    pages.reset(result.next_cursor)
+    pages.reset(searchPosition(result))
     matches.value = result.matches
     status.value = 'ready'
   } catch (cause) {

@@ -7,7 +7,7 @@ import {
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
   presentLexicalMatches,
-  type LexicalRetrievalResult,
+  mergeRetrievalItems,
   ResolverCache,
   Block,
   type GraphDirection,
@@ -18,6 +18,7 @@ import {
 } from '@inkcre/core'
 
 import { extensionHostRestoreState, getExtensionHost } from '@/core'
+import { appendLexicalPage, type LexicalPage } from '@/components/recall/recall-pages'
 import { useContinuation } from '@/composables/use-continuation'
 import {
   recallEntityId,
@@ -84,6 +85,7 @@ async function graphRecallPage(query: string, result: RecallSearchResult) {
       items,
       next,
       partial: partialFeature(result),
+      raw: undefined,
     }
   }
   const groups = 'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
@@ -92,6 +94,7 @@ async function graphRecallPage(query: string, result: RecallSearchResult) {
     items: [],
     next,
     partial: undefined,
+    raw: 'matches' in result ? result : undefined,
   }
 }
 
@@ -189,7 +192,8 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     return t('infoBase.graph.scene.default')
   })
 
-  let pendingRecall: LexicalRetrievalResult | undefined
+  let pendingRecall: LexicalPage | undefined
+  let sceneItems: RetrievalItem[] = []
   watch(extensionHostRestoreState, (state) => {
     if (
       pendingRecall &&
@@ -226,43 +230,36 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         muted: !activeRelation(edge.data.relation),
       },
     }))
-    nodes.value = nodes.value.map((node) => ({
-      ...node,
-      data: {
-        ...node.data,
-        focal: node.data.block.id === focalBlock.value,
-        muted: direction.value !== 'both' && !activeBlocks.has(node.data.block.id),
-      },
-    }))
+    const labels = recallLabels(sceneItems)
+    const items = new Map(sceneItems.map((item) => [item.entity, item]))
+    nodes.value = nodes.value.map((node) => {
+      const id = node.data.block.id
+      const item = items.get(`block:${id}`)
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          focal: id === focalBlock.value,
+          muted: direction.value !== 'both' && !activeBlocks.has(id),
+          recall: item && { reasons: item.reasons, labels },
+        },
+      }
+    })
   }
 
-  function makeNodes(
-    blocks: Block[],
-    focus: number | null,
-    items: RetrievalItem[],
-    restorePositions: boolean
-  ) {
-    const labels = recallLabels(items)
-    const itemsByEntity = new Map(items.map((item) => [item.entity, item]))
-    return blocks.map((block) => {
-      const node = blockNode(block, {
+  function makeNodes(blocks: Block[], focus: number | null, restorePositions: boolean) {
+    return blocks.map((block) =>
+      blockNode(block, {
         focal: block.id === focus,
         muted: false,
         position: restorePositions ? positionCache.get(String(block.id)) : { x: 0, y: 0 },
       })
-      const item = itemsByEntity.get(`block:${block.id}`)
-      if (item) node.data.recall = { reasons: item.reasons, labels }
-      return node
-    })
+    )
   }
 
   function setGraph(graph: GraphModel, items: RetrievalItem[]): void {
-    const incident = new Map<number, Relation[]>()
-    for (const relation of graph.relations) {
-      incident.set(relation.from_, [...(incident.get(relation.from_) ?? []), relation])
-      incident.set(relation.to_, [...(incident.get(relation.to_) ?? []), relation])
-    }
-    nodes.value = makeNodes(graph.blocks, focalBlock.value, items, true)
+    sceneItems = items
+    nodes.value = makeNodes(graph.blocks, focalBlock.value, true)
     edges.value = graph.relations.map((relation) =>
       relationEdge(relation, {
         focal: relation.id === focalRelation.value,
@@ -270,7 +267,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       })
     )
     applyPresentation()
-    void loadPreviews(graph.blocks, incident, generation)
+    void loadPreviews(graph.blocks, graph.relations, generation)
     setTimeout(() => {
       hooks.layoutAndRoute()
     }, 100)
@@ -325,9 +322,17 @@ export function useGraphScene(hooks: GraphSceneHooks) {
 
   async function loadPreviews(
     blocks: Block[],
-    incident: Map<number, Relation[]>,
+    relations: Relation[],
     current: number
   ): Promise<void> {
+    const incident = new Map<number, Relation[]>()
+    for (const relation of relations) {
+      for (const id of new Set([relation.from_, relation.to_])) {
+        const edges = incident.get(id)
+        if (edges) edges.push(relation)
+        else incident.set(id, [relation])
+      }
+    }
     previewReady.value = false
     const meta = { ...configStore.metaConfig }
     const host = getExtensionHost()
@@ -348,7 +353,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     if (owns()) updatePreviewReady()
   }
 
-  async function loadScene(restored?: LexicalRetrievalResult): Promise<void> {
+  async function loadScene(restored?: LexicalPage): Promise<void> {
     pendingRecall = undefined
     pages.reset()
     missingFeature.value = undefined
@@ -452,11 +457,13 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       items: [],
       next: neighborhoodPosition(position.block, result.next_cursor),
       partial: undefined,
+      raw: undefined,
     }
   }
 
   function loadMore() {
     return pages.advance(readMore, (page) => {
+      if (pendingRecall && page.raw) pendingRecall = appendLexicalPage(pendingRecall, page.raw)
       if (nodes.value.length === 0) setGraph(page.graph, page.items)
       else mergeGraph(page.graph, focalBlock.value, undefined, page.items)
       if (page.partial) missingFeature.value = page.partial
@@ -545,16 +552,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     const newBlocks = graph.blocks.filter((block) => !existingBlockIds.has(block.id))
     const newRelations = graph.relations.filter((relation) => !existingRelationIds.has(relation.id))
 
-    if (recallItems.length) {
-      const labels = recallLabels(recallItems)
-      const byEntity = new Map(recallItems.map((item) => [item.entity, item]))
-      nodes.value = nodes.value.map((node) => {
-        const additional = byEntity.get(`block:${node.data.block.id}`)
-        if (!additional) return node
-        const reasons = [...(node.data.recall?.reasons ?? []), ...additional.reasons]
-        return { ...node, data: { ...node.data, recall: { reasons, labels } } }
-      })
-    }
+    if (recallItems.length) sceneItems = mergeRetrievalItems(sceneItems, recallItems)
     if (newBlocks.length === 0 && newRelations.length === 0) {
       applyPresentation()
       if (newFocalBlock !== null) {
@@ -565,13 +563,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       return
     }
 
-    const incident = new Map<number, Relation[]>()
-    for (const relation of graph.relations) {
-      incident.set(relation.from_, [...(incident.get(relation.from_) ?? []), relation])
-      incident.set(relation.to_, [...(incident.get(relation.to_) ?? []), relation])
-    }
-
-    const newNodes = makeNodes(newBlocks, newFocalBlock, recallItems, false)
+    const newNodes = makeNodes(newBlocks, newFocalBlock, false)
     const newEdges = newRelations.map((relation) =>
       relationEdge(relation, {
         focal: relation.id === newFocalRelation,
@@ -599,7 +591,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       },
     }))
 
-    void loadPreviews(newBlocks, incident, generation)
+    void loadPreviews(newBlocks, graph.relations, generation)
 
     skipLayout.value = true
     setTimeout(() => {

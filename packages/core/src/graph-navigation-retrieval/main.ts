@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { takePage } from '../base/pagination'
 import { Block, BlockRefZ, type BlockRef } from '../info-base/block'
 import { Relation, RelationRefZ, type RelationRef } from '../info-base/relation'
 import { zinstance } from '../utils'
@@ -61,8 +62,64 @@ const MAX_MAX_HOPS = 8
 const DEFAULT_MAX_EXPLORED_BLOCKS = 1000
 const MAX_MAX_EXPLORED_BLOCKS = 10000
 const FRONTIER_QUERY_SIZE = 200
+const FRONTIER_RELATION_PAGE_SIZE = 500
 
-type PathStep = { block: BlockRef; relation: RelationRef } | null
+type PathStep = { depth: number; via?: { block: BlockRef; relation: Relation } }
+type PathSide = { frontier: Set<BlockRef>; steps: Map<BlockRef, PathStep> }
+type Endpoint = 'from_' | 'to_'
+
+function pathSide(origin: BlockRef): PathSide {
+  return { frontier: new Set([origin]), steps: new Map([[origin, { depth: 0 }]]) }
+}
+
+function endpoints(direction: GraphDirection, reverse = false): Endpoint[] {
+  if (direction === 'out') return [reverse ? 'to_' : 'from_']
+  if (direction === 'in') return [reverse ? 'from_' : 'to_']
+  return ['from_', 'to_']
+}
+
+async function relationPage(
+  blockIds: readonly BlockRef[],
+  sides: readonly Endpoint[],
+  contents: readonly string[],
+  limit: number,
+  cursor?: RelationRef
+) {
+  const requests = sides.map((endpoint) =>
+    Relation.getEndpointPage({ blockIds, endpoint, contents, limit: limit + 1, cursor })
+  )
+  const rows = (await Promise.all(requests)).flat()
+  const distinct = new Map(rows.map((row) => [row.id, row]))
+  return takePage(
+    [...distinct.values()].sort((a, b) => b.id - a.id),
+    limit,
+    (row) => row.id
+  )
+}
+
+/** Read both directions concurrently but visit one side at a time for stable path ties. */
+async function* frontierPages(frontier: Set<BlockRef>, sides: Endpoint[], contents: string[]) {
+  const blocks = [...frontier]
+  for (let offset = 0; offset < blocks.length; offset += FRONTIER_QUERY_SIZE) {
+    const chunk = blocks.slice(offset, offset + FRONTIER_QUERY_SIZE)
+    const heads = await Promise.all(
+      sides.map(async (endpoint) => {
+        const read = (cursor?: RelationRef) =>
+          relationPage(chunk, [endpoint], contents, FRONTIER_RELATION_PAGE_SIZE, cursor)
+        return { endpoint, read, first: await read() }
+      })
+    )
+    for (const { endpoint, read, first } of heads) {
+      const other: Endpoint = endpoint === 'from_' ? 'to_' : 'from_'
+      let page = first
+      for (;;) {
+        yield { endpoint, other, relations: page.items }
+        if (page.nextCursor === null) break
+        page = await read(page.nextCursor)
+      }
+    }
+  }
+}
 
 /** 结构型图检索提供邻域和路径。传导由检索程序的 propagate 步骤执行。 */
 export class GraphNavigationRetrievalManager {
@@ -81,41 +138,18 @@ export class GraphNavigationRetrievalManager {
   ): Promise<BlockNeighborhood | null> {
     const direction = options.direction ?? 'both'
     const limit = options.limit ?? DEFAULT_NEIGHBORHOOD_LIMIT
-    if (limit < 1 || limit > MAX_NEIGHBORHOOD_LIMIT) {
+    if (!Number.isInteger(limit) || limit < 1 || limit > MAX_NEIGHBORHOOD_LIMIT) {
       throw new RangeError(`limit must be between 1 and ${MAX_NEIGHBORHOOD_LIMIT}`)
     }
     const focal = await Block.find(focalBlock)
     if (!focal) return null
-    const requested = limit + 1
-    const queries: Promise<Relation[]>[] = []
-    if (direction === 'out' || direction === 'both') {
-      queries.push(
-        Relation.getEndpointPage({
-          blockIds: [focalBlock],
-          endpoint: 'from_',
-          contents: options.contents,
-          cursor: options.cursor,
-          limit: requested,
-        })
-      )
-    }
-    if (direction === 'in' || direction === 'both') {
-      queries.push(
-        Relation.getEndpointPage({
-          blockIds: [focalBlock],
-          endpoint: 'to_',
-          contents: options.contents,
-          cursor: options.cursor,
-          limit: requested,
-        })
-      )
-    }
-    const relationById = new Map(
-      (await Promise.all(queries)).flat().map((relation) => [relation.id, relation])
+    const { items: visiblePage, nextCursor } = await relationPage(
+      [focalBlock],
+      endpoints(direction),
+      [...(options.contents ?? [])],
+      limit,
+      options.cursor
     )
-    const page = [...relationById.values()].sort((a, b) => b.id - a.id).slice(0, requested)
-    const hasMore = page.length > limit
-    const visiblePage = page.slice(0, limit)
     const blocks = await Block.getMany([
       focalBlock,
       ...visiblePage.flatMap((relation) => [relation.from_, relation.to_]),
@@ -127,8 +161,7 @@ export class GraphNavigationRetrievalManager {
     return BlockNeighborhoodSchema.parse({
       focal_block: focalBlock,
       graph: { blocks, relations },
-      next_cursor:
-        hasMore && visiblePage.length > 0 ? visiblePage[visiblePage.length - 1]!.id : null,
+      next_cursor: nextCursor,
     }) as BlockNeighborhood
   }
 
@@ -159,171 +192,75 @@ export class GraphNavigationRetrievalManager {
     const contents = [...new Set(options.contents ?? [])]
     const maxHops = options.maxHops ?? DEFAULT_MAX_HOPS
     const maxExplored = options.maxExploredBlocks ?? DEFAULT_MAX_EXPLORED_BLOCKS
-    if (maxHops < 0 || maxHops > MAX_MAX_HOPS) {
+    if (!Number.isInteger(maxHops) || maxHops < 0 || maxHops > MAX_MAX_HOPS) {
       throw new RangeError(`maxHops must be between 0 and ${MAX_MAX_HOPS}`)
     }
-    if (maxExplored < 1 || maxExplored > MAX_MAX_EXPLORED_BLOCKS) {
+    if (
+      !Number.isInteger(maxExplored) ||
+      maxExplored < 1 ||
+      maxExplored > MAX_MAX_EXPLORED_BLOCKS
+    ) {
       throw new RangeError(`maxExploredBlocks must be between 1 and ${MAX_MAX_EXPLORED_BLOCKS}`)
     }
-    const endpoints = await Block.getMany([fromBlock, toBlock])
-    if (new Set(endpoints.map((block) => block.id)).size !== (fromBlock === toBlock ? 1 : 2)) {
+    const terminalBlocks = await Block.getMany([fromBlock, toBlock])
+    if (new Set(terminalBlocks.map((block) => block.id)).size !== (fromBlock === toBlock ? 1 : 2)) {
       return { status: 'not_found' }
     }
     if (fromBlock === toBlock) {
       return PathFoundSchema.parse({
         status: 'found',
-        graph: { blocks: endpoints, relations: [] },
+        graph: { blocks: terminalBlocks, relations: [] },
         block_path: [fromBlock],
         relation_path: [],
       }) as PathResult
     }
 
-    const forwardSteps = new Map<BlockRef, PathStep>([[fromBlock, null]])
-    const backwardSteps = new Map<BlockRef, PathStep>([[toBlock, null]])
-    const forwardDepths = new Map<BlockRef, number>([[fromBlock, 0]])
-    const backwardDepths = new Map<BlockRef, number>([[toBlock, 0]])
-    let forwardFrontier = new Set([fromBlock])
-    let backwardFrontier = new Set([toBlock])
-    const traversedRelations = new Map<RelationRef, Relation>()
+    const forward = pathSide(fromBlock)
+    const backward = pathSide(toBlock)
+    const explored = new Set([fromBlock, toBlock])
+    if (explored.size > maxExplored) return { status: 'limit_reached' }
 
-    while (forwardFrontier.size > 0 && backwardFrontier.size > 0) {
-      const forwardLevel = forwardDepths.get(forwardFrontier.values().next().value!)!
-      const backwardLevel = backwardDepths.get(backwardFrontier.values().next().value!)!
-      if (forwardLevel + backwardLevel >= maxHops) return { status: 'limit_reached' }
-      const expandForward = forwardFrontier.size <= backwardFrontier.size
-      const expanded = await this.expandFrontier({
-        frontier: expandForward ? forwardFrontier : backwardFrontier,
-        direction,
-        contents,
-        reverse: !expandForward,
-        ownSteps: expandForward ? forwardSteps : backwardSteps,
-        ownDepths: expandForward ? forwardDepths : backwardDepths,
-        otherDepths: expandForward ? backwardDepths : forwardDepths,
-        maxHops,
-        traversedRelations,
-      })
-      if (expandForward) forwardFrontier = expanded.frontier
-      else backwardFrontier = expanded.frontier
-      if (new Set([...forwardSteps.keys(), ...backwardSteps.keys()]).size > maxExplored) {
-        return { status: 'limit_reached' }
-      }
-      if (expanded.meeting !== null) {
-        return this.assemblePath({
-          fromBlock,
-          toBlock,
-          meeting: expanded.meeting,
-          forwardSteps,
-          backwardSteps,
-          traversedRelations,
-        })
-      }
-    }
-    return { status: 'not_found' }
-  }
+    // Each iteration expands exactly one complete depth level.
+    for (let depth = 0; forward.frontier.size && backward.frontier.size; depth++) {
+      if (depth >= maxHops) return { status: 'limit_reached' }
+      const reverse = forward.frontier.size > backward.frontier.size
+      const own = reverse ? backward : forward
+      const other = reverse ? forward : backward
+      const pages = frontierPages(own.frontier, endpoints(direction, reverse), contents)
+      const next = new Set<BlockRef>()
+      let meeting: BlockRef | null = null
+      let bestHops = Number.POSITIVE_INFINITY
 
-  private static async expandFrontier(options: {
-    frontier: Set<BlockRef>
-    direction: GraphDirection
-    contents: string[]
-    reverse: boolean
-    ownSteps: Map<BlockRef, PathStep>
-    ownDepths: Map<BlockRef, number>
-    otherDepths: Map<BlockRef, number>
-    maxHops: number
-    traversedRelations: Map<RelationRef, Relation>
-  }): Promise<{ frontier: Set<BlockRef>; meeting: BlockRef | null }> {
-    const blocks = [...options.frontier]
-    const nextFrontier = new Set<BlockRef>()
-    let meeting: BlockRef | null = null
-    let bestHops = Number.POSITIVE_INFINITY
-    for (let offset = 0; offset < blocks.length; offset += FRONTIER_QUERY_SIZE) {
-      const chunk = new Set(blocks.slice(offset, offset + FRONTIER_QUERY_SIZE))
-      const relations = await this.getFrontierRelations(
-        chunk,
-        options.direction,
-        options.contents,
-        options.reverse
-      )
-      for (const relation of relations) {
-        options.traversedRelations.set(relation.id, relation)
-        for (const [current, neighbor] of this.relationSteps(
-          relation,
-          chunk,
-          options.direction,
-          options.reverse
-        )) {
-          if (options.ownSteps.has(neighbor)) continue
-          options.ownSteps.set(neighbor, { block: current, relation: relation.id })
-          options.ownDepths.set(neighbor, options.ownDepths.get(current)! + 1)
-          nextFrontier.add(neighbor)
-          const otherDepth = options.otherDepths.get(neighbor)
-          if (otherDepth === undefined) continue
-          const hops = options.ownDepths.get(neighbor)! + otherDepth
-          if (hops <= options.maxHops && hops < bestHops) {
-            bestHops = hops
+      for await (const page of pages) {
+        for (const relation of page.relations) {
+          const block = relation[page.endpoint]
+          const neighbor = relation[page.other]
+          // Parallel edges spend one Block of the budget. Keep only the first proof.
+          if (own.steps.has(neighbor)) continue
+          explored.add(neighbor)
+          if (explored.size > maxExplored) return { status: 'limit_reached' }
+          const distance = own.steps.get(block)!.depth + 1
+          own.steps.set(neighbor, { depth: distance, via: { block, relation } })
+          next.add(neighbor)
+          const opposite = other.steps.get(neighbor)
+          if (opposite && distance + opposite.depth < bestHops) {
+            bestHops = distance + opposite.depth
             meeting = neighbor
           }
         }
       }
-    }
-    return { frontier: nextFrontier, meeting }
-  }
-
-  private static async getFrontierRelations(
-    frontier: Set<BlockRef>,
-    direction: GraphDirection,
-    contents: string[],
-    reverse: boolean
-  ): Promise<Relation[]> {
-    const needsFrom = reverse ? direction !== 'out' : direction !== 'in'
-    const needsTo = reverse ? direction !== 'in' : direction !== 'out'
-    const queries: Promise<Relation[]>[] = []
-    if (needsFrom) {
-      queries.push(
-        Relation.getEndpointPage({
-          blockIds: frontier,
-          endpoint: 'from_',
-          contents,
-          limit: MAX_MAX_EXPLORED_BLOCKS,
+      if (meeting !== null) {
+        return this.assemblePath({
+          fromBlock,
+          toBlock,
+          meeting,
+          forwardSteps: forward.steps,
+          backwardSteps: backward.steps,
         })
-      )
+      }
+      own.frontier = next
     }
-    if (needsTo) {
-      queries.push(
-        Relation.getEndpointPage({
-          blockIds: frontier,
-          endpoint: 'to_',
-          contents,
-          limit: MAX_MAX_EXPLORED_BLOCKS,
-        })
-      )
-    }
-    return [...new Map((await Promise.all(queries)).flat().map((item) => [item.id, item])).values()]
-  }
-
-  private static relationSteps(
-    relation: Relation,
-    frontier: Set<BlockRef>,
-    direction: GraphDirection,
-    reverse: boolean
-  ): [BlockRef, BlockRef][] {
-    const steps: [BlockRef, BlockRef][] = []
-    if (!reverse) {
-      if (direction !== 'in' && frontier.has(relation.from_)) {
-        steps.push([relation.from_, relation.to_])
-      }
-      if (direction !== 'out' && frontier.has(relation.to_)) {
-        steps.push([relation.to_, relation.from_])
-      }
-    } else {
-      if (direction !== 'in' && frontier.has(relation.to_)) {
-        steps.push([relation.to_, relation.from_])
-      }
-      if (direction !== 'out' && frontier.has(relation.from_)) {
-        steps.push([relation.from_, relation.to_])
-      }
-    }
-    return steps
+    return { status: 'not_found' }
   }
 
   private static async assemblePath(options: {
@@ -332,41 +269,36 @@ export class GraphNavigationRetrievalManager {
     meeting: BlockRef
     forwardSteps: Map<BlockRef, PathStep>
     backwardSteps: Map<BlockRef, PathStep>
-    traversedRelations: Map<RelationRef, Relation>
   }): Promise<PathResult> {
     const blockPath = [options.meeting]
-    const relationPath: RelationRef[] = []
+    const relations: Relation[] = []
     let current = options.meeting
     while (current !== options.fromBlock) {
-      const step = options.forwardSteps.get(current)
+      const step = options.forwardSteps.get(current)?.via
       if (!step) throw new Error('Path reconstruction lost its parent.')
       current = step.block
       blockPath.push(current)
-      relationPath.push(step.relation)
+      relations.push(step.relation)
     }
     blockPath.reverse()
-    relationPath.reverse()
+    relations.reverse()
     current = options.meeting
     while (current !== options.toBlock) {
-      const step = options.backwardSteps.get(current)
+      const step = options.backwardSteps.get(current)?.via
       if (!step) throw new Error('Path reconstruction lost its next step.')
       current = step.block
       blockPath.push(current)
-      relationPath.push(step.relation)
+      relations.push(step.relation)
     }
     const blocks = await Block.getMany(blockPath)
-    const relations = relationPath.flatMap((id) => {
-      const relation = options.traversedRelations.get(id)
-      return relation ? [relation] : []
-    })
-    if (blocks.length !== new Set(blockPath).size || relations.length !== relationPath.length) {
+    if (blocks.length !== new Set(blockPath).size) {
       return { status: 'not_found' }
     }
     return PathFoundSchema.parse({
       status: 'found',
       graph: { blocks, relations },
       block_path: blockPath,
-      relation_path: relationPath,
+      relation_path: relations.map((relation) => relation.id),
     }) as PathResult
   }
 }
