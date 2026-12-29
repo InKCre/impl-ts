@@ -5,12 +5,7 @@ import {
   UnknownResolverError,
   type RecallTarget,
 } from '../info-base'
-import type {
-  CompactLexicalRecallResult,
-  LexicalRecallMatch,
-  LexicalRecallResult,
-  LexicalRetrievalMatch,
-} from './main'
+import type { LexicalGroup, LexicalRecallMatch, LexicalRetrievalMatch } from './main'
 
 export interface RecallGroup<
   Match extends LexicalRecallMatch = LexicalRetrievalMatch,
@@ -20,14 +15,9 @@ export interface RecallGroup<
   matches: Match[]
 }
 
-export function presentRecallGroups(result: LexicalRecallResult): Promise<RecallGroup[]>
-export function presentRecallGroups(
-  result: CompactLexicalRecallResult
-): Promise<RecallGroup<LexicalRecallMatch>[]>
-export async function presentRecallGroups(
-  result: CompactLexicalRecallResult
-): Promise<RecallGroup<LexicalRecallMatch>[]> {
-  if ('matches' in result) return presentLexicalMatches(result.matches)
+export async function presentRecallGroups<Match extends LexicalRecallMatch>(result: {
+  groups: LexicalGroup<Match>[]
+}): Promise<RecallGroup<Match>[]> {
   const targets = result.groups.map(({ block }) => block)
   return Promise.all(
     result.groups.map(async ({ block, label, matches, matches_total }) => {

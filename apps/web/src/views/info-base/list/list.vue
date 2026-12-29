@@ -13,13 +13,10 @@ import {
 import {
   CapabilityDelegationUnavailable,
   getInfoBaseRouter,
-  LexicalRetrievalManager,
   mergeRetrievalItems,
-  SemanticRetrievalManager,
   ResolverCache,
   type Resolver,
   type PeerRef,
-  type SemanticRetrievalResult,
   presentRecallGroups,
   type LexicalRecallMatch,
   type RecallGroup,
@@ -31,6 +28,11 @@ import {
 import router from '@/router'
 import { useContinuation } from '@/composables/use-continuation'
 import LoadMore from '@/components/LoadMore.vue'
+import {
+  readLexicalPage,
+  readSemanticPage,
+  type SemanticMatch,
+} from '@/components/recall/feature-pages'
 import RecallEvidence from '@/components/recall/RecallEvidence.vue'
 import {
   appendLexicalPage,
@@ -70,7 +72,6 @@ const modeOptions = computed(() =>
     label: t(`infoBase.list.modes.${value}`),
   }))
 )
-type SemanticMatch = SemanticRetrievalResult['matches'][number]
 const semanticMatches = shallowRef<
   {
     match: SemanticMatch
@@ -106,10 +107,7 @@ const routeMode = computed(() => {
 
 async function readPage(query: string, position?: Position, restored?: RecallSearchResult) {
   if (position?.kind === 'semantic' || (!position && routeMode.value === 'semantic')) {
-    const result = await SemanticRetrievalManager.retrieve(
-      { query, ...(position && { cursor: position.cursor }) },
-      position?.peer
-    )
+    const result = await readSemanticPage(query, position)
     return { kind: 'semantic' as const, result }
   }
   const result =
@@ -118,7 +116,7 @@ async function readPage(query: string, position?: Position, restored?: RecallSea
       ? await continueRecall(query, position)
       : routeMode.value === 'hybrid'
         ? await retrieveGraphRecall(query)
-        : await LexicalRetrievalManager.retrieveCompactRecall({ query }))
+        : await readLexicalPage({ query }))
   if ('items' in result) return { kind: 'program' as const, result }
   return { kind: 'lexical' as const, result, groups: await presentRecallGroups(result) }
 }

@@ -2,13 +2,9 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { InkButton } from '@inkcre/ui-web'
-import {
-  LexicalRetrievalManager,
-  type LexicalRecallMatch,
-  type PeerRef,
-  type RecallGroup,
-} from '@inkcre/core'
+import { type LexicalRecallMatch, type PeerRef, type RecallGroup } from '@inkcre/core'
 import { useContinuation } from '@/composables/use-continuation'
+import { lexicalHits } from './feature-pages'
 import { mergeMatches, searchPosition, type SearchPosition } from './recall-pages'
 import LoadMore from '@/components/LoadMore.vue'
 
@@ -35,7 +31,7 @@ watch(
 function loadMore() {
   return pages.advance(
     ({ cursor, peer }) =>
-      LexicalRetrievalManager.retrieveCompactRecall(
+      lexicalHits(
         {
           query: props.query,
           evidence_for: props.group.block.id,
@@ -44,7 +40,6 @@ function loadMore() {
         peer
       ),
     (page) => {
-      if (!('groups' in page)) throw new Error('Expected grouped evidence')
       evidence.value = mergeMatches(
         evidence.value,
         page.groups.flatMap((group) => group.matches)

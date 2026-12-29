@@ -1,7 +1,7 @@
 {
   "graphRecall": {
     "query": "线索 \"quoted\" and 'single'\\path\nnext\tline 🐈",
-    "script": "(lexical(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=20) | semantic(\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=20)).top(5).propagate(depth=2)"
+    "script": "seeds = fetch(features([\"lexical\", \"semantic\"], query=\"线索 \\\"quoted\\\" and 'single'\\\\path\\nnext\\tline 🐈\", limit=6, offset=0))\nneighbors = fetch(hits(seeds[:5]).propagate(depth=2, limit=21, offset=0))\n{\n  \"more_seeds\": len(seeds) > 5,\n  \"more_neighbors\": len(neighbors) > 20,\n  \"items\": [{\"entity\": h.entity, \"label\": h.title, \"score\": h.score, \"reasons\": h.reasons}\n            for h in neighbors[:20]],\n}"
   },
   "ranked": {
     "items": [
