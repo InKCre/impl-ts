@@ -7,8 +7,8 @@
     "postgrest": "postgrest/postgrest:v14.15@sha256:2f8e7b656f09db697a8875177694b417b35cb76c21370de07fc54e711e902326"
   },
   "canonical_candidate": {
-    "image": "ghcr.io/inkcre/impl-py@sha256:b2bdb0d0c0db1bb5a6d45ab24db67dde22ede70b02ea97be454db9ac7e65c904",
-    "source_revision": "2e2c916246d0283d7cfeaa77e2e8155e2f6ddbeb",
+    "image": "ghcr.io/inkcre/impl-py@sha256:31ea64cc1acab2d1ad061d507753f2eacab1cb0be82b21279daa96eeb49595ed",
+    "source_revision": "6d35f620c164485fa40005f0af247bc88d6cec6c",
     "contract_revision": "extension-installations-v1"
   }
 }
