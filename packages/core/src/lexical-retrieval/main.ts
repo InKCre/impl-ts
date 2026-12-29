@@ -25,9 +25,9 @@ const LexicalRecallMatchSchema = LexicalRetrievalMatchSchema.extend({
 export type LexicalEvidence = z.output<typeof LexicalEvidenceSchema>
 export type LexicalRetrievalMatch = z.output<typeof LexicalRetrievalMatchSchema>
 export type LexicalRecallMatch = z.output<typeof LexicalRecallMatchSchema>
-export type LexicalGroup = {
+export type LexicalGroup<Match extends LexicalRecallMatch = LexicalRecallMatch> = {
   block: Block
   label: string
   matches_total?: number
-  matches: LexicalRecallMatch[]
+  matches: Match[]
 }

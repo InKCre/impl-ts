@@ -15,9 +15,9 @@ export interface RecallGroup<
   matches: Match[]
 }
 
-export async function presentRecallGroups(result: {
-  groups: LexicalGroup[]
-}): Promise<RecallGroup<LexicalRecallMatch>[]> {
+export async function presentRecallGroups<Match extends LexicalRecallMatch>(result: {
+  groups: LexicalGroup<Match>[]
+}): Promise<RecallGroup<Match>[]> {
   const targets = result.groups.map(({ block }) => block)
   return Promise.all(
     result.groups.map(async ({ block, label, matches, matches_total }) => {
