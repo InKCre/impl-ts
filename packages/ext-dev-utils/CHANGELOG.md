@@ -1,5 +1,12 @@
 # @inkcre/ext-dev-utils
 
+## 0.1.19
+
+### Patch Changes
+
+- Updated dependencies [25a0e0c]
+  - @inkcre/core@0.5.0
+
 ## 0.1.18
 
 ### Patch Changes

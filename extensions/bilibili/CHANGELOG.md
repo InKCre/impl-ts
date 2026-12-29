@@ -1,5 +1,13 @@
 # Bilibili Extension
 
+## 0.5.3
+
+### Patch Changes
+
+- 25a0e0c: 扩展声明支持 Core SDK 0.5 系列。检索协议升级不影响这些扩展使用的宿主接口。
+- Updated dependencies [25a0e0c]
+  - @inkcre/core@0.5.0
+
 ## 0.5.2
 
 ### Patch Changes
