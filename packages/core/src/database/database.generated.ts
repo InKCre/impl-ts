@@ -343,6 +343,7 @@ export type Database = {
           created_at: string
           dimensions: number
           id: number
+          media: boolean
           name: string | null
           updated_at: string
         }
@@ -351,6 +352,7 @@ export type Database = {
           created_at?: string
           dimensions: number
           id?: number
+          media?: boolean
           name?: string | null
           updated_at?: string
         }
@@ -359,6 +361,7 @@ export type Database = {
           created_at?: string
           dimensions?: number
           id?: number
+          media?: boolean
           name?: string | null
           updated_at?: string
         }
