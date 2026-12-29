@@ -6,7 +6,6 @@ import {
   UnknownResolverError,
   getInfoBaseRouter,
   GraphNavigationRetrievalManager,
-  presentLexicalMatches,
   mergeRetrievalItems,
   ResolverCache,
   Block,
@@ -18,15 +17,12 @@ import {
 } from '@inkcre/core'
 
 import { extensionHostRestoreState, getExtensionHost } from '@/core'
-import { appendLexicalPage, type LexicalPage } from '@/components/recall/recall-pages'
 import { useContinuation } from '@/composables/use-continuation'
 import {
   recallEntityId,
-  continueRecall,
   partialFeature,
-  recallPosition,
-  type RecallPosition,
-  type RecallSearchResult,
+  type GraphContinuation,
+  type GraphRecallResult,
   recallLabels,
   retrieveGraphRecall,
 } from '@/components/recall/retrieve-recall'
@@ -64,37 +60,26 @@ export interface GraphSceneHooks {
 
 type ScenePosition =
   | { kind: 'block'; block: number; cursor: number }
-  | { kind: 'recall'; query: string; cursor: RecallPosition }
+  | { kind: 'recall'; query: string; cursor: GraphContinuation }
 
 function neighborhoodPosition(block: number, cursor?: number | null): ScenePosition | null {
   return cursor == null ? null : { kind: 'block', block, cursor }
 }
 
-async function graphRecallPage(query: string, result: RecallSearchResult) {
-  const cursor = recallPosition(result)
+async function graphRecallPage(query: string, result: GraphRecallResult) {
+  const cursor = result.next
   const next: ScenePosition | null = cursor ? { kind: 'recall', query, cursor } : null
-  if ('items' in result) {
-    const items = result.items ?? []
-    const ids = items.flatMap(({ entity }) => {
-      const id = recallEntityId(entity)
-      return entity.startsWith('block:') && id !== null ? [id] : []
-    })
-    const records = new Map((await Block.getMany(ids)).map((block) => [block.id, block]))
-    return {
-      graph: { blocks: ids.flatMap((id) => records.get(id) ?? []), relations: [] },
-      items,
-      next,
-      partial: partialFeature(result),
-      raw: undefined,
-    }
-  }
-  const groups = 'groups' in result ? result.groups : await presentLexicalMatches(result.matches)
+  const items = result.items ?? []
+  const ids = items.flatMap(({ entity }) => {
+    const id = recallEntityId(entity)
+    return entity.startsWith('block:') && id !== null ? [id] : []
+  })
+  const records = new Map((await Block.getMany(ids)).map((block) => [block.id, block]))
   return {
-    graph: { blocks: groups.map((group) => group.block), relations: [] },
-    items: [],
+    graph: { blocks: ids.flatMap((id) => records.get(id) ?? []), relations: [] },
+    items,
     next,
-    partial: undefined,
-    raw: 'matches' in result ? result : undefined,
+    partial: partialFeature(result),
   }
 }
 
@@ -192,17 +177,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     return t('infoBase.graph.scene.default')
   })
 
-  let pendingRecall: LexicalPage | undefined
   let sceneItems: RetrievalItem[] = []
-  watch(extensionHostRestoreState, (state) => {
-    if (
-      pendingRecall &&
-      ['restored', 'failed'].includes(state) &&
-      sceneAddress.value?.type === 'recall'
-    ) {
-      void loadScene(pendingRecall)
-    }
-  })
 
   function activeRelation(relation: Relation): boolean {
     if (direction.value === 'both') return true
@@ -353,8 +328,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
     if (owns()) updatePreviewReady()
   }
 
-  async function loadScene(restored?: LexicalPage): Promise<void> {
-    pendingRecall = undefined
+  async function loadScene(): Promise<void> {
     pages.reset()
     missingFeature.value = undefined
     const current = ++generation
@@ -407,10 +381,8 @@ export function useGraphScene(hooks: GraphSceneHooks) {
         if (result.status === 'found') graph = result.graph
         else nextStatus = result.status === 'not_found' ? 'not-found' : 'limit'
       } else {
-        const result = restored ?? (await retrieveGraphRecall(address.query))
+        const result = await retrieveGraphRecall(address.query)
         if (current !== generation) return
-        if ('matches' in result && ['idle', 'restoring'].includes(extensionHostRestoreState.value))
-          pendingRecall = result
         const page = await graphRecallPage(address.query, result)
         if (current !== generation) return
         graph = page.graph
@@ -443,7 +415,7 @@ export function useGraphScene(hooks: GraphSceneHooks) {
 
   async function readMore(position: ScenePosition) {
     if (position.kind === 'recall') {
-      const result = await continueRecall(position.query, position.cursor)
+      const result = await retrieveGraphRecall(position.query, position.cursor)
       return graphRecallPage(position.query, result)
     }
     const result = await GraphNavigationRetrievalManager.getBlockNeighborhood(position.block, {
@@ -457,13 +429,11 @@ export function useGraphScene(hooks: GraphSceneHooks) {
       items: [],
       next: neighborhoodPosition(position.block, result.next_cursor),
       partial: undefined,
-      raw: undefined,
     }
   }
 
   function loadMore() {
     return pages.advance(readMore, (page) => {
-      if (pendingRecall && page.raw) pendingRecall = appendLexicalPage(pendingRecall, page.raw)
       if (nodes.value.length === 0) setGraph(page.graph, page.items)
       else mergeGraph(page.graph, focalBlock.value, undefined, page.items)
       if (page.partial) missingFeature.value = page.partial

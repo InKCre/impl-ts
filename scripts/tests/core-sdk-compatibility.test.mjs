@@ -12,11 +12,11 @@ import {
   getBlockStoragePointer,
   peerJwtContract,
   presentLexicalMatches,
-  LexicalRetrievalManager,
-  LexicalRetrievalDelegationError,
+  FeatureRetrievalManager,
+  FeatureRetrievalDelegationError,
   Peer,
   PeerManager,
-  PeerOutcomeUnknown,
+  FeatureQuerySchema,
   RetrievalProgramManager,
   RetrievalProgramError,
   presentRecallGroups,
@@ -55,8 +55,8 @@ void test('SDK submits script source and continues with a stable session ID on t
   assert.deepEqual(
     delegate.mock.calls.map(({ arguments: args }) => args),
     [
-      ['core.retrieval_program.v2', { body: request }, null],
-      ['core.retrieval_program.v2', { body: continuation }, peer],
+      ['core.retrieval_program.v4', { body: request }, null],
+      ['core.retrieval_program.v4', { body: continuation }, peer],
     ]
   )
 })
@@ -305,152 +305,22 @@ void test('a recording can own both transcripts without absorbing notes or dispu
   }
 })
 
-void test('target discovery performs one search, preserves ordered evidence and falls back only before execution', async (t) => {
-  const block = (id) => ({ id, resolver: 'uninstalled.reader', content: 'raw', storage: null })
-  const matches = [8, 2].map((id) => ({
-    block: block(id),
-    label: 'Raw',
-    excerpt: 'Hit ' + id,
-    evidence: 'text_substring',
-    rank: 10 - id,
+void test('grouped evidence keeps the selected reading target and original order', async () => {
+  const block = Block.parse({ id: 42, resolver: 'test.unknown', storage: null, content: 'test' })
+  const matches = [8, 7].map((id) => ({
+    block: { id, resolver: 'test.part' },
+    label: 'hit',
+    excerpt: 'part ' + id,
+    evidence: 'terms',
+    rank: 1,
   }))
-  const group = { block: block(5), label: 'Reading target', matches }
-  const peer = crypto.randomUUID()
-  const capabilities = ['lexical.v1', 'lexical.targets.v1'].map((name) => ({
-    id: 'core.feature_retrieval.' + name,
-    inbound: {
-      protocol: 'core.peer.protocol.http.v1',
-      parameters: { method: 'POST', url: 'https://peer.test/' + name },
-    },
-  }))
-  PeerManager.setupBuiltinOutbounds()
-  t.mock.method(PeerManager, 'getCurrentPeerRef', () => crypto.randomUUID())
-  t.mock.method(Peer.dbApi, 'from', () => ({
-    select() {
-      return this
-    },
-    gt() {
-      return this
-    },
-    neq() {
-      return this
-    },
-    eq(_key, id) {
-      assert.equal(id, peer)
-      return {
-        data: [
-          { id: peer, name: 'test', created_at: new Date(), updated_at: new Date(), capabilities },
-        ],
-      }
-    },
-  }))
-  t.mock.method(authStore, 'getToken', async () => 'test')
-  const calls = []
-  let response = { groups: [group] }
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    calls.push([url.pathname + url.search, JSON.parse(init.body)])
-    if (!response) throw new Error('unknown outcome')
-    return Response.json(response)
+  const [group] = await presentRecallGroups({
+    groups: [{ block, label: 'target', matches, matches_total: 4 }],
   })
-  const request = { query: '  Hit  ', limit: 2 }
-  const responseData = await LexicalRetrievalManager.retrieveRecall(request, peer)
-  const [result] = await presentRecallGroups(responseData)
-  await presentRecallGroups(responseData)
-  assert.equal(result.block.id, 5)
-  assert.equal(result.label, group.label)
-  assert.equal(result.readable, false)
-  assert.equal(result.excerpt, 'Hit 8')
-  assert.equal(result.matches[0].block instanceof Block, true)
-  assert.equal(result.matches[0].block.content, 'raw')
-  assert.deepEqual(
-    result.matches.map(({ block }) => block.id),
-    [8, 2]
-  )
-
-  const compactMatches = matches.map(({ block: { id, resolver }, ...evidence }) => ({
-    ...evidence,
-    block: { id, resolver },
-  }))
-  // A Peer that ignores compact still has the same search and reading targets.
-  const [oldPeer] = await presentRecallGroups(
-    await LexicalRetrievalManager.retrieveCompactRecall(request, peer)
-  )
-  assert.equal(oldPeer.block.id, group.block.id)
-  assert.equal(oldPeer.readable, false)
-  assert.equal(oldPeer.matchesTotal, undefined)
-  assert.deepEqual(oldPeer.matches, compactMatches)
-
-  class Reader extends Resolver {
-    static type = 'example.reader'
-    static previewRenderer = { render: () => null }
-    static solvedContentRenderer = this.previewRenderer
-    async getRecallTarget(match) {
-      assert.equal(this.block instanceof Block, true)
-      assert.deepEqual(match, compactMatches[0])
-      return {
-        block: this.block,
-        label: this.block.content,
-        description: '',
-        excerpt: match.excerpt,
-      }
-    }
-  }
-  Resolver.register(Reader.type, Reader)
-  try {
-    response = {
-      groups: [
-        {
-          ...group,
-          block: { ...group.block, resolver: Reader.type, content: 'Full reading target' },
-          matches: compactMatches,
-          matches_total: 14,
-        },
-      ],
-    }
-    const [modernPeer] = await presentRecallGroups(
-      await LexicalRetrievalManager.retrieveCompactRecall(request, peer)
-    )
-    assert.equal(modernPeer.label, 'Full reading target')
-    assert.equal(modernPeer.readable, true)
-    assert.equal(modernPeer.matchesTotal, 14)
-    assert.deepEqual(modernPeer.matches, compactMatches)
-  } finally {
-    Resolver.unregister(Reader.type, Reader)
-  }
-  assert.deepEqual(calls, [
-    ['/lexical.targets.v1', { query: 'Hit', limit: 2 }],
-    ['/lexical.targets.v1?compact=true', { query: 'Hit', limit: 2 }],
-    ['/lexical.targets.v1?compact=true', { query: 'Hit', limit: 2 }],
-  ])
-
-  response = { groups: [{ ...group, matches: [] }] }
-  await assert.rejects(
-    LexicalRetrievalManager.retrieveCompactRecall(request, peer),
-    LexicalRetrievalDelegationError
-  )
-  response = null
-  await assert.rejects(
-    LexicalRetrievalManager.retrieveCompactRecall(request, peer),
-    PeerOutcomeUnknown
-  )
-  assert.equal(calls.length, 5)
-  response = { matches }
-  // Path selection always addresses the raw Block interface, even on a modern Peer.
-  const path = await LexicalRetrievalManager.retrieve(request, peer)
-  assert.equal(path.matches[0].block instanceof Block, true)
-  capabilities.pop()
-  const legacy = await presentRecallGroups(
-    await LexicalRetrievalManager.retrieveCompactRecall(request, peer)
-  )
-  assert.deepEqual(
-    legacy.map(({ block }) => block.id),
-    [8, 2]
-  )
-  assert.equal(legacy[0].matches[0].block instanceof Block, true)
-  assert.deepEqual(
-    calls.slice(5).map(([path]) => path),
-    ['/lexical.v1', '/lexical.v1']
-  )
+  assert.equal(group.block.id, 42)
+  assert.equal(group.matchesTotal, 4)
+  assert.deepEqual(group.matches, matches)
+  assert.equal(group.excerpt, 'part 8')
 })
 
 void test('a pool follows the host registry and archived blocks keep their physical target', async () => {
@@ -494,71 +364,27 @@ void test('a pool follows the host registry and archived blocks keep their physi
   assert.equal(new TextDecoder().decode(bytes), pointer)
 })
 
-void test('retrieval keeps continuations and never reroutes a target cursor or evidence request to raw search', async (t) => {
-  const { SemanticRetrievalManager, CapabilityDelegationUnavailable } =
-    await import('../../packages/core/dist/index.js')
-  const calls = []
-  let unavailable = false
+void test('the same feature capability carries evidence, semantic filters and media', async (t) => {
   const peer = crypto.randomUUID()
-  t.mock.method(PeerManager, 'delegateWithPeer', async (capability, request) => {
-    calls.push([capability, request])
-    if (unavailable) throw new CapabilityDelegationUnavailable('unsupported')
-    if (capability.includes('semantic'))
-      return {
-        peer,
-        response: {
-          status: 200,
-          body: { profile: 4, metric: 'cosine', matches: [], next_cursor: 'vectors' },
-        },
-      }
-    if (capability.endsWith('targets.v1'))
-      return { peer, response: { status: 200, body: { groups: [], next_cursor: 'targets' } } }
-    return { peer, response: { status: 200, body: { matches: [], next_cursor: 'raw' } } }
-  })
-  assert.equal(
-    (await LexicalRetrievalManager.retrieve({ query: 't', limit: 100, cursor: 'x' })).next_cursor,
-    'raw'
-  )
-  assert.equal(
-    (
-      await LexicalRetrievalManager.retrieveCompactRecall({
-        query: ' t ',
-        limit: 27,
-        cursor: 'y',
-        evidence_for: 8,
-        matches_limit: 21,
-      })
-    ).next_cursor,
-    'targets'
-  )
-  assert.equal(
-    (await SemanticRetrievalManager.retrieve({ query: 't', cursor: 'z', options: { limit: 100 } }))
-      .next_cursor,
-    'vectors'
-  )
-  assert.deepEqual(calls[0][1].body, { query: 't', limit: 100, cursor: 'x' })
-  assert.deepEqual(calls[1][1], {
-    body: { query: 't', limit: 27, cursor: 'y', evidence_for: 8 },
-    query: { compact: ['true'], matches_limit: ['21'] },
-  })
-  assert.equal(calls[2][1].body.cursor, 'z')
-  unavailable = true
-  for (const request of [{ cursor: 'y' }, { evidence_for: 8 }]) {
-    await assert.rejects(
-      LexicalRetrievalManager.retrieveCompactRecall({ query: 't', ...request }),
-      CapabilityDelegationUnavailable
-    )
+  const requests = [
+    { features: ['lexical'], query: 't', evidence_for: 10, cursor: 'first', limit: 100 },
+    { features: ['lexical'], query: 't', target: 'block', limit: 10 },
+    { features: ['semantic'], query: 't', min_score: 0.5, entity_types: ['relation'], limit: 5 },
+    { features: ['shape', 'words'], reference: { block: 10, at_ms: 0 }, query: 't', limit: 4 },
+  ]
+  const delegate = t.mock.method(PeerManager, 'delegateWithPeer', async () => ({
+    peer,
+    response: { status: 200, body: { status: 'not_found', items: [], next_cursor: null } },
+  }))
+  for (const request of requests) {
+    const result = await FeatureRetrievalManager.retrieve(request, peer)
+    assert.equal(result.peer, peer)
+    assert.equal(result.next_cursor, null)
   }
-  assert.equal(calls.length, 5)
-  await assert.rejects(LexicalRetrievalManager.retrieve({ query: 't', limit: 101 }))
-  await assert.rejects(
-    LexicalRetrievalManager.retrieveRecall({
-      query: 't',
-      evidence_for: 8,
-      filters: { storage: { eq: 1 } },
-    })
+  assert.deepEqual(
+    delegate.mock.calls.map((c) => c.arguments),
+    requests.map((body) => ['core.feature_retrieval.v1', { body }, peer])
   )
-  assert.equal(calls.length, 5)
 })
 
 void test('continuations stay with the actual executing Peer after initial failover', async (t) => {
@@ -570,7 +396,7 @@ void test('continuations stay with the actual executing Peer after initial failo
     updated_at: new Date(),
     capabilities: [
       {
-        id: 'core.feature_retrieval.lexical.v1',
+        id: 'core.feature_retrieval.v1',
         inbound: {
           protocol: 'core.peer.protocol.http.v1',
           parameters: { method: 'POST', url: 'https://peer.test/' + id },
@@ -606,13 +432,21 @@ void test('continuations stay with the actual executing Peer after initial failo
         headers: { 'InkCre-Peer-Execution': 'not-executed' },
       })
     // A response body cannot select its own route.
-    return Response.json({ peer: calls[0].peer, matches: [], next_cursor: 'remote-only' })
+    return Response.json({
+      peer: calls[0].peer,
+      status: 'not_found',
+      items: [],
+      next_cursor: 'remote-only',
+    })
   })
-  const first = await LexicalRetrievalManager.retrieve({ query: 't' })
+  const first = await FeatureRetrievalManager.retrieve({ features: ['lexical'], query: 't' })
   assert.notEqual(calls[0].peer, calls[1].peer)
   assert.equal(first.peer, calls[1].peer)
   const next = () =>
-    LexicalRetrievalManager.retrieve({ query: 't', cursor: first.next_cursor }, first.peer)
+    FeatureRetrievalManager.retrieve(
+      { features: ['lexical'], query: 't', cursor: first.next_cursor },
+      first.peer
+    )
   await next()
   assert.deepEqual(calls[2], { peer: first.peer, cursor: 'remote-only' })
   live = live.filter((peer) => peer.id !== first.peer)
@@ -620,36 +454,28 @@ void test('continuations stay with the actual executing Peer after initial failo
   assert.equal(calls.length, 3)
 })
 
-void test('ranked capabilities share envelope validation and keep domain errors', async (t) => {
-  const {
-    SemanticRetrievalDelegationError,
-    SemanticRetrievalManager,
-    SemanticRetrievalRequestSchema,
-  } = await import('../../packages/core/dist/index.js')
-  const peer = crypto.randomUUID()
+void test('invalid and retired request and response shapes cannot silently downgrade', async (t) => {
+  const valid = { query: 't', features: ['semantic'] }
+  for (const input of [
+    { query: 't' },
+    { ...valid, options: {} },
+    { ...valid, limit: 101 },
+    { ...valid, features: ['semantic', 'semantic'] },
+    { ...valid, evidence_for: 1 },
+    { ...valid, target: 'block' },
+  ]) {
+    assert.equal(FeatureQuerySchema.safeParse(input).success, false)
+  }
   const delegate = t.mock.method(PeerManager, 'delegateWithPeer')
   for (const response of [
-    {},
-    { status: 200 },
-    { status: 200, body: {} },
-    { status: 422, body: { private: 'not public' } },
+    { status: 200, body: { matches: [] } },
+    { status: 200, body: { groups: [] } },
+    { status: 503, body: {} },
   ]) {
-    delegate.mock.mockImplementation(async () => ({ peer, response }))
-    for (const [manager, Failure] of [
-      [LexicalRetrievalManager, LexicalRetrievalDelegationError],
-      [SemanticRetrievalManager, SemanticRetrievalDelegationError],
-    ]) {
-      await assert.rejects(manager.retrieve({ query: 't' }), (error) => {
-        assert.ok(error instanceof Failure)
-        assert.doesNotMatch(error.message, /not public/)
-        return true
-      })
-    }
+    delegate.mock.mockImplementation(async () => ({ peer: crypto.randomUUID(), response }))
+    await assert.rejects(FeatureRetrievalManager.retrieve(valid), FeatureRetrievalDelegationError)
   }
-  const defaults = SemanticRetrievalRequestSchema.parse({ query: 't' })
-  const explicit = SemanticRetrievalRequestSchema.parse({ query: 't', options: {} })
-  assert.deepEqual(defaults, explicit)
-  assert.notEqual(defaults.options, explicit.options)
+  assert.equal(delegate.mock.calls.length, 3)
 })
 
 void test('path exploration pages parallel relations without spending the distinct Block budget', async (t) => {

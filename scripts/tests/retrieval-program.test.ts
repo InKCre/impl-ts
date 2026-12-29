@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {
-  createGraphRecallScript,
-  createPagedGraphRecallScript,
-} from '../../apps/web/src/components/recall/graph-recall-script.ts'
+import { createPagedGraphRecallScript } from '../../apps/web/src/components/recall/graph-recall-script.ts'
 import {
   appendLexicalPage,
   searchPosition,
 } from '../../apps/web/src/components/recall/recall-pages.ts'
 import {
   Block,
+  RETRIEVAL_PROGRAM_CAPABILITY,
   mergeRetrievalItems,
   RetrievalItemSchema,
   RetrievalProgramErrorSchema,
@@ -18,13 +16,9 @@ import {
 } from '../../packages/core/dist/index.js'
 import fixtures from '../../tests/fixtures/retrieval-program.json' with { type: 'json' }
 
-void test('graph recall quotes both Python arguments without changing the query', () => {
+void test('graph recall quotes the feature input without changing the query', () => {
   const { query, script } = fixtures.graphRecall
-  assert.equal(createGraphRecallScript(query), script)
-  assert.equal(
-    createGraphRecallScript('\0\r'),
-    String.raw`(lexical("\u0000\r", limit=20) | semantic("\u0000\r", limit=20)).top(5).propagate(depth=2)`
-  )
+  assert.equal(createPagedGraphRecallScript(query), script)
 })
 
 void test('script requests preserve source text and the session token', () => {
@@ -113,7 +107,11 @@ void test('items retain all feature and graph reasons in order', () => {
 void test('paged graph requests quote input and look ahead at both traversal levels', () => {
   const query = 'quoted "seed"\n\0'
   const script = createPagedGraphRecallScript(query, { kind: 'graph', seed: 10, neighbor: 40 })
-  assert.ok(script.includes(`hybrid(${JSON.stringify(query)}, limit=6, offset=10)`))
+  assert.ok(
+    script.includes(
+      `features(["lexical", "semantic"], query=${JSON.stringify(query)}, limit=6, offset=10)`
+    )
+  )
   assert.ok(script.includes('propagate(depth=2, limit=21, offset=40)'))
   assert.ok(script.includes('neighbors[:20]'))
   assert.throws(
@@ -156,7 +154,7 @@ void test('repeated entities keep their first score and all distinct reasons in 
   assert.equal(RetrievalItemSchema.safeParse(combined[0]).success, true)
 })
 
-void test('restoring lexical readers retains overlapping raw pages and the final position', () => {
+void test('restoring lexical readers retains overlapping evidence and the final position', () => {
   const peer = '00000000-0000-4000-8000-000000000002'
   const hit = (id: number, label = 'row') => ({
     block: Block.parse({ id, resolver: 'test.reader', storage: null, content: 'test' }),
@@ -167,19 +165,6 @@ void test('restoring lexical readers retains overlapping raw pages and the final
   })
   const previous = { peer, next_cursor: 'first', matches: [hit(1), hit(2)] }
   const more = { peer, next_cursor: 'second', matches: [hit(2, 'updated'), hit(3)] }
-  const result = appendLexicalPage(previous, more)
-  assert.ok('matches' in result)
-  assert.deepEqual(
-    result.matches.map(({ block, label }) => [block.id, label]),
-    [
-      [1, 'row'],
-      [2, 'updated'],
-      [3, 'row'],
-    ]
-  )
-  assert.deepEqual(searchPosition(result), { peer, cursor: 'second' })
-  assert.equal(searchPosition({ ...result, next_cursor: null }), null)
-  assert.equal(previous.matches.length, 2)
   const target = (matches: ReturnType<typeof hit>[]) => ({
     block: hit(9).block,
     label: 'owner',
@@ -187,12 +172,55 @@ void test('restoring lexical readers retains overlapping raw pages and the final
   })
   const grouped = appendLexicalPage(
     { peer, groups: [target(previous.matches)] },
-    { peer, groups: [target(more.matches)] }
+    { peer, next_cursor: more.next_cursor, groups: [target(more.matches)] }
   )
-  assert.ok('groups' in grouped)
+  assert.deepEqual(searchPosition(grouped), { peer, cursor: 'second' })
+  assert.equal(searchPosition({ ...grouped, next_cursor: null }), null)
+  assert.equal(grouped.groups[0].matches[1].label, 'updated')
+  assert.equal(previous.matches.length, 2)
   assert.equal(grouped.groups.length, 1)
   assert.deepEqual(
     grouped.groups[0]?.matches.map(({ block }) => block.id),
     [1, 2, 3]
   )
+})
+
+void test('feature programs preserve media locations and partial retrieval diagnostics', () => {
+  assert.equal(RETRIEVAL_PROGRAM_CAPABILITY, 'core.retrieval_program.v4')
+  const evidence = {
+    kind: 'subtitle',
+    entity: 'block:42',
+    text_block: 58,
+    at_ms: 83000,
+    copies: [42, 43],
+  }
+  const item = {
+    entity: 'block:42',
+    score: 1 / 61,
+    reasons: [{ kind: 'feature', feature: 'words', rank: 1, evidence }],
+  }
+  const result = {
+    items: [item],
+    value: null,
+    session: fixtures.ranked.session,
+    diagnostics: [
+      {
+        kind: 'runtime',
+        message: 'Partial results',
+        feature_error: { feature: 'semantic', code: 'rejected', message: 'rejected' },
+      },
+    ],
+  }
+  assert.deepEqual(RetrievalProgramResultSchema.parse(result), result)
+  for (const feature of ['shape', 'duplicate', 'exact', 'sound', 'semantic']) {
+    const reason = { ...item.reasons[0], feature }
+    assert.equal(RetrievalItemSchema.safeParse({ ...item, reasons: [reason] }).success, true)
+    assert.equal(
+      RetrievalItemSchema.safeParse({
+        ...item,
+        reasons: [{ ...reason, evidence: { ...evidence, at_ms: -1 } }],
+      }).success,
+      false
+    )
+  }
 })

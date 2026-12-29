@@ -16,12 +16,7 @@ import {
 
 export * from './schema'
 
-export const RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v2'
-export const PAGED_RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v3'
-
-type ProgramCapability =
-  | typeof RETRIEVAL_PROGRAM_CAPABILITY
-  | typeof PAGED_RETRIEVAL_PROGRAM_CAPABILITY
+export const RETRIEVAL_PROGRAM_CAPABILITY = 'core.retrieval_program.v4'
 
 export class RetrievalProgramDelegationError extends Error {}
 
@@ -48,21 +43,19 @@ export class RetrievalProgramManager {
    */
   static async run(
     request: RetrievalProgramRequest,
-    routeToPeer: PeerRef | null = null,
-    capability: ProgramCapability = RETRIEVAL_PROGRAM_CAPABILITY
+    routeToPeer: PeerRef | null = null
   ): Promise<RetrievalProgramResult> {
-    return (await this.runWithPeer(request, routeToPeer, capability)).result
+    return (await this.runWithPeer(request, routeToPeer)).result
   }
 
   /** Continue a remote session or a ranked program on the Peer that executed it. */
   static async runWithPeer(
     request: RetrievalProgramRequest,
-    routeToPeer: PeerRef | null = null,
-    capability: ProgramCapability = RETRIEVAL_PROGRAM_CAPABILITY
+    routeToPeer: PeerRef | null = null
   ): Promise<{ peer: PeerRef; result: RetrievalProgramResult }> {
     const body = RetrievalProgramRequestSchema.parse(request)
     const { peer, response: delegated } = await PeerManager.delegateWithPeer(
-      capability,
+      RETRIEVAL_PROGRAM_CAPABILITY,
       { body },
       routeToPeer
     ).catch((error: unknown) => {

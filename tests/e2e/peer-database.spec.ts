@@ -1493,10 +1493,10 @@ test('core Peer advertises the required capability inbounds and serves extension
         },
       },
       {
-        id: 'core.feature_retrieval.lexical.v1',
+        id: 'core.feature_retrieval.v1',
         inbound: {
           protocol: 'core.peer.protocol.http.v1',
-          parameters: { method: 'POST', url: `${coreUrl}lexical-retrieval` },
+          parameters: { method: 'POST', url: `${coreUrl}retrieval/features` },
         },
       },
       {
@@ -1507,10 +1507,10 @@ test('core Peer advertises the required capability inbounds and serves extension
         },
       },
       {
-        id: 'core.semantic_retrieval.v1',
+        id: 'core.retrieval_program.v4',
         inbound: {
           protocol: 'core.peer.protocol.http.v1',
-          parameters: { method: 'POST', url: `${coreUrl}semantic-retrieval` },
+          parameters: { method: 'POST', url: `${coreUrl}retrieval/programs` },
         },
       },
     ])
@@ -1701,7 +1701,7 @@ test('Recall delegates one read to its destination and discards stale path searc
     release = resolve
   })
   let fail = false
-  await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
+  await page.route(`${coreUrl}retrieval/features**`, async (route) => {
     requests++
     await pending
     if (fail) await route.fulfill({ status: 503, json: { message: 'Unavailable' } })
@@ -1727,7 +1727,7 @@ test('Recall delegates one read to its destination and discards stale path searc
   })
   fail = true
   const staleResponse = page.waitForResponse(
-    (response) => response.url() === `${coreUrl}lexical-retrieval` && response.status() === 503
+    (response) => response.url() === `${coreUrl}retrieval/features` && response.status() === 503
   )
   await input.press('Enter')
   try {
@@ -1796,46 +1796,44 @@ async function advertiseRetrieval(page: Page, endpoint: string, current: () => s
   })
 }
 
-test('Recall uses feature search directly and submits a safely quoted graph script to v2', async ({
+test('Recall uses feature search directly and submits a safely quoted v4 program without falling back', async ({
   page,
 }) => {
   const fixture = JSON.parse(
     readFileSync(new URL('../fixtures/retrieval-program.json', import.meta.url), 'utf8')
   )
   const endpoint = `${coreUrl}retrieval/programs`
-  const capabilityV1 = 'core.retrieval_program.v1'
-  const capabilityV2 = 'core.retrieval_program.v2'
-  let capability = capabilityV2
+  const capability = 'core.retrieval_program.v4'
   const scripts: string[] = []
   const lexicalQueries: string[] = []
-  await page.route(`${coreUrl}lexical-retrieval**`, async (route) => {
+  await page.route(`${coreUrl}retrieval/features**`, async (route) => {
     lexicalQueries.push(route.request().postDataJSON().query)
     await route.continue()
   })
   await advertiseRetrieval(page, endpoint, () => capability)
 
-  function simpleScript(query: string): string {
-    return `(lexical("${query}", limit=20) | semantic("${query}", limit=20)).top(5).propagate(depth=2)`
-  }
-
-  const endpointStatuses = new Map([
-    [simpleScript('old endpoint 404'), 404],
-    [simpleScript('old endpoint 405'), 405],
-    [simpleScript('old endpoint 501'), 501],
-    [simpleScript('program error'), 422],
-  ])
   await page.route(endpoint, async (route) => {
     const { script } = route.request().postDataJSON()
     expect(route.request().method()).toBe('POST')
     expect(route.request().postDataJSON()).toEqual({ script })
     scripts.push(script)
 
-    const status = endpointStatuses.get(script)
-    if (status === 404) return route.fulfill({ status, body: 'Not Found' })
-    if (status === 422) return route.fulfill({ status, json: fixture.errors[1] })
-    if (status) return route.fulfill({ status, json: { message: 'Unavailable' } })
+    if (script.includes('query="program error"'))
+      return route.fulfill({ status: 422, json: fixture.errors[1] })
+    if (script.includes('query="missing endpoint"'))
+      return route.fulfill({ status: 404, body: 'Not Found' })
     expect(script).toBe(fixture.graphRecall.script)
-    await route.fulfill({ json: fixture.ranked })
+    await route.fulfill({
+      json: {
+        ...fixture.ranked,
+        items: null,
+        value: {
+          items: fixture.ranked.items,
+          more_neighbors: false,
+          more_seeds: false,
+        },
+      },
+    })
   })
 
   await page.goto('/?q=plain+feature+query')
@@ -1843,12 +1841,6 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
   expect(lexicalQueries).toEqual(['plain feature query'])
   expect(scripts).toEqual([])
 
-  capability = capabilityV1
-  await page.goto('/?q=v1+only&mode=hybrid')
-  await expect(page.getByText('Nothing matches “v1 only”.')).toBeVisible()
-  expect(scripts).toEqual([])
-
-  capability = capabilityV2
   await page.goto(`/?q=${encodeURIComponent(fixture.graphRecall.query)}&mode=hybrid`)
   await expect(page.locator('.recall-reasons').first().locator('> span')).toHaveText([
     'Seed · rank 1',
@@ -1860,25 +1852,15 @@ test('Recall uses feature search directly and submits a safely quoted graph scri
   await expect(page.getByText('From Matching note via relation:9')).toBeVisible()
 
   const input = page.getByRole('searchbox', { name: 'Search the info base' })
-  for (const status of [404, 405, 501]) {
-    const query = `old endpoint ${status}`
-    await input.fill(query)
-    await input.press('Enter')
-    await expect(page.getByText(`Nothing matches “${query}”.`)).toBeVisible()
-  }
-
+  await input.fill('missing endpoint')
+  await input.press('Enter')
+  await expect(page.getByText(/No device is available to search/)).toBeVisible()
   await input.fill('program error')
   await input.press('Enter')
   await expect(page.getByText('The search could not be completed.', { exact: true })).toBeVisible()
   await expect(page.getByText('Feature unavailable', { exact: true })).toBeVisible()
-  expect(scripts).toEqual([fixture.graphRecall.script, ...endpointStatuses.keys()])
-  expect(lexicalQueries).toEqual([
-    'plain feature query',
-    'v1 only',
-    'old endpoint 404',
-    'old endpoint 405',
-    'old endpoint 501',
-  ])
+  expect(scripts).toHaveLength(3)
+  expect(lexicalQueries).toEqual(['plain feature query'])
 })
 
 test('semantic search opens existing content and preserves its mode', async ({ page }) => {
@@ -1899,23 +1881,29 @@ test('semantic search opens existing content and preserves its mode', async ({ p
   expect(created.status).toBe(201)
   const blocks = await created.json()
   let fail = false
-  await page.route(`${coreUrl}semantic-retrieval`, (route) =>
-    route.fulfill(
+  await page.route(`${coreUrl}retrieval/features`, (route) => {
+    expect(route.request().postDataJSON()).toEqual({
+      features: ['semantic'],
+      query: 'remembered meaning',
+      limit: 20,
+    })
+    return route.fulfill(
       fail
         ? { status: 503, json: { detail: 'semantic unavailable' } }
         : {
             json: {
-              profile: 1,
-              metric: 'cosine',
-              matches: blocks.map((entity: { id: number }) => ({
-                type: 'block',
-                entity,
-                score: 0.8,
+              status: 'found',
+              items: blocks.map((entity: { id: number }, i: number) => ({
+                entity: `block:` + entity.id,
+                score: 1 / (61 + i),
+                reasons: [
+                  { kind: 'feature', feature: 'semantic', score: 0.8, profile: 1, rank: i + 1 },
+                ],
               })),
             },
           }
     )
-  )
+  })
   try {
     await page.goto('/')
     await page.getByRole('searchbox', { name: 'Search the info base' }).fill('remembered meaning')
@@ -2259,31 +2247,43 @@ test('Source titles follow saved names across navigation and refresh', async ({ 
 registerGitHubNativeTests()
 
 test('search keeps earlier pages on failure and pages evidence independently', async ({ page }) => {
-  const fixture = (id: number, total = 1) => {
-    const block = { id, resolver: 'test.uninstalled', storage: null, content: 'content' }
-    return {
-      block,
-      label: 'Reading target ' + id,
-      matches_total: total,
-      matches: [
-        {
-          block: { id, resolver: block.resolver },
+  const block = (id: number) => ({
+    id,
+    resolver: 'test.uninstalled',
+    storage: null,
+    content: 'content',
+  })
+  await page.route('**/blocks?**', async (route) => {
+    const ids = new URL(route.request().url()).searchParams.get('id')
+    if (ids !== 'in.(8)' && ids !== 'in.(9)') return route.continue()
+    await route.fulfill({ json: [block(ids === 'in.(8)' ? 8 : 9)] })
+  })
+  const fixture = (id: number, total = 1) => ({
+    entity: 'block:' + id,
+    label: 'Reading target ' + id,
+    score: 1 / 61,
+    reasons: [
+      {
+        kind: 'feature',
+        feature: 'lexical',
+        rank: 1,
+        score: 1,
+        matches_total: total,
+        matches_shown: 1,
+        excerpt: 'Evidence ' + id,
+        evidence: {
+          kind: 'terms',
+          entity: 'block:' + id,
+          resolver: block(id).resolver,
           label: 'Hit ' + id,
-          excerpt: 'Evidence ' + id,
-          evidence: 'terms',
-          rank: 1,
         },
-      ],
-    }
-  }
+      },
+    ],
+  })
   let retries = 0
   const cursors: string[] = []
-  await advertiseRetrieval(
-    page,
-    `${coreUrl}lexical-retrieval/targets`,
-    () => 'core.feature_retrieval.lexical.targets.v1'
-  )
-  await page.route(`${coreUrl}lexical-retrieval/targets**`, async (route) => {
+  await advertiseRetrieval(page, `${coreUrl}retrieval/features`, () => 'core.feature_retrieval.v1')
+  await page.route(`${coreUrl}retrieval/features**`, async (route) => {
     if (route.request().method() !== 'POST') return route.continue()
     const { query, cursor, evidence_for } = route.request().postDataJSON()
     const headers = { 'Access-Control-Allow-Origin': '*' }
@@ -2293,15 +2293,21 @@ test('search keeps earlier pages on failure and pages evidence independently', a
       return route.fulfill({
         headers,
         json: cursor
-          ? { groups: [fixture(11)], next_cursor: null }
-          : { groups: [fixture(8), fixture(10)], next_cursor: 'next-evidence' },
+          ? { status: 'found', items: [fixture(11)], next_cursor: null }
+          : { status: 'found', items: [fixture(8), fixture(10)], next_cursor: 'next-evidence' },
       })
     }
     if (!cursor)
-      return route.fulfill({ headers, json: { groups: [fixture(8, 3)], next_cursor: 'second' } })
+      return route.fulfill({
+        headers,
+        json: { status: 'found', items: [fixture(8, 3)], next_cursor: 'second' },
+      })
     expect(cursor).toBe('second')
     if (!retries++) return route.fulfill({ headers, status: 503, json: { message: 'retry me' } })
-    await route.fulfill({ headers, json: { groups: [fixture(9)], next_cursor: null } })
+    await route.fulfill({
+      headers,
+      json: { status: 'found', items: [fixture(9)], next_cursor: null },
+    })
   })
   await page.goto('/?q=pages')
   const list = page.locator('.info-base-list-view__results')
@@ -2326,7 +2332,7 @@ test('search keeps earlier pages on failure and pages evidence independently', a
 
 test('paged graph recall continues neighbors and then the next seed group', async ({ page }) => {
   const endpoint = `${coreUrl}retrieval/programs`
-  const capability = 'core.retrieval_program.v3'
+  const capability = 'core.retrieval_program.v4'
   const scripts: string[] = []
   await advertiseRetrieval(page, endpoint, () => capability)
   await page.route(endpoint, async (route) => {
@@ -2368,7 +2374,9 @@ test('paged graph recall continues neighbors and then the next seed group', asyn
   await expect(page.locator('.info-base-list-view__match')).toHaveCount(3)
   expect(scripts).toHaveLength(3)
   expect(scripts[1]).toContain('propagate(depth=2, limit=21, offset=20)')
-  expect(scripts[2]).toContain('hybrid("pages", limit=6, offset=5)')
+  expect(scripts[2]).toContain(
+    'features(["lexical", "semantic"], query="pages", limit=6, offset=5)'
+  )
 })
 
 test('graph and solved content both continue past twenty incident relations', async ({ page }) => {

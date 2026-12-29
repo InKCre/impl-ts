@@ -31,7 +31,8 @@ export const BROWSER_PEER_ID = '00000000-0000-4000-8000-000000000001'
 export const CORE_PEER_ID = '00000000-0000-4000-8000-000000000002'
 
 const CORE_CAPABILITIES = new Map([
-  ['core.semantic_retrieval.v1', { method: 'POST', path: '/semantic-retrieval' }],
+  ['core.feature_retrieval.v1', { method: 'POST', path: '/retrieval/features' }],
+  ['core.retrieval_program.v4', { method: 'POST', path: '/retrieval/programs' }],
   ['core.organization.rumination.v1', { method: 'POST', path: '/organization/ruminate' }],
   ['core.extension.management.v2', { method: 'POST', path: '/extension-management/v2' }],
 ])

@@ -5,14 +5,14 @@ import { useRoute } from 'vue-router'
 import { InkButton, InkInput, InkPopup, InkSkeleton, InkTabs } from '@inkcre/ui-web'
 import {
   CapabilityDelegationUnavailable,
-  LexicalRetrievalManager,
   type BlockRef,
-  type LexicalRetrievalMatch,
+  type LexicalRecallMatch,
 } from '@inkcre/core'
 
 import router from '@/router'
 import LoadMore from '@/components/LoadMore.vue'
 import { useContinuation } from '@/composables/use-continuation'
+import { readPathBlocks } from './feature-pages'
 import { mergeMatches, searchPosition, type SearchPosition } from './recall-pages'
 import { closeRecallSearch, openRecallSearch, recallSearchOpen } from './recall-search'
 
@@ -25,7 +25,7 @@ const open = computed({
 const query = ref('')
 const mode = ref<'recall' | 'path'>('recall')
 const status = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
-const matches = shallowRef<LexicalRetrievalMatch[]>([])
+const matches = shallowRef<LexicalRecallMatch[]>([])
 const selected = ref<BlockRef[]>([])
 const delegationUnavailable = ref(false)
 let generation = 0
@@ -33,8 +33,7 @@ const pages = useContinuation<SearchPosition>()
 
 function loadMore() {
   return pages.advance(
-    ({ cursor, peer }) =>
-      LexicalRetrievalManager.retrieve({ query: query.value.trim(), cursor }, peer),
+    ({ cursor, peer }) => readPathBlocks({ query: query.value.trim(), cursor }, peer),
     (page) => {
       matches.value = mergeMatches(matches.value, page.matches)
       return searchPosition(page)
@@ -74,7 +73,7 @@ async function search(): Promise<void> {
   matches.value = []
   pages.reset()
   try {
-    const result = await LexicalRetrievalManager.retrieve({ query: value })
+    const result = await readPathBlocks({ query: value })
     if (current !== generation) return
     pages.reset(searchPosition(result))
     matches.value = result.matches

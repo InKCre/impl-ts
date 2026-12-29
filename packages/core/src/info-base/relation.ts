@@ -36,6 +36,14 @@ export class Relation extends Z.class({
     return result.data ? Relation.parse(result.data) : null
   }
 
+  static async getMany(ids: Iterable<RelationRef>): Promise<Relation[]> {
+    const uniqueIds = [...new Set(ids)]
+    if (!uniqueIds.length) return []
+    const result = await this.dbApi.from().select().in('id', uniqueIds)
+    if (result.error) throw result.error
+    return (result.data ?? []).map((row) => Relation.parse(row))
+  }
+
   static async getAll(): Promise<Relation[]> {
     return ((await this.dbApi.from().select()).data ?? []).map((item) => Relation.parse(item))
   }

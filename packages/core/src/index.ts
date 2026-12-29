@@ -65,42 +65,9 @@ export {
 
 export type { RetrievalPage } from './retrieval-page'
 
-export {
-  SemanticRetrievalManager,
-  SemanticRetrievalDelegationError,
-  SemanticRetrievalRequestSchema,
-  SemanticRetrievalResultSchema,
-  VectorRetrievalOptionsSchema,
-  SEMANTIC_RETRIEVAL_CAPABILITY,
-  type SemanticRetrievalRequest,
-  type SemanticRetrievalResult,
-} from './semantic-retrieval'
-export {
-  LexicalRetrievalManager,
-  presentLexicalMatches,
-  presentRecallGroups,
-  type CompactLexicalRecallResult,
-  type LexicalRecallMatch,
-  type LexicalRecallResult,
-  LEXICAL_TARGETS_CAPABILITY,
-  LexicalTargetsRequestSchema,
-  type LexicalTargetsRequest,
-  LexicalTargetsResultSchema,
-  type LexicalTargetsResult,
-  type RecallGroup,
-  LexicalRetrievalDelegationError,
-  LexicalRetrievalRequestSchema,
-  LexicalRetrievalResultSchema,
-  LexicalRetrievalMatchSchema,
-  LexicalEvidenceSchema,
-  LEXICAL_RETRIEVAL_CAPABILITY,
-  LEXICAL_INDEX_JOB_TYPES,
-  LexicalIndexReportSchema,
-  type LexicalRetrievalRequest,
-  type LexicalRetrievalResult,
-  type LexicalRetrievalMatch,
-  type LexicalEvidence,
-} from './lexical-retrieval'
+export * from './retrieval'
+export * from './feature-retrieval'
+export * from './lexical-retrieval'
 export {
   GraphNavigationRetrievalManager,
   GraphDirectionSchema,
