@@ -1,26 +1,34 @@
-# InKCre · Web app and browser extension
+# ![InKCre · Web app and browser extension](.github/banner.svg)
 
-Clip a passage while you read. Later, use it alongside your notes, email and RSS feeds in the [InKCre](https://github.com/InKCre) personal knowledge base.
-The web app, browser extension and authorized AI assistants can all use the same collection.
+**English** · [简体中文](README.zh-CN.md)　 [![GitHub Actions](https://github.com/InKCre/impl-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/impl-ts/actions/workflows/ci.yml)
 
-[Open the web app](https://app.inkcre.dev/) · [Connect your instance](https://inkcre.dev/guide/connect) · [Self-host InKCre](https://inkcre.dev/self-hosted/) · [Browser extension](apps/webext)
+**Clip a passage in your browser. Find it again in the [InKCre](https://github.com/InKCre) web app.** Read it alongside your notes, email and feeds, or ask an authorized assistant to check a claim against the source.
 
-## 读到一句值得引用的话，先留下来
+[Open the web app](https://app.inkcre.dev/) · [Get the clipper](https://github.com/InKCre/impl-ts/releases?q=webext) · [Connect](https://inkcre.dev/guide/connect) · [Contribute](CONTRIBUTING.md)
 
-写文章时才知道一句话该用在哪里。读到它的那一刻，先把原话和出处放在一起。
+## Keep the words you might need later
 
-1. 把浏览器扩展和 Web 应用连到同一个 InKCre 实例。在网页中选中一段文字，打开扩展，确认要保存的内容和目标实例，点「保存选区」。
-2. 等选文进入索引后，在 Web 应用里[搜索原话中的几个字](https://inkcre.dev/guide/search)。打开命中项，核对选文和来源。想保留整页时，另选「保存当前页」。
-3. 要写稿时，你可以把选文和已收集的笔记、邮件放在一起读，也可以让[接入同一实例的 AI 助手](https://inkcre.dev/guide/sinks/chatgpt)帮忙核对。
+1. Connect the web app and browser extension to the same InKCre instance. You can [host your own](https://inkcre.dev/self-hosted/). For the extension, pick the Chrome or Firefox package in a `webext` release.
+2. Select a passage, open the extension, check the destination and save the selection. To keep the whole page, use the page capture action instead.
+3. After indexing, [search for a few words](https://inkcre.dev/guide/search) in the web app. Check the saved text and its source. A bookmark alone may contain only a link.
 
-> 我的笔记里说「所有受访者都赞成」。找出当时保存的原话，看看它说的是哪些人。列出出处，如果选文不足以判断，告诉我还缺什么。
+You can also ask an [assistant connected to the same instance](https://inkcre.dev/guide/sinks/chatgpt) to compare what you wrote with the passages it can read.
 
-只存了书签时，先确认实际保存了哪些内容。助手能核对的范围取决于已有材料和获准访问的来源。
+> My notes say everyone agreed. Find the original quotes. Who was asked, and whose opinion is still missing?
 
-## TypeScript 开发
+<details>
+<summary>See search results in the web app</summary>
 
-在 InKCre 的 TypeScript 实现中，[Web 应用](apps/web)和[浏览器扩展](apps/webext)共用 [Core SDK](packages/core)（`@inkcre/core`）。开发自己的应用时可以直接使用这个包，也可以参考仓库里的[第一方扩展](extensions)。
+![Three issues of Python Weekly found by searching for the publication name](https://raw.githubusercontent.com/InKCre/impl-py/main/extensions/mail/docs/global/images/newsletter-search-desktop.png)
 
-部署支持 MCP 的 HTTP 服务和配置服务端采集，见 [Python 实现](https://github.com/InKCre/impl-py)。
+The example shows indexed newsletters. You can use the same search box for saved passages.
 
-[使用指南](https://inkcre.dev/) · [浏览器采集与恢复](docs/30-unit-tdd/webext-collection.md) · [维护文档](docs/index.md) · [参与贡献](CONTRIBUTING.md)
+</details>
+
+## Develop in TypeScript
+
+The [web app](apps/web) and [browser extension](apps/webext) share the [TypeScript Core SDK](packages/core) (`@inkcre/core`). Browse the [first-party extensions](extensions) for examples. The [Python implementation](https://github.com/InKCre/impl-py) provides server-side collection and MCP access.
+
+Follow the [setup guide](CONTRIBUTING.md#setup), then run `pnpm dev` for the web app or `pnpm dev:webext` for the clipper. Use `pnpm doctor` to diagnose your environment.
+
+[User guide](https://inkcre.dev/) · [Browser capture and recovery](docs/30-unit-tdd/webext-collection.md) · [Development docs](docs/index.md)
