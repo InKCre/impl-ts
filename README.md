@@ -16,15 +16,6 @@ You can also ask an [assistant connected to the same instance](https://inkcre.de
 
 > My notes say everyone agreed. Find the original quotes. Who was asked, and whose opinion is still missing?
 
-<details>
-<summary>See search results in the web app</summary>
-
-![Three issues of Python Weekly found by searching for the publication name](https://raw.githubusercontent.com/InKCre/impl-py/main/extensions/mail/docs/global/images/newsletter-search-desktop.png)
-
-The example shows indexed newsletters. You can use the same search box for saved passages.
-
-</details>
-
 ## Develop in TypeScript
 
 The [web app](apps/web) and [browser extension](apps/webext) share the [TypeScript Core SDK](packages/core) (`@inkcre/core`). Browse the [first-party extensions](extensions) for examples. The [Python implementation](https://github.com/InKCre/impl-py) provides server-side collection and MCP access.

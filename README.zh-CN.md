@@ -20,15 +20,6 @@
 
 只存了书签时，先确认实际保存了哪些内容。助手能核对的范围取决于已有材料和获准访问的来源。
 
-<details>
-<summary>看看 Web 应用里的检索结果</summary>
-
-![按刊名找到多期 Python Weekly 的检索结果](https://raw.githubusercontent.com/InKCre/impl-py/main/extensions/mail/docs/global/images/newsletter-search-desktop.png)
-
-图中搜的是已收录的订阅邮件，保存的网页选文也可以从同一个搜索框检索。
-
-</details>
-
 ## TypeScript 开发
 
 在 InKCre 的 TypeScript 实现中，[Web 应用](apps/web)和[浏览器扩展](apps/webext)共用 [Core SDK](packages/core)（`@inkcre/core`）。开发自己的应用时可以直接使用这个包，也可以参考仓库里的[第一方扩展](extensions)。
