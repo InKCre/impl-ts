@@ -1,31 +1,22 @@
-# ![InKCre · Web app and browser extension](.github/banner.svg)
+# InKCre 网页版
 
-[English](README.md) · **简体中文**　 [![GitHub Actions](https://github.com/InKCre/impl-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/impl-ts/actions/workflows/ci.yml)
+[English](README.md) · **简体中文**
 
-**在浏览器里留下一段话，回到 [InKCre](https://github.com/InKCre) 的 Web 应用就能找出来。** 你可以把它和笔记、邮件、订阅放在一起读，也可以请有权限的 AI 助手核对原文。
+**存过的能搜到，正在看的能存下来。**
 
-[打开 Web 应用](https://app.inkcre.dev/) · [获取浏览器扩展](https://github.com/InKCre/impl-ts/releases?q=webext) · [连接实例](https://inkcre.dev/guide/connect) · [参与开发](CONTRIBUTING.md)
+[InKCre](https://github.com/InKCre) 是一个自己部署的资料库，用来存放文章、邮件、书签和笔记。这个仓库提供两种使用方式：
 
-从 `webext` 发布页选择 Chrome 或 Firefox 对应的压缩包。还没有可连接的实例？可以先[自行部署](https://inkcre.dev/self-hosted/)。
+- **网页应用**：[app.inkcre.dev](https://app.inkcre.dev)。搜索全部资料，用列表或关系图浏览，管理要收集哪些来源。
+- **浏览器扩展**：支持 Chrome 和 Firefox。把当前网页或选中的一段存下来，以后就能搜到。到 [Releases](https://github.com/InKCre/impl-ts/releases?q=webext&expanded=true) 下载 ZIP。
 
-## 读到一句值得引用的话，先留下来
+两者都要连接你自己运行的 InKCre 服务端。还没有的话，先[用 Docker 启动一个](https://github.com/InKCre/impl-py/blob/main/README.zh-CN.md#用-docker-试一试)，再按[连接指南](https://inkcre.dev/guide/connect)操作。
 
-写文章时才知道一句话该用在哪里。读到它的那一刻，先把原话和出处放在一起。
+## 剪藏会保存什么
 
-1. 把浏览器扩展和 Web 应用连到同一个 InKCre 实例。在网页中选中一段文字，打开扩展，确认要保存的内容和目标实例，点「保存选区」。
-2. 等选文进入索引后，在 Web 应用里[搜索原话中的几个字](https://inkcre.dev/guide/search)。打开命中项，核对选文和来源。想保留整页时，另选「保存当前页」。
-3. 要写稿时，你可以把选文和已收集的笔记、邮件放在一起读，也可以让[接入同一实例的 AI 助手](https://inkcre.dev/guide/sinks/chatgpt)帮忙核对。
+扩展保存网页在浏览器里已经加载出来的文字和链接。嵌入的框架、画布里的内容，以及滚动时才加载的长列表，可能保存不全。
 
-> 我的笔记里说「所有受访者都赞成」。找出当时保存的原话，看看它说的是哪些人。列出出处，如果选文不足以判断，告诉我还缺什么。
+## 参与开发
 
-只存了书签时，先确认实际保存了哪些内容。助手能核对的范围取决于已有材料和获准访问的来源。
+这里还有 TypeScript SDK，以及邮件、GitHub、X、B 站等扩展的网页端部分。
 
-## TypeScript 开发
-
-在 InKCre 的 TypeScript 实现中，[Web 应用](apps/web)和[浏览器扩展](apps/webext)共用 [Core SDK](packages/core)（`@inkcre/core`）。开发自己的应用时可以直接使用这个包，也可以参考仓库里的[第一方扩展](extensions)。
-
-部署支持 MCP 的 HTTP 服务和配置服务端采集，见 [Python 实现](https://github.com/InKCre/impl-py)。
-
-按[环境准备](CONTRIBUTING.md#setup)安装依赖。开发 Web 应用运行 `pnpm dev`，开发浏览器扩展运行 `pnpm dev:webext`，排查环境用 `pnpm doctor`。
-
-[使用指南](https://inkcre.dev/) · [浏览器采集与恢复](docs/30-unit-tdd/webext-collection.md) · [维护文档](docs/index.md) · [参与贡献](CONTRIBUTING.md)
+[文档](docs/index.md) · [参与贡献](CONTRIBUTING.md) · [第三方许可](THIRD_PARTY_NOTICES.txt)

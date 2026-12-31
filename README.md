@@ -1,25 +1,22 @@
-# ![InKCre · Web app and browser extension](.github/banner.svg)
+# InKCre for the web
 
-**English** · [简体中文](README.zh-CN.md)　 [![GitHub Actions](https://github.com/InKCre/impl-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/InKCre/impl-ts/actions/workflows/ci.yml)
+**English** · [简体中文](README.zh-CN.md)
 
-**Clip a passage in your browser. Find it again in the [InKCre](https://github.com/InKCre) web app.** Read it alongside your notes, email and feeds, or ask an authorized assistant to check a claim against the source.
+**Search what you've saved, and save what you're reading.**
 
-[Open the web app](https://app.inkcre.dev/) · [Get the clipper](https://github.com/InKCre/impl-ts/releases?q=webext) · [Connect](https://inkcre.dev/guide/connect) · [Contribute](CONTRIBUTING.md)
+This repository contains two ways to use [InKCre](https://github.com/InKCre), a self-hosted library for your articles, email, bookmarks and notes:
 
-## Keep the words you might need later
+- **The web app** at [app.inkcre.dev](https://app.inkcre.dev). Search the whole library, browse items as a list or a graph, and manage what gets collected.
+- **The browser extension** for Chrome and Firefox. Save the page you are on, or just the part you selected, so you can search for it later. Download the ZIP from [Releases](https://github.com/InKCre/impl-ts/releases?q=webext&expanded=true).
 
-1. Connect the web app and browser extension to the same InKCre instance. You can [host your own](https://inkcre.dev/self-hosted/). For the extension, pick the Chrome or Firefox package in a `webext` release.
-2. Select a passage, open the extension, check the destination and save the selection. To keep the whole page, use the page capture action instead.
-3. After indexing, [search for a few words](https://inkcre.dev/guide/search) in the web app. Check the saved text and its source. A bookmark alone may contain only a link.
+Both connect to an InKCre server that you run. If you don't have one yet, [start one with Docker](https://github.com/InKCre/impl-py#try-it-with-docker) first, then follow the [connection guide](https://inkcre.dev/guide/connect).
 
-You can also ask an [assistant connected to the same instance](https://inkcre.dev/guide/sinks/chatgpt) to compare what you wrote with the passages it can read.
+## What gets saved from a page
 
-> My notes say everyone agreed. Find the original quotes. Who was asked, and whose opinion is still missing?
+The extension keeps the text and links of the page as it is loaded in your browser. Content inside embedded frames, canvas drawings and long lists that load as you scroll may be missing.
 
-## Develop in TypeScript
+## Work on the code
 
-The [web app](apps/web) and [browser extension](apps/webext) share the [TypeScript Core SDK](packages/core) (`@inkcre/core`). Browse the [first-party extensions](extensions) for examples. The [Python implementation](https://github.com/InKCre/impl-py) provides server-side collection and MCP access.
+You will also find the TypeScript SDK and the web side of InKCre's extensions here, including email, GitHub, X and Bilibili.
 
-Follow the [setup guide](CONTRIBUTING.md#setup), then run `pnpm dev` for the web app or `pnpm dev:webext` for the clipper. Use `pnpm doctor` to diagnose your environment.
-
-[User guide](https://inkcre.dev/) · [Browser capture and recovery](docs/30-unit-tdd/webext-collection.md) · [Development docs](docs/index.md)
+[Documentation](docs/index.md) · [Contributing](CONTRIBUTING.md) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
