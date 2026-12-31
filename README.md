@@ -19,6 +19,8 @@ The web app, browser extension and authorized AI assistants can all use the same
 
 ## TypeScript 开发
 
-这个仓库包含 [Web 应用](apps/web)、[浏览器扩展](apps/webext)、[TypeScript Core SDK](packages/core) 和[第一方扩展](extensions)。服务端、采集和 MCP 接入见 [InKCre Python](https://github.com/InKCre/impl-py)。
+在 InKCre 的 TypeScript 实现中，[Web 应用](apps/web)和[浏览器扩展](apps/webext)共用 [Core SDK](packages/core)（`@inkcre/core`）。开发自己的应用时可以直接使用这个包，也可以参考仓库里的[第一方扩展](extensions)。
+
+部署支持 MCP 的 HTTP 服务和配置服务端采集，见 [Python 实现](https://github.com/InKCre/impl-py)。
 
 [使用指南](https://inkcre.dev/) · [浏览器采集与恢复](docs/30-unit-tdd/webext-collection.md) · [维护文档](docs/index.md) · [参与贡献](CONTRIBUTING.md)
