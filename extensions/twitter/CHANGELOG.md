@@ -1,5 +1,11 @@
 # @inkcre/ext-twitter
 
+## 0.7.0
+
+### Minor Changes
+
+- eab8b51: 导入书签时指定收藏账号，保留主帖顺序和历史关系。可确认完整快照，也可只归档帖子。兼容新版 x-monkey 的账号资料清除和空值。
+
 ## 0.6.12
 
 ### Patch Changes
