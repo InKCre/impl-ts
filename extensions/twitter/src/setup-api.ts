@@ -87,6 +87,12 @@ export async function readTwitterOAuthAppConfig(): Promise<TwitterOAuthAppConfig
   return TwitterOAuthAppConfigSchema.parse(extension.config)
 }
 
+export async function readBookmarkActor(): Promise<string> {
+  const extension = await ExtensionModel.get(EXTENSION_NAME)
+  const id = extension?.config?.x_monkey_bookmark_user_id
+  return typeof id === 'string' ? id : ''
+}
+
 export interface CorePeerCandidate {
   peer: Peer
   extension: InstalledExtension

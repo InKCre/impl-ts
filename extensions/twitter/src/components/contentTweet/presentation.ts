@@ -31,7 +31,7 @@ export function compactCount(value: number): string {
   )
 }
 
-export function safeUrl(value: string | undefined): string | undefined {
+export function safeUrl(value: string | null | undefined): string | undefined {
   if (!value) return undefined
   try {
     const parsed = new URL(value)
