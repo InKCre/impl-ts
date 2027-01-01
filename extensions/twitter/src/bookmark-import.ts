@@ -255,3 +255,61 @@ export async function importBookmarkBatch(
   }
   await addReferences(posts, roots)
 }
+
+// Finish only after every post batch is confirmed. A failed response can be retried
+// against the same file without re-creating the actor, history or ordered evidence.
+export async function saveBookmarkList(
+  actorId: Id,
+  bookmarkIds: Id[],
+  completeAt?: string
+): Promise<void> {
+  const users = new Map<Id, Root>()
+  const posts = new Map<Id, Root>()
+  IdSchema.parse(actorId)
+  if (bookmarkIds.length === 0 || new Set(bookmarkIds).size !== bookmarkIds.length)
+    throw new Error('Expected distinct bookmark IDs')
+  for (const id of bookmarkIds) IdSchema.parse(id)
+  const capture = completeAt
+    ? { kind: 'complete', postIds: bookmarkIds, observedAt: new Date(completeAt).toISOString() }
+    : { kind: 'history', postIds: bookmarkIds }
+  const content = 'extensions.twitter.bookmarks.v1:' + JSON.stringify(capture)
+
+  await findRoots('posts', bookmarkIds, posts)
+  if (posts.size !== bookmarkIds.length) throw new Error('Some bookmark posts are missing')
+  await findRoots('users', [actorId], users)
+  let actor = users.get(actorId)?.id
+  if (actor === undefined) {
+    const { data } = await Block.dbApi
+      .insert([
+        { resolver: resolvers.users, storage: null, content: JSON.stringify({ id: actorId }) },
+      ])
+      .select('id')
+      .single()
+      .throwOnError()
+    actor = data!.id
+  }
+  const missing = new Set([...posts.values()].map((root) => root.id))
+  let after = 0
+  let recorded = false
+  while (true) {
+    const { data } = await Relation.dbApi
+      .from()
+      .select('id,to_,content')
+      .eq('from_', actor)
+      .or('content.eq.bookmarks,to_.eq.' + actor)
+      .gt('id', after)
+      .order('id', { ascending: true })
+      .limit(pageSize)
+      .throwOnError()
+    const rows: { id: number; to_: number | null; content: string }[] = data ?? []
+    for (const row of rows) {
+      if (row.to_ === actor && row.content === content) recorded = true
+      if (row.to_ !== null && row.content === 'bookmarks') missing.delete(row.to_)
+    }
+    if (rows.length < pageSize) break
+    after = rows[rows.length - 1]!.id
+  }
+  const edges = [...missing].map((to_) => ({ from_: actor, to_, content: 'bookmarks' }))
+  if (!recorded) edges.push({ from_: actor, to_: actor, content })
+  if (edges.length) await Relation.dbApi.insert(edges).throwOnError()
+}
